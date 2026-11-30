@@ -3,6 +3,7 @@ import {
   ConceptCanvas,
   KitBuildFeedbackCheckButton,
   KitBuildFeedbackResultDisplay,
+  type MapLink,
   type PracticeReconnectionConnector,
   type PracticeReconnectionDraft,
 } from "./MapPage";
@@ -30,8 +31,8 @@ import {
   type KitLinkPlacement,
   type KitPracticeProgress,
   type KitPracticeResult,
-  type PracticeLink,
   type PracticeStep,
+  type SbPracticeProgress,
 } from "./practice-progress";
 
 const mapId = "practice";
@@ -82,6 +83,7 @@ export default function TutorialPage({
     integration: readPracticeRecord(practiceSessionId, "INTEGRATION", createInitialIntegrationPracticeProgress, isValidIntegrationPracticeProgress, ownerDigest),
     navigation: readPracticeRecord(practiceSessionId, "navigation", () => ({ mode: "PRIOR" as PracticeStep }), isValidPracticeNavigation, ownerDigest),
   }));
+  const [latestSbPractice, rememberSbPractice] = useState(initialProgress.sb.value);
   const initialCompleted = practiceSteps
     .filter((step) => isPracticeStepComplete(step.mode, initialProgress[step.mode === "PRIOR" ? "sb" : step.mode === "KB" ? "kb" : "integration"].value))
     .map((step) => step.mode);
@@ -269,9 +271,9 @@ export default function TutorialPage({
               inert={mode !== step.mode}
             >
               {step.mode === "INTEGRATION" ? (
-                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} onComplete={completeStep} />
+                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} sbProgress={latestSbPractice} onComplete={completeStep} />
               ) : step.mode === "PRIOR" ? (
-                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR:${resetVersions.PRIOR}`} sessionId={practiceSessionId} onComplete={completeStep} />
+                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR:${resetVersions.PRIOR}`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} />
               ) : (
                 <KitPracticeCanvas
                   key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB:${resetVersions.KB}`}
@@ -299,9 +301,11 @@ type SbPracticeDrawer =
 function SbPracticeCanvas({
   sessionId,
   onComplete,
+  onProgress,
 }: {
   sessionId?: string;
   onComplete: (step: PracticeStep) => void;
+  onProgress: (progress: SbPracticeProgress) => void;
 }) {
   const { value: progress, update, status, storageBlocked, retry } = usePracticeProgress(
     sessionId,
@@ -317,6 +321,7 @@ function SbPracticeCanvas({
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
   const tasks = progress.taskSetVersion === undefined ? legacySbPracticeTasks : sbPracticeTasks;
   const allTasksComplete = isPracticeStepComplete("PRIOR", progress);
+  useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
   useEffect(() => {
     if (allTasksComplete && (status === "ready" || status === "disabled")) onComplete("PRIOR");
   }, [allTasksComplete, onComplete, status]);
@@ -328,7 +333,7 @@ function SbPracticeCanvas({
     ? links.find((link) => link.id === drawer.linkId)
     : undefined;
 
-  function beginPracticeReconnection(link: PracticeLink, position: { x: number; y: number }) {
+  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
     if (reconnectionDraft) return;
     setDrawer({ kind: "closed" });
     setReconnectionDraft({
@@ -346,11 +351,13 @@ function SbPracticeCanvas({
     });
   }
 
-  async function savePracticeReconnection(link: PracticeLink, sourceConceptId: string, targetConceptId: string) {
+  async function savePracticeReconnection(link: MapLink, sourceConceptId: string, targetConceptId: string, position?: { x: number; y: number }) {
     const saved = update((current) => ({
       ...current,
       links: current.links.map((candidate) => candidate.id === link.id
-        ? { ...candidate, sourceConceptId, targetConceptId }
+        ? { ...candidate, sourceConceptId, targetConceptId,
+          ...(position && { labelPositionX: position.x, labelPositionY: position.y }),
+        }
         : candidate),
     }));
     if (!saved) throw new Error("練習の変更を保存できませんでした。");
@@ -366,7 +373,7 @@ function SbPracticeCanvas({
     }
     setReconnectionDraft({ ...next, saving: true, error: null });
     try {
-      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId);
+      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, next.position);
       setReconnectionDraft((draft) => draft?.id === connector.id ? null : draft);
     } catch (error) {
       setReconnectionDraft((draft) => draft?.id === connector.id
@@ -575,6 +582,12 @@ function SbPracticeCanvas({
               onKitConceptDrop={async () => undefined}
               onKitLinkCreate={async () => undefined}
               onDragStart={() => undefined}
+              onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+                ...current,
+                links: current.links.map((link) => link.id === id
+                  ? { ...link, labelPositionX: x, labelPositionY: y }
+                  : link),
+              }))}
               onPositionSave={async (conceptId, position, originalPosition) => {
                 if (
                   position.positionX !== originalPosition.positionX ||
@@ -804,7 +817,7 @@ function KitPracticeCanvas({
     completedTasks.includes(task.key),
   ).length;
 
-  function beginPracticeReconnection(link: PracticeLink, position: { x: number; y: number }) {
+  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
     if (reconnectionDraft) return;
     setReconnectionDraft({
       id: link.id,
@@ -821,7 +834,7 @@ function KitPracticeCanvas({
     });
   }
 
-  async function savePracticeReconnection(link: PracticeLink, sourceConceptId: string, targetConceptId: string) {
+  async function savePracticeReconnection(link: MapLink, sourceConceptId: string, targetConceptId: string) {
     const saved = update((current) => {
       const completed = new Set(current.completedTasks);
       if (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId) {

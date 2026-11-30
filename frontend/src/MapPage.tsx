@@ -4612,6 +4612,7 @@ export function ConceptCanvas({
   kitConcepts,
   kitLinks,
   kitPaletteCopy = "parts",
+  kitConceptsOnly = false,
   readOnly,
   snapshotZoom,
   showZoomControls = false,
@@ -4660,6 +4661,7 @@ export function ConceptCanvas({
   kitLinks: KitLinkItem[];
   /** Tutorial-only wording; keep production and legacy Map terminology unchanged. */
   kitPaletteCopy?: "parts" | "kits";
+  kitConceptsOnly?: boolean;
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
@@ -6297,7 +6299,7 @@ export function ConceptCanvas({
               <p className="eyebrow">{kitPaletteCopy === "kits" ? "キット一覧" : "Kit Palette"}</p>
               <h2>{kitDefinitionName}</h2>
             </div>
-            <p>{kitPaletteCopy === "kits" ? "キット一覧から概念またはリンクをマップへドラッグしてください。" : "概念またはリンク部品をマップへドラッグしてください。"}</p>
+            <p>{kitConceptsOnly ? "取り込む概念をマップへドラッグしてください。" : kitPaletteCopy === "kits" ? "キット一覧から概念またはリンクをマップへドラッグしてください。" : "概念またはリンク部品をマップへドラッグしてください。"}</p>
           </div>
           <label className="kit-palette-search">
             <span>{kitPaletteCopy === "kits" ? "キット一覧を検索" : "Kit部品を検索"}</span>
@@ -6305,7 +6307,7 @@ export function ConceptCanvas({
               type="search"
               value={kitPartQuery}
               onChange={(event) => setKitPartQuery(event.target.value)}
-              placeholder="概念名・関係語"
+              placeholder={kitConceptsOnly ? "概念名" : "概念名・関係語"}
               aria-label={kitPaletteCopy === "kits" ? "キット一覧を検索" : "Kit部品を検索"}
             />
           </label>
@@ -6363,7 +6365,7 @@ export function ConceptCanvas({
                 )}
               </ul>
             </div>
-            <div>
+            {!kitConceptsOnly && <div>
               <h3>
                 リンクパレット ({visibleKitLinks.length}/{kitLinks.length})
               </h3>
@@ -6415,7 +6417,7 @@ export function ConceptCanvas({
                   </li>
                 )}
               </ul>
-            </div>
+            </div>}
           </div>
           {paletteFeedback && (
             <p
