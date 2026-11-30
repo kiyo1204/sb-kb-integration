@@ -125,9 +125,8 @@ try {
   }
   async function add() {
     await page.getByRole("button", { name: "＋ リンク", exact: true }).click();
-    const integration = await page.locator(".map-editor-page.is-integration").count();
     await page
-      .getByLabel(integration ? "リンク名称" : "リンクラベル", { exact: true })
+      .getByLabel("リンク名称", { exact: true })
       .fill("MOCK direction new " + mapId);
     await page.getByRole("button", { name: "接続を開始", exact: true }).click();
   }
@@ -310,7 +309,7 @@ try {
   assert.deepEqual(await snapshot(), before);
   assert.equal(mutations.length, 1);
   const closeDrawer = page.getByRole("button", {
-    name: "Drawerを閉じる",
+    name: "編集欄を閉じる",
     exact: true,
   });
   if (await closeDrawer.count()) await closeDrawer.click();
