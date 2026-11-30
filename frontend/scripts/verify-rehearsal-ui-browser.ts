@@ -2172,6 +2172,68 @@ try {
       assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2);
       await practiceSubmitButton.click();
       assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "4 / 4 件達成", "integration progress is restored only by completing Merge and practice submission again");
+
+      tutorialPage.once("dialog", (dialog) => dialog.accept());
+      await tutorialPage.getByRole("button", { name: "この練習をやり直す", exact: true }).click();
+      const sbRecordKey = legacyIntegrationKey.replace(/:INTEGRATION$/, ":PRIOR");
+      const readStored = (key: string) => tutorialPage.evaluate((key) => sessionStorage.getItem(key), key);
+      const originalSb = await readStored(sbRecordKey);
+      assert.ok(originalSb);
+      const practiceConcept = (id: string) => activeTutorialPanel.locator(`.concept-node[data-concept-id="${id}"]`);
+      const recover = activeTutorialPanel.getByRole("button", { name: "課題用の概念を復元", exact: true });
+      assert.equal(await recover.count(), 0);
+      for (const id of [...await copiedNodes.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-concept-id")!)), "practice-sb-photosynthesis"]) {
+        await practiceConcept(id).getByRole("heading").click();
+        await activeTutorialPanel.getByRole("button", { name: "削除", exact: true }).click();
+      }
+      const addedNodes = activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-added-"]');
+      for (const label of ["復元後も残す概念", "リンクの接続先"]) {
+        await activeTutorialPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
+        await activeTutorialPanel.getByLabel("概念名").fill(label);
+        await activeTutorialPanel.getByRole("button", { name: "概念を追加", exact: true }).click();
+      }
+      await addedNodes.nth(0).getByRole("heading").click();
+      await activeTutorialPanel.getByLabel("概念名").fill("統合側で編集した概念");
+      await activeTutorialPanel.getByRole("button", { name: "保存", exact: true }).click();
+      await activeTutorialPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
+      await activeTutorialPanel.getByLabel("リンクラベル").fill("復元後も残すリンク");
+      await activeTutorialPanel.getByRole("button", { name: "接続を開始" }).click();
+      const recoveryLinkDraft = activeTutorialPanel.locator(".link-connector.is-temporary");
+      await recoveryLinkDraft.locator(".is-source").dragTo(addedNodes.nth(0));
+      await recoveryLinkDraft.locator(".is-target").dragTo(addedNodes.nth(1));
+      await recoveryLinkDraft.waitFor({ state: "detached" });
+      await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "光合成", { x: 310, y: 150 });
+      const beforeRecovery = JSON.parse((await readStored(legacyIntegrationKey))!).value;
+      assert.equal(beforeRecovery.links.length, 1);
+      await tutorialPage.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
+      await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
+      await recover.waitFor();
+      assert.equal(await copiedNodes.count(), 0);
+      assert.equal(await practiceConcept("practice-sb-photosynthesis").count(), 0);
+      await recover.click();
+      const afterRecovery = JSON.parse((await readStored(legacyIntegrationKey))!).value;
+      const restored = afterRecovery.concepts.find(({ id }: { id: string }) => id === "practice-sb-photosynthesis");
+      assert.equal(restored?.practiceOrigin, "SB");
+      assert.equal(restored?.label, "光合成");
+      assert.deepEqual(afterRecovery, { ...beforeRecovery, concepts: [...beforeRecovery.concepts, restored] });
+      assert.equal(await recover.count(), 0);
+      assert.equal(await practiceSubmitButton.isDisabled(), true);
+      const mergeRecoveryPair = async (first: string, second: string) => {
+        await practiceMergePanel.getByLabel("概念A").selectOption(first);
+        await practiceMergePanel.getByLabel("概念B").selectOption(second);
+        tutorialPage.once("dialog", (dialog) => dialog.accept());
+        await practiceMergeButton.click();
+      };
+      await mergeRecoveryPair("practice-sb-photosynthesis", "practice-kb-photosynthesis");
+      assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "3 / 4 件達成");
+      const mergedId = await activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-merged-"]').getAttribute("data-concept-id");
+      const kitId = await activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-kit-"]').getAttribute("data-concept-id");
+      assert.ok(mergedId && kitId);
+      await mergeRecoveryPair(mergedId, kitId);
+      await practiceConcept(kitId).waitFor({ state: "detached" });
+      await practiceSubmitButton.click();
+      assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "4 / 4 件達成");
+      assert.equal(await readStored(sbRecordKey), originalSb, "recovering and submitting does not write to SB progress");
     }
     if (inlineP02) {
       await tutorialPage.getByRole("button", { name: "KBの練習", exact: true }).click();

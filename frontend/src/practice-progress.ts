@@ -125,6 +125,30 @@ export function createInitialKitPracticeProgress(): KitPracticeProgress {
   };
 }
 
+export function createIntegrationExerciseConcepts(concepts: PracticeConcept[]): IntegrationPracticeConcept[] {
+  const exerciseY = Math.min(999_800, Math.max(100, ...concepts.map(({ positionY }) => positionY + 130)));
+  return [
+    {
+      id: practiceSbPhotosynthesisId,
+      label: "光合成",
+      positionX: 100,
+      positionY: exerciseY,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      practiceOrigin: "SB",
+    },
+    {
+      id: practiceKbPhotosynthesisId,
+      label: "光合成",
+      positionX: 440,
+      positionY: exerciseY + 70,
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      practiceOrigin: "KB",
+    },
+  ];
+}
+
 export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress): IntegrationPracticeProgress {
   const copiedIds = new Map(sb?.concepts.map(({ id }, index) => [id, `practice-integration-sb-${index}`]));
   const copiedConcepts = sb?.concepts.map((concept): IntegrationPracticeConcept => ({
@@ -132,7 +156,6 @@ export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress
     id: copiedIds.get(concept.id)!,
     practiceOrigin: "SB_COPY",
   })) ?? [];
-  const exerciseY = Math.min(999_800, Math.max(100, ...copiedConcepts.map(({ positionY }) => positionY + 130)));
   return {
     taskSetVersion: 3,
     links: sb?.links.map((link, index) => ({
@@ -142,27 +165,7 @@ export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress
       sourceConceptId: copiedIds.get(link.sourceConceptId)!,
       targetConceptId: copiedIds.get(link.targetConceptId)!,
     })) ?? [],
-    concepts: [
-      ...copiedConcepts,
-      {
-        id: practiceSbPhotosynthesisId,
-        label: "光合成",
-        positionX: 100,
-        positionY: exerciseY,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-        practiceOrigin: "SB",
-      },
-      {
-        id: practiceKbPhotosynthesisId,
-        label: "光合成",
-        positionX: 440,
-        positionY: exerciseY + 70,
-        createdAt: "2026-01-02T00:00:00.000Z",
-        updatedAt: "2026-01-02T00:00:00.000Z",
-        practiceOrigin: "KB",
-      },
-    ],
+    concepts: [...copiedConcepts, ...createIntegrationExerciseConcepts(copiedConcepts)],
     completed: [],
     submitted: false,
   };

@@ -10,6 +10,7 @@ import {
 } from "./MapPage";
 import { newClientId } from "./client-identity";
 import {
+  createIntegrationExerciseConcepts,
   createInitialIntegrationPracticeProgress,
   isPracticeStepComplete,
   isValidIntegrationPracticeProgress,
@@ -32,6 +33,17 @@ type PracticeDrawer =
 
 const sbPhotosynthesisId = practiceSbPhotosynthesisId;
 const kbPhotosynthesisId = practiceKbPhotosynthesisId;
+
+function exerciseSide(concept: IntegrationPracticeConcept) {
+  if (concept.practiceOrigin === "SB" || concept.practiceOrigin === "SB_COPY") return "SB";
+  if (concept.practiceOrigin === "KB" || concept.practiceOrigin === "KIT") return "KB";
+  return null;
+}
+
+function missingExerciseSides(concepts: IntegrationPracticeConcept[]) {
+  const sides = new Set(concepts.map(exerciseSide));
+  return (["SB", "KB"] as const).filter((side) => !sides.has(side));
+}
 
 type PracticeTask = { key: IntegrationPracticeProgress["completed"][number]; label: string };
 
@@ -86,6 +98,7 @@ export default function IntegrationPractice({
   }, [initiallyStored, status, update, valueRef]);
   const kitImported = completed.includes("kit.import");
   const merged = completed.includes("merge");
+  const missingSides = merged || submitted ? [] : missingExerciseSides(concepts);
   const storageMessage = status === "corrupt"
     ? "この練習の保存データが破損しているため、編集を止めています。『この練習をやり直す』で初期化してください。"
     : status === "unavailable"
@@ -201,10 +214,22 @@ export default function IntegrationPractice({
 
   function isExercisePair(ids: [string, string]) {
     if (ids[0] === ids[1]) return false;
-    const pair = ids.map((id) => valueRef.current.concepts.find((concept) => concept.id === id));
-    return pair[0]?.label === pair[1]?.label &&
-      pair.some((concept) => concept?.practiceOrigin === "SB" || concept?.practiceOrigin === "SB_COPY") &&
-      pair.some((concept) => concept?.practiceOrigin === "KB" || concept?.practiceOrigin === "KIT");
+    const [first, second] = ids.map((id) => valueRef.current.concepts.find((concept) => concept.id === id));
+    if (!first || !second || first.label !== second.label) return false;
+    const sides = [exerciseSide(first), exerciseSide(second)];
+    return sides.includes("SB") && sides.includes("KB");
+  }
+
+  function restoreExerciseConcepts() {
+    const current = valueRef.current;
+    if (current.submitted || current.completed.includes("merge") || linkCreation || reconnectionDraft) return;
+    const missing = new Set<string>(missingExerciseSides(current.concepts));
+    if (!missing.size) return;
+    const restored = createIntegrationExerciseConcepts(current.concepts)
+      .filter(({ practiceOrigin }) => missing.has(practiceOrigin));
+    if (editMap((value) => ({ ...value, concepts: [...value.concepts, ...restored] }))) {
+      setDrawer({ kind: "closed" });
+    }
   }
 
   function handleMergeSelection(ids: [string, string]) {
@@ -312,6 +337,15 @@ export default function IntegrationPractice({
         </ol>
       </section>
 
+      {missingSides.length > 0 && (
+        <div>
+          <p>最初のマージに必要な{missingSides.join("・")}由来の概念がありません。</p>
+          <button type="button" className="session-secondary-button"
+            disabled={storageBlocked || !!linkCreation || !!reconnectionDraft} onClick={restoreExerciseConcepts}>
+            課題用の概念を復元
+          </button>
+        </div>
+      )}
       <IntegrationConceptMergeForm
         concepts={concepts}
         displayLabelsByConceptId={displayLabelsByConceptId}
