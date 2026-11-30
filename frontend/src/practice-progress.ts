@@ -92,6 +92,13 @@ export const practiceKbPhotosynthesisId = "practice-kb-photosynthesis";
 
 const storagePrefix = "sbkb-practice-progress-v1:";
 const maxSerializedLength = 1_000_000;
+// The integration copy can grow by up to 200 concept and 500 link records'
+// worth of ID/metadata overhead, plus the exercise and kit concepts.
+const maxIntegrationSerializedLength = maxSerializedLength + 100_000;
+
+function practiceRecordLengthLimit(step: PracticeRecordStep) {
+  return step === "INTEGRATION" ? maxIntegrationSerializedLength : maxSerializedLength;
+}
 const legacySbTaskKeys = ["concept.add", "concept.move", "link.add"] as const;
 const sbTaskKeys = new Set([ ...legacySbTaskKeys, "concept.rename"]);
 const kitTaskKeys = new Set(["kit.place", "kit.judge", "kit.correct", "kit.rejudge"]);
@@ -416,7 +423,7 @@ export function readPracticeRecord<T>(
     return { value: initial(), status: "unavailable", stored: false };
   }
   if (serialized === null) return { value: initial(), status: "ready", stored: false };
-  if (serialized.length > maxSerializedLength) return { value: initial(), status: "corrupt", stored: true };
+  if (serialized.length > practiceRecordLengthLimit(step)) return { value: initial(), status: "corrupt", stored: true };
   let envelope: unknown;
   try {
     envelope = JSON.parse(serialized);
@@ -440,7 +447,7 @@ export function writePracticeRecord<T>(
     const key = storageKey(sessionId, step, ownerDigest);
     if (!key) return false;
     const serialized = JSON.stringify({ version: 1, sessionId, step, value });
-    if (serialized.length > maxSerializedLength) return false;
+    if (serialized.length > practiceRecordLengthLimit(step)) return false;
     sessionStorage.setItem(key, serialized);
     return true;
   } catch {

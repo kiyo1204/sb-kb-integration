@@ -1836,6 +1836,8 @@ try {
       assert.ok(!JSON.stringify(body).includes("99999999-"), "client request contains no goal link IDs");
     }
     await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).waitFor();
+    const completedKbRecord = inlineP02 ? await tutorialPage.evaluate((key) => sessionStorage.getItem(key),
+      `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:KB`) : null;
     if (width === 1366) {
       await tutorialPage.setViewportSize({ width: 390, height: 844 });
       await assertNoHorizontalOverflow(tutorialPage, "mobile kit after gestures", 390);
@@ -2211,6 +2213,119 @@ try {
       await tutorialPage.waitForURL(vite.resolvedUrls!.local[0]!);
     }
     await tutorialContext.close();
+    if (inlineP02) {
+      const prefix = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}`;
+      const sbKey = `${prefix}:PRIOR`;
+      const kbKey = `${prefix}:KB`;
+      const integrationKey = `${prefix}:INTEGRATION`;
+      const kbRecord = completedKbRecord;
+      assert.ok(kbRecord);
+      for (const atLimit of [false, true]) {
+        const sb = {
+          taskSetVersion: 2,
+          concepts: [
+            { id: "practice-a", label: "境界A", positionX: 100, positionY: 100, createdAt: "", updatedAt: "" },
+            { id: "practice-b", label: "境界B", positionX: 400, positionY: 120, createdAt: "", updatedAt: "" },
+          ],
+          links: Array.from({ length: atLimit ? 473 : 470 }, (_, i) => ({
+            id: `practice-${i}`, mapId: "practice", sourceConceptId: "practice-a",
+            targetConceptId: "practice-b", label: "x".repeat(2000),
+          })),
+          completedTasks: ["concept.add", "concept.move", "concept.rename", "link.add"],
+          linkCreation: null,
+        };
+        const serializeSb = () => JSON.stringify({ version: 1, sessionId: p02SessionId, step: "PRIOR", value: sb });
+        if (atLimit) {
+          let excess = serializeSb().length - 1_000_000;
+          for (const link of sb.links.slice(-3)) {
+            const trim = Math.min(excess, link.label.length);
+            link.label = link.label.slice(0, link.label.length - trim);
+            excess -= trim;
+          }
+          assert.equal(serializeSb().length, 1_000_000);
+        }
+        const context = await browser.newContext({ viewport: { width, height } });
+        try {
+          const page = await context.newPage();
+          await context.addInitScript(({ token, sbKey, sbRecord, kbKey, kbRecord, integrationKey }) => {
+            sessionStorage.setItem("stage1-access-token", token);
+            sessionStorage.setItem(sbKey, sbRecord);
+            sessionStorage.setItem(kbKey, kbRecord);
+            const setItem = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+              if (key === integrationKey && sessionStorage.getItem("synthetic-block-integration-write")) {
+                throw new DOMException("Synthetic quota failure", "QuotaExceededError");
+              }
+              setItem.call(this, key, value);
+            };
+          }, { token: syntheticAccessCode, sbKey, sbRecord: serializeSb(), kbKey, kbRecord, integrationKey });
+          await installApiFixture(page, "p02");
+          await page.goto(vite.resolvedUrls!.local[0]!);
+          const open = page.getByRole("button", { name: /練習を開く/ });
+          await open.click();
+          await page.getByRole("button", { name: "統合マップの練習", exact: true }).click();
+          const panel = page.locator(".tutorial-practice-panel:not([hidden])");
+          await panel.getByRole("heading", { name: "統合マップの練習" }).waitFor();
+          const readRecord = () => page.evaluate((key) => sessionStorage.getItem(key), integrationKey);
+          const setWriteFailure = (blocked: boolean) => page.evaluate((blocked) => {
+            if (blocked) sessionStorage.setItem("synthetic-block-integration-write", "1");
+            else sessionStorage.removeItem("synthetic-block-integration-write");
+          }, blocked);
+          await page.waitForFunction((key) => (sessionStorage.getItem(key)?.length ?? 0) > 1_000_000, integrationKey);
+          const copied = (await readRecord())!;
+          const copiedLinks = JSON.parse(copied).value.links as typeof sb.links;
+          assert.deepEqual(copiedLinks.map(({ label, sourceConceptId, targetConceptId }) => [label, sourceConceptId, targetConceptId]),
+            sb.links.map(({ label }) => [label, "practice-integration-sb-0", "practice-integration-sb-1"]));
+          const progress = panel.locator('.tutorial-task-progress [role="status"]');
+          const dropPlant = () => dispatchSyntheticKitPartDrop(page, "concept", "植物", { x: 310, y: 150 });
+          if (atLimit) {
+            await setWriteFailure(true);
+            await dropPlant();
+            await panel.getByText("取り込んだ概念を保存できませんでした。", { exact: true }).waitFor();
+            assert.equal(await progress.innerText(), "0 / 4 件達成");
+            assert.equal(await readRecord(), copied);
+            await setWriteFailure(false);
+          }
+          for (const label of ["植物", "光合成", "二酸化炭素"]) {
+            await dispatchSyntheticKitPartDrop(page, "concept", label, { x: 310, y: 150 });
+          }
+          assert.equal(await progress.innerText(), "1 / 4 件達成");
+          const imported = (await readRecord())!;
+          const form = panel.getByRole("region", { name: "概念のマージ" });
+          await form.getByLabel("概念A").selectOption("practice-sb-photosynthesis");
+          await form.getByLabel("概念B").selectOption("practice-kb-photosynthesis");
+          page.once("dialog", dialog => dialog.accept());
+          await form.getByRole("button", { name: "マージ", exact: true }).click();
+          const submit = panel.getByRole("button", { name: "練習内で提出", exact: true });
+          const merged = (await readRecord())!;
+          if (atLimit) {
+            await setWriteFailure(true);
+            await submit.click();
+            await panel.getByText(/練習の変更を保存できませんでした/).waitFor();
+            assert.equal(await progress.innerText(), "3 / 4 件達成");
+            assert.ok(await submit.isEnabled());
+            assert.equal(await readRecord(), merged);
+            await setWriteFailure(false);
+          }
+          await submit.click();
+          await panel.getByRole("button", { name: "練習内で提出済み", exact: true }).waitFor();
+          const submitted = (await readRecord())!;
+          await page.getByRole("button", { name: "練習を終了", exact: true }).click();
+          await open.click();
+          await panel.getByRole("button", { name: "練習内で提出済み", exact: true }).waitFor();
+          assert.equal(await progress.innerText(), "4 / 4 件達成");
+          assert.equal(await panel.locator(".kit-palette-part.is-concept:disabled").count(), 3);
+          assert.equal(await readRecord(), submitted);
+          assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), sbKey), serializeSb());
+          console.log("Integration storage boundary (UTF-16 units):", {
+            sb: serializeSb().length, copied: copied.length, imported: imported.length,
+            merged: merged.length, submitted: submitted.length,
+          });
+        } finally {
+          await context.close();
+        }
+      }
+    }
 
     const homeContext = await browser.newContext({
       viewport: { width, height },
