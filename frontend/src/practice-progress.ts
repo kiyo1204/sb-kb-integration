@@ -20,6 +20,8 @@ export type PracticeLink = {
   sourceConceptId: string;
   targetConceptId: string;
   label: string;
+  labelPositionX?: number;
+  labelPositionY?: number;
 };
 
 export type SbPracticeProgress = {
@@ -58,13 +60,16 @@ export type KitPracticeProgress = {
 
 export type IntegrationPracticeConcept = PracticeConcept & {
   isMergeResult?: boolean;
-  practiceOrigin: "SB" | "KB" | "MERGED";
+  practiceOrigin: "SB" | "KB" | "MERGED" | "SB_COPY" | "KIT";
   mergedSourceIds?: [string, string];
+  kitConceptItemId?: string;
 };
 
 export type IntegrationPracticeProgress = {
+  taskSetVersion?: 3;
   concepts: IntegrationPracticeConcept[];
-  completed: Array<"identify" | "merge" | "submit">;
+  links?: PracticeLink[];
+  completed: Array<"identify" | "merge" | "submit" | "kit.import">;
   submitted: boolean;
 };
 
@@ -87,10 +92,18 @@ export const practiceKbPhotosynthesisId = "practice-kb-photosynthesis";
 
 const storagePrefix = "sbkb-practice-progress-v1:";
 const maxSerializedLength = 1_000_000;
+// The integration copy can grow by up to 200 concept and 500 link records'
+// worth of ID/metadata overhead, plus the exercise and kit concepts.
+const maxIntegrationSerializedLength = maxSerializedLength + 100_000;
+
+function practiceRecordLengthLimit(step: PracticeRecordStep) {
+  return step === "INTEGRATION" ? maxIntegrationSerializedLength : maxSerializedLength;
+}
 const legacySbTaskKeys = ["concept.add", "concept.move", "link.add"] as const;
 const sbTaskKeys = new Set([ ...legacySbTaskKeys, "concept.rename"]);
 const kitTaskKeys = new Set(["kit.place", "kit.judge", "kit.correct", "kit.rejudge"]);
 const integrationTaskKeys = new Set(["identify", "merge", "submit"]);
+const currentIntegrationTaskKeys = new Set([...integrationTaskKeys, "kit.import"]);
 const stepKeys = new Set<PracticeStep>(["PRIOR", "KB", "INTEGRATION"]);
 const conceptItems = new Map<string, string>(photosynthesisKitConcepts.map((item) => [item.kitConceptItemId, item.label]));
 const linkItems = new Map<string, string>(photosynthesisKitLinks.map((item) => [item.kitLinkItemId, item.label]));
@@ -111,14 +124,30 @@ export function createInitialKitPracticeProgress(): KitPracticeProgress {
   };
 }
 
-export function createInitialIntegrationPracticeProgress(): IntegrationPracticeProgress {
+export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress): IntegrationPracticeProgress {
+  const copiedIds = new Map(sb?.concepts.map(({ id }, index) => [id, `practice-integration-sb-${index}`]));
+  const copiedConcepts = sb?.concepts.map((concept): IntegrationPracticeConcept => ({
+    ...concept,
+    id: copiedIds.get(concept.id)!,
+    practiceOrigin: "SB_COPY",
+  })) ?? [];
+  const exerciseY = Math.min(999_800, Math.max(100, ...copiedConcepts.map(({ positionY }) => positionY + 130)));
   return {
+    taskSetVersion: 3,
+    links: sb?.links.map((link, index) => ({
+      ...link,
+      id: `practice-integration-link-${index}`,
+      mapId: practiceIntegrationMapId,
+      sourceConceptId: copiedIds.get(link.sourceConceptId)!,
+      targetConceptId: copiedIds.get(link.targetConceptId)!,
+    })) ?? [],
     concepts: [
+      ...copiedConcepts,
       {
         id: practiceSbPhotosynthesisId,
         label: "光合成",
         positionX: 100,
-        positionY: 100,
+        positionY: exerciseY,
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
         practiceOrigin: "SB",
@@ -127,7 +156,7 @@ export function createInitialIntegrationPracticeProgress(): IntegrationPracticeP
         id: practiceKbPhotosynthesisId,
         label: "光合成",
         positionX: 440,
-        positionY: 170,
+        positionY: exerciseY + 70,
         createdAt: "2026-01-02T00:00:00.000Z",
         updatedAt: "2026-01-02T00:00:00.000Z",
         practiceOrigin: "KB",
@@ -169,7 +198,11 @@ function isPracticeConcept(value: unknown): value is PracticeConcept {
 }
 
 function isPracticeLink(value: unknown, mapId: string): value is PracticeLink {
-  if (!isRecord(value) || !hasKeys(value, ["id", "mapId", "sourceConceptId", "targetConceptId", "label"])) return false;
+  if (!isRecord(value)) return false;
+  const keys = ["id", "mapId", "sourceConceptId", "targetConceptId", "label"];
+  if (!hasKeys(value, keys) && !(mapId !== "tutorial-photosynthesis-kb" &&
+    hasKeys(value, [...keys, "labelPositionX", "labelPositionY"]) &&
+    isFinitePosition(value.labelPositionX) && isFinitePosition(value.labelPositionY))) return false;
   return isPracticeId(value.id) && value.mapId === mapId && isPracticeId(value.sourceConceptId) &&
     isPracticeId(value.targetConceptId) && typeof value.label === "string" && value.label.length <= 2_000;
 }
@@ -267,15 +300,37 @@ export function isValidKitPracticeProgress(value: unknown): value is KitPractice
 }
 
 export function isValidIntegrationPracticeProgress(value: unknown): value is IntegrationPracticeProgress {
-  if (!isRecord(value) || !hasKeys(value, ["concepts", "completed", "submitted"]) ||
-    !Array.isArray(value.concepts) || value.concepts.length < 1 || value.concepts.length > 3 ||
-    !isUniqueStringArray(value.completed, integrationTaskKeys) || typeof value.submitted !== "boolean") return false;
+  if (!isRecord(value)) return false;
+  const current = value.taskSetVersion === 3;
+  const keys = ["concepts", "completed", "submitted"];
+  if (!hasKeys(value, current ? [...keys, "taskSetVersion", "links"] : keys) ||
+    !Array.isArray(value.concepts) || value.concepts.length < 1 ||
+    value.concepts.length > (current ? 205 : 3) ||
+    !isUniqueStringArray(value.completed, current ? currentIntegrationTaskKeys : integrationTaskKeys) ||
+    typeof value.submitted !== "boolean") return false;
   const concepts = value.concepts as unknown[];
   const ids = new Set<string>();
   const sources = new Set<string>();
+  const copiedIds = new Set<string>();
+  const kitItems = new Set<string>();
   let merged: IntegrationPracticeConcept | null = null;
   for (const item of concepts) {
     if (!isRecord(item)) return false;
+    if (current && (item.practiceOrigin === "SB_COPY" || item.practiceOrigin === "KIT")) {
+      const { practiceOrigin, ...fields } = item;
+      const { kitConceptItemId, ...base } = fields;
+      if (!isPracticeConcept(base) || ids.has(base.id)) return false;
+      if (practiceOrigin === "KIT") {
+        if (typeof kitConceptItemId !== "string" || kitItems.has(kitConceptItemId) ||
+          conceptItems.get(kitConceptItemId) !== base.label) return false;
+        kitItems.add(kitConceptItemId);
+      } else {
+        if (Object.hasOwn(fields, "kitConceptItemId") || copiedIds.size >= 200) return false;
+        copiedIds.add(base.id);
+      }
+      ids.add(base.id);
+      continue;
+    }
     const mergedShape = Object.hasOwn(item, "isMergeResult") || Object.hasOwn(item, "mergedSourceIds");
     if (!hasKeys(item, mergedShape
       ? ["id", "label", "positionX", "positionY", "createdAt", "updatedAt", "practiceOrigin", "isMergeResult", "mergedSourceIds"]
@@ -287,7 +342,7 @@ export function isValidIntegrationPracticeProgress(value: unknown): value is Int
     ids.add(String(item.id));
     const concept = item as IntegrationPracticeConcept;
     if (concept.practiceOrigin === "MERGED") {
-      if (concept.id === practiceSbPhotosynthesisId || concept.id === practiceKbPhotosynthesisId ||
+      if (merged || concept.id === practiceSbPhotosynthesisId || concept.id === practiceKbPhotosynthesisId ||
         concept.isMergeResult !== true || !Array.isArray(concept.mergedSourceIds) ||
         concept.mergedSourceIds.length !== 2 || !concept.mergedSourceIds.includes(practiceSbPhotosynthesisId) ||
         !concept.mergedSourceIds.includes(practiceKbPhotosynthesisId)) return false;
@@ -298,8 +353,18 @@ export function isValidIntegrationPracticeProgress(value: unknown): value is Int
       sources.add(concept.practiceOrigin);
     }
   }
+  if (current) {
+    if (!Array.isArray(value.links) || value.links.length > 500) return false;
+    const linkIds = new Set<string>();
+    for (const link of value.links as unknown[]) {
+      if (!isPracticeLink(link, practiceIntegrationMapId) || linkIds.has(link.id) ||
+        !copiedIds.has(link.sourceConceptId) || !copiedIds.has(link.targetConceptId)) return false;
+      linkIds.add(link.id);
+    }
+  }
   const completed = new Set(value.completed as string[]);
-  if (completed.has("merge") !== (merged !== null) || completed.has("identify") !== (completed.has("merge") || sources.size === 2) ||
+  if (completed.has("merge") !== (merged !== null) || (merged && (!completed.has("identify") || sources.size !== 0)) ||
+    completed.has("kit.import") !== (kitItems.size > 0) ||
     completed.has("submit") !== value.submitted ||
     (value.submitted && (!merged || !completed.has("identify") || !completed.has("merge"))) ||
     (!merged && sources.size !== 2)) return false;
@@ -322,7 +387,7 @@ export function isPracticeStepComplete(step: PracticeStep, value: unknown) {
   if (step === "KB") return isValidKitPracticeProgress(value) && value.successfulRejudge &&
     ["kit.place", "kit.judge", "kit.correct", "kit.rejudge"].every((key) => value.completedTasks.includes(key as KitPracticeProgress["completedTasks"][number]));
   return isValidIntegrationPracticeProgress(value) && value.submitted &&
-    ["identify", "merge", "submit"].every((key) => value.completed.includes(key as IntegrationPracticeProgress["completed"][number]));
+    (value.taskSetVersion === undefined || value.completed.includes("kit.import"));
 }
 
 export type PracticeStorageStatus = "ready" | "disabled" | "corrupt" | "unavailable" | "write-error";
@@ -358,7 +423,7 @@ export function readPracticeRecord<T>(
     return { value: initial(), status: "unavailable", stored: false };
   }
   if (serialized === null) return { value: initial(), status: "ready", stored: false };
-  if (serialized.length > maxSerializedLength) return { value: initial(), status: "corrupt", stored: true };
+  if (serialized.length > practiceRecordLengthLimit(step)) return { value: initial(), status: "corrupt", stored: true };
   let envelope: unknown;
   try {
     envelope = JSON.parse(serialized);
@@ -382,7 +447,7 @@ export function writePracticeRecord<T>(
     const key = storageKey(sessionId, step, ownerDigest);
     if (!key) return false;
     const serialized = JSON.stringify({ version: 1, sessionId, step, value });
-    if (serialized.length > maxSerializedLength) return false;
+    if (serialized.length > practiceRecordLengthLimit(step)) return false;
     sessionStorage.setItem(key, serialized);
     return true;
   } catch {
@@ -448,5 +513,5 @@ export function usePracticeProgress<T>(
   }, [sessionId, step, initial, validate, ownerDigest]);
 
   const storageBlocked = status === "corrupt" || status === "unavailable";
-  return { value, valueRef, update, status, storageBlocked, retry };
+  return { value, valueRef, update, status, storageBlocked, retry, initiallyStored: loaded.stored };
 }

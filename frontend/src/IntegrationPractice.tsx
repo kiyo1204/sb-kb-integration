@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   ConceptCanvas,
@@ -9,17 +9,23 @@ import {
   createInitialIntegrationPracticeProgress,
   isPracticeStepComplete,
   isValidIntegrationPracticeProgress,
+  photosynthesisKitConcepts,
+  practiceIntegrationMapId,
+  practiceSbPhotosynthesisId,
+  practiceKbPhotosynthesisId,
   usePracticeProgress,
   type IntegrationPracticeConcept,
+  type IntegrationPracticeProgress,
+  type SbPracticeProgress,
 } from "./practice-progress";
 
-const practiceMapId = "practice-integration";
-const sbPhotosynthesisId = "practice-sb-photosynthesis";
-const kbPhotosynthesisId = "practice-kb-photosynthesis";
+const sbPhotosynthesisId = practiceSbPhotosynthesisId;
+const kbPhotosynthesisId = practiceKbPhotosynthesisId;
 
-type PracticeTask = { key: "identify" | "merge" | "submit"; label: string };
+type PracticeTask = { key: IntegrationPracticeProgress["completed"][number]; label: string };
 
 const tasks: PracticeTask[] = [
+  { key: "kit.import", label: "キットの概念を取り込む" },
   { key: "identify", label: "同名概念を見分ける" },
   { key: "merge", label: "マージする" },
   { key: "submit", label: "練習内で提出する" },
@@ -27,18 +33,28 @@ const tasks: PracticeTask[] = [
 
 export default function IntegrationPractice({
   sessionId,
+  sbProgress,
   onComplete,
 }: {
   sessionId?: string;
+  sbProgress: SbPracticeProgress;
   onComplete: (step: "INTEGRATION") => void;
 }) {
-  const { value: progress, valueRef, update, status, storageBlocked, retry } = usePracticeProgress(
+  const [initialSb] = useState(sbProgress);
+  const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored } = usePracticeProgress(
     sessionId,
     "INTEGRATION",
-    createInitialIntegrationPracticeProgress,
+    () => createInitialIntegrationPracticeProgress(initialSb),
     isValidIntegrationPracticeProgress,
   );
   const { concepts, completed, submitted } = progress;
+  const savedInitial = useRef(false);
+  useEffect(() => {
+    if (!initiallyStored && !savedInitial.current && status === "ready") {
+      savedInitial.current = update(valueRef.current);
+    }
+  }, [initiallyStored, status, update, valueRef]);
+  const kitImported = completed.includes("kit.import");
   const merged = completed.includes("merge");
   const storageMessage = status === "corrupt"
     ? "この練習の保存データが破損しているため、編集を止めています。『この練習をやり直す』で初期化してください。"
@@ -112,12 +128,31 @@ export default function IntegrationPractice({
   }
 
   function submitPractice() {
-    if (!merged || submitted || storageBlocked) return;
+    if (!merged || !kitImported || submitted || storageBlocked) return;
     if (!update((current) => ({
       ...current,
       submitted: true,
       completed: current.completed.includes("submit") ? current.completed : [...current.completed, "submit"],
     }))) return;
+  }
+
+  async function importKitConcept(kitConceptItemId: string, position: { positionX: number; positionY: number }) {
+    const item = photosynthesisKitConcepts.find((candidate) => candidate.kitConceptItemId === kitConceptItemId);
+    if (!item || valueRef.current.concepts.some((concept) => concept.kitConceptItemId === kitConceptItemId)) {
+      throw new Error("この概念は取り込めません。");
+    }
+    const now = new Date().toISOString();
+    const concept: IntegrationPracticeConcept = {
+      ...position, id: `practice-integration-kit-${newClientId()}`, label: item.label,
+      createdAt: now, updatedAt: now, practiceOrigin: "KIT", kitConceptItemId,
+    };
+    if (!update((current) => ({
+      ...current,
+      taskSetVersion: 3,
+      links: current.links ?? [],
+      concepts: [...current.concepts, concept],
+      completed: current.completed.includes("kit.import") ? current.completed : [...current.completed, "kit.import"],
+    }))) throw new Error("取り込んだ概念を保存できませんでした。");
   }
 
   const sbDisplayName = displayLabelsByConceptId.get(sbPhotosynthesisId);
@@ -158,7 +193,7 @@ export default function IntegrationPractice({
       </section>
 
       <IntegrationConceptMergeForm
-        concepts={concepts}
+        concepts={concepts.filter(({ practiceOrigin }) => practiceOrigin === "SB" || practiceOrigin === "KB" || practiceOrigin === "MERGED")}
         displayLabelsByConceptId={displayLabelsByConceptId}
         disabled={merged || submitted || storageBlocked}
         localPractice
@@ -170,7 +205,7 @@ export default function IntegrationPractice({
         <button
           type="button"
           className="session-primary-button"
-          disabled={!merged || submitted || storageBlocked}
+          disabled={!merged || !kitImported || submitted || storageBlocked}
           onClick={submitPractice}
         >
           {submitted ? "練習内で提出済み" : "練習内で提出"}
@@ -181,29 +216,57 @@ export default function IntegrationPractice({
       </section>
 
       <ConceptCanvas
-        mapId={practiceMapId}
+        mapId={practiceIntegrationMapId}
         mapType="INTEGRATION"
         showZoomControls
         concepts={concepts}
         displayLabelsByConceptId={displayLabelsByConceptId}
-        links={[]}
-        kitDefinitionName={null}
+        links={progress.links ?? []}
+        kitDefinitionName="練習用キット：光合成"
         kitPaletteCopy="kits"
-        kitConcepts={[]}
+        kitConceptsOnly
+        kitConcepts={photosynthesisKitConcepts.map((item) => ({
+          ...item,
+          imported: concepts.some(({ kitConceptItemId }) => kitConceptItemId === item.kitConceptItemId),
+        }))}
         kitLinks={[]}
         readOnly={storageBlocked}
         canEditConceptStructure={false}
-        canEditLinkLabel={false}
+        canEditLinkLabel
         positionSaving={false}
         positionFeedback={null}
         onLabelSave={async () => undefined}
         onConceptDelete={async () => undefined}
-        onLinkLabelSave={async () => undefined}
-        onLinkReconnect={async () => undefined}
-        onLinkDelete={async () => undefined}
-        onKitConceptDrop={async () => undefined}
+        onLinkLabelSave={async ({ id }, label) => {
+          if (!update((current) => ({ ...current, links: (current.links ?? []).map((link) =>
+            link.id === id ? { ...link, label } : link,
+          ) }))) throw new Error("リンクの名称を保存できませんでした。");
+        }}
+        onLinkReconnect={async ({ id }, sourceConceptId, targetConceptId) => {
+          const copiedIds = new Set(valueRef.current.concepts.filter(({ practiceOrigin }) =>
+            practiceOrigin === "SB_COPY",
+          ).map(({ id }) => id));
+          if (!copiedIds.has(sourceConceptId) || !copiedIds.has(targetConceptId)) {
+            throw new Error("接続先にはSB練習からコピーした概念を選んでください。");
+          }
+          if (!update((current) => ({ ...current, links: (current.links ?? []).map((link) =>
+            link.id === id ? { ...link, sourceConceptId, targetConceptId } : link,
+          ) }))) throw new Error("リンクの接続を保存できませんでした。");
+        }}
+        onLinkDelete={async (id) => {
+          if (!update((current) => ({ ...current, links: (current.links ?? []).filter((link) => link.id !== id) }))) {
+            throw new Error("リンクを削除できませんでした。");
+          }
+        }}
+        onKitConceptDrop={importKitConcept}
         onKitLinkCreate={async () => undefined}
         onDragStart={() => undefined}
+        onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+          ...current,
+          links: (current.links ?? []).map((link) => link.id === id
+            ? { ...link, labelPositionX: x, labelPositionY: y }
+            : link),
+        }))}
         onPositionSave={async (conceptId, position) => {
           const original = valueRef.current.concepts.find((concept) => concept.id === conceptId);
           const saved = update((current) => ({ ...current, concepts: current.concepts.map((concept) =>
