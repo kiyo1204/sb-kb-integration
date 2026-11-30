@@ -419,7 +419,7 @@ try {
     );
     await page.clock.resume();
     await page
-      .getByRole("button", { name: "Drawerを閉じる", exact: true })
+      .getByRole("button", { name: "編集欄を閉じる", exact: true })
       .click();
     await begin();
     const savedBeforeDraft = structuredClone(map.links[0]);
@@ -713,7 +713,7 @@ try {
     await page.reload();
     await page.locator(root).waitFor();
     const savedEdge = page.locator(".concept-edge-hit-target");
-    const savedLabel = `Link ${lid}: MOCK 0 → MOCK relation → MOCK 1`;
+    const savedLabel = `リンク ${lid}: MOCK 0 → MOCK relation → MOCK 1`;
     assert.equal(await savedEdge.getAttribute("aria-label"), savedLabel);
     await begin();
     patchGate = new Promise<void>((resolve) => { finishPatch = resolve; });

@@ -1,0 +1,144 @@
+import { useId, type FormEvent } from "react";
+import type { PracticeConcept, PracticeLink } from "./practice-progress";
+
+export default function PracticeEditorDrawer({
+  drawer, close, conceptLabel, setConceptLabel, linkLabel, setLinkLabel, editLabel, setEditLabel,
+  activeConcept, activeLink, links, addConcept, startLinkCreation, saveSelection, deleteSelection,
+}: {
+  drawer: { kind: "add-concept" | "add-link" | "edit-concept" | "edit-link" };
+  close: () => void;
+  conceptLabel: string;
+  setConceptLabel: (value: string) => void;
+  linkLabel: string;
+  setLinkLabel: (value: string) => void;
+  editLabel: string;
+  setEditLabel: (value: string) => void;
+  activeConcept: PracticeConcept | undefined;
+  activeLink: PracticeLink | undefined;
+  links: PracticeLink[];
+  addConcept: (event: FormEvent) => void;
+  startLinkCreation: (event: FormEvent) => void;
+  saveSelection: (event: FormEvent) => void;
+  deleteSelection: () => void;
+}) {
+  const fieldId = useId();
+  return (
+    <aside className="map-editor-drawer" aria-label="マップ編集">
+      <div className="map-editor-drawer-heading">
+        <h2>
+          {drawer.kind === "add-concept"
+            ? "概念を追加"
+            : drawer.kind === "add-link"
+              ? "リンクを追加"
+              : drawer.kind === "edit-concept"
+                ? "概念を編集"
+                : "リンクを編集"}
+        </h2>
+        <button
+          type="button"
+          aria-label="編集を閉じる"
+          onClick={close}
+        >
+          ×
+        </button>
+      </div>
+
+      {drawer.kind === "add-concept" && (
+        <form className="map-editor-drawer-form" onSubmit={addConcept}>
+          <label htmlFor={fieldId}>概念名</label>
+          <input
+            id={fieldId}
+            type="text"
+            autoComplete="off"
+            autoFocus
+            value={conceptLabel}
+            onChange={(event) => setConceptLabel(event.target.value)}
+            required
+          />
+          <div className="map-editor-drawer-actions">
+            <button type="button" className="is-secondary" onClick={close}>
+              キャンセル
+            </button>
+            <button type="submit" disabled={!conceptLabel.trim()}>
+              概念を追加
+            </button>
+          </div>
+        </form>
+      )}
+
+      {drawer.kind === "add-link" && (
+        <form className="map-editor-drawer-form" onSubmit={startLinkCreation}>
+          <label htmlFor={fieldId}>リンクラベル</label>
+          <input
+            id={fieldId}
+            type="text"
+            autoComplete="off"
+            autoFocus
+            value={linkLabel}
+            onChange={(event) => setLinkLabel(event.target.value)}
+            required
+          />
+          <p className="map-editor-drawer-hint">
+            接続を開始した後、リンクの両端を概念へドラッグします。
+          </p>
+          <div className="map-editor-drawer-actions">
+            <button type="button" className="is-secondary" onClick={close}>
+              キャンセル
+            </button>
+            <button type="submit" disabled={!linkLabel.trim()}>
+              接続を開始
+            </button>
+          </div>
+        </form>
+      )}
+
+      {(drawer.kind === "edit-concept" || drawer.kind === "edit-link") && (
+        <form className="map-editor-drawer-form" onSubmit={saveSelection}>
+          {drawer.kind === "edit-concept" && activeConcept ? (
+            <>
+              <p className="map-editor-drawer-hint">
+                選択中の概念：<strong>{activeConcept.label}</strong>。削除すると、この概念に接続するリンク
+                {links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。
+              </p>
+              <label htmlFor={fieldId}>概念名</label>
+              <input
+                id={fieldId}
+                type="text"
+                autoComplete="off"
+                value={editLabel}
+                onChange={(event) => setEditLabel(event.target.value)}
+                required
+              />
+            </>
+          ) : activeLink ? (
+            <>
+              <p className="map-editor-drawer-hint">
+                選択中のリンク：<strong>{activeLink.label}</strong>
+              </p>
+              <label htmlFor={fieldId}>リンクラベル</label>
+              <input
+                id={fieldId}
+                type="text"
+                autoComplete="off"
+                value={editLabel}
+                onChange={(event) => setEditLabel(event.target.value)}
+                required
+              />
+              <p className="map-editor-drawer-hint">
+                接続元・接続先はCanvas上のLink handleをドラッグして変更できます。
+              </p>
+            </>
+          ) : null}
+          <div className="map-editor-drawer-actions">
+            <button type="button" className="is-danger" onClick={deleteSelection}>
+              {drawer.kind === "edit-concept" ? "削除" : "Linkを削除"}
+            </button>
+            <button type="submit" disabled={!editLabel.trim()}>
+              保存
+            </button>
+          </div>
+        </form>
+      )}
+    </aside>
+  );
+}

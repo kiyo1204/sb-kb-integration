@@ -1,3 +1,4 @@
+import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ConceptCanvas,
@@ -39,18 +40,19 @@ const mapId = "practice";
 const id = () => `practice-${newClientId()}`;
 const practiceSteps: { mode: PracticeStep; label: string }[] = [
   { mode: "PRIOR", label: "Scratch-Buildの練習" },
-  { mode: "KB", label: "Kit-Buildの練習" },
+  { mode: "KB", label: "KBの練習" },
   { mode: "INTEGRATION", label: "統合マップの練習" },
 ];
-type SbPracticeTask = { key: "concept.add" | "concept.move" | "concept.rename" | "link.add"; label: string };
+type SbPracticeTask = { key: SbPracticeProgress["completedTasks"][number]; label: string };
 type KitPracticeTask = { key: "kit.place" | "kit.judge" | "kit.correct" | "kit.rejudge"; label: string };
 const sbPracticeTasks: SbPracticeTask[] = [
   { key: "concept.add", label: "概念を追加する" },
-  { key: "concept.move", label: "概念を移動する" },
-  { key: "concept.rename", label: "概念名を変更する" },
-  { key: "link.add", label: "リンクを接続する" },
+  { key: "concept.rename", label: "概念の名前を変更する" },
+  { key: "concept.move", label: "概念をドラッグで移動する" },
+  { key: "link.add", label: "リンクの両端をつないで作成する" },
+  { key: "link.reconnect", label: "リンクの接続先を変更する" },
+  { key: "element.delete", label: "概念またはリンクを削除する" },
 ];
-const legacySbPracticeTasks = sbPracticeTasks.filter((task) => task.key !== "concept.rename");
 
 // The browser receives palette labels and opaque item IDs only. The fixed goal
 // graph and its correct endpoints remain in backend/src/tutorial-kit-practice.ts.
@@ -155,7 +157,7 @@ export default function TutorialPage({
   }
 
   function resetCurrentPractice() {
-    if (!window.confirm("この練習のMapと達成状況を初期化しますか？他の練習は保持されます。")) return;
+    if (!window.confirm("この練習のマップと達成状況を初期化しますか？他の練習は保持されます。")) return;
     if (practiceSessionId && getPracticeOwnerDigest() !== ownerDigest) {
       setStorageNotice("認証状態が変わったため、練習を初期化できません。利用状態を再確認してください。");
       return;
@@ -180,10 +182,9 @@ export default function TutorialPage({
     <main className="page tutorial-page">
       <section className="session-card tutorial-card">
         <header className="tutorial-heading">
-          <p className="home-card-kicker">通常の学習Sessionとは別の練習</p>
           <h1>操作の練習</h1>
           <p className="tutorial-practice-note">
-            Scratch-Build → Kit-Build → 統合マップの順で、各段階のすべての操作を完了すると次へ進めます。完了した段階へはいつでも戻り、練習内容を続けて確認できます。
+            SB → KB → 統合マップの順で、各段階のすべての操作を完了すると次へ進めます。完了した段階へはいつでも戻り、練習内容を続けて確認できます。
           </p>
           {storageNotice && <p role="alert">{storageNotice}</p>}
           {finishError && <p role="alert">{finishError}</p>}
@@ -319,7 +320,7 @@ function SbPracticeCanvas({
   const [linkLabel, setLinkLabel] = useState("");
   const [editLabel, setEditLabel] = useState("");
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
-  const tasks = progress.taskSetVersion === undefined ? legacySbPracticeTasks : sbPracticeTasks;
+  const tasks = sbPracticeTasks;
   const allTasksComplete = isPracticeStepComplete("PRIOR", progress);
   useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
   useEffect(() => {
@@ -354,6 +355,9 @@ function SbPracticeCanvas({
   async function savePracticeReconnection(link: MapLink, sourceConceptId: string, targetConceptId: string, position?: { x: number; y: number }) {
     const saved = update((current) => ({
       ...current,
+      completedTasks: (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId) &&
+        !current.completedTasks.includes("link.reconnect")
+        ? [...current.completedTasks, "link.reconnect"] : current.completedTasks,
       links: current.links.map((candidate) => candidate.id === link.id
         ? { ...candidate, sourceConceptId, targetConceptId,
           ...(position && { labelPositionX: position.x, labelPositionY: position.y }),
@@ -442,11 +446,9 @@ function SbPracticeCanvas({
     return update((current) => {
       const selected = current.concepts.find((concept) => concept.id === conceptId);
       if (!selected || selected.label === label) return current;
-      const completed = current.taskSetVersion === 2
-        ? current.completedTasks.includes("concept.rename")
-          ? current.completedTasks
-          : [...current.completedTasks, "concept.rename" as const]
-        : current.completedTasks;
+      const completed = current.completedTasks.includes("concept.rename")
+        ? current.completedTasks
+        : [...current.completedTasks, "concept.rename" as const];
       return {
         ...current,
         concepts: current.concepts.map((concept) => concept.id === conceptId ? { ...concept, label } : concept),
@@ -469,16 +471,21 @@ function SbPracticeCanvas({
     setDrawer({ kind: "closed" });
   }
 
+  function markDeletion(tasks: SbPracticeProgress["completedTasks"]): SbPracticeProgress["completedTasks"] {
+    return tasks.includes("element.delete") ? tasks : [...tasks, "element.delete"];
+  }
+
   function deleteSelection() {
     if (activeConcept) {
       const conceptId = activeConcept.id;
       update((current) => ({
         ...current,
+        completedTasks: markDeletion(current.completedTasks),
         concepts: current.concepts.filter((concept) => concept.id !== conceptId),
         links: current.links.filter((link) => link.sourceConceptId !== conceptId && link.targetConceptId !== conceptId),
       }));
     } else if (activeLink) {
-      update((current) => ({ ...current, links: current.links.filter((link) => link.id !== activeLink.id) }));
+      update((current) => ({ ...current, completedTasks: markDeletion(current.completedTasks), links: current.links.filter((link) => link.id !== activeLink.id) }));
     }
     setDrawer({ kind: "closed" });
   }
@@ -568,6 +575,7 @@ function SbPracticeCanvas({
               onLabelSave={async (conceptId, label) => { saveConceptLabel(conceptId, label); }}
               onConceptDelete={async (conceptId) => {
                 update((current) => ({ ...current,
+                  completedTasks: markDeletion(current.completedTasks),
                   concepts: current.concepts.filter((concept) => concept.id !== conceptId),
                   links: current.links.filter((link) => link.sourceConceptId !== conceptId && link.targetConceptId !== conceptId),
                 }));
@@ -577,7 +585,7 @@ function SbPracticeCanvas({
               }}
               onLinkReconnect={savePracticeReconnection}
               onLinkDelete={async (linkId) => {
-                update((current) => ({ ...current, links: current.links.filter((link) => link.id !== linkId) }));
+                update((current) => ({ ...current, completedTasks: markDeletion(current.completedTasks), links: current.links.filter((link) => link.id !== linkId) }));
               }}
               onKitConceptDrop={async () => undefined}
               onKitLinkCreate={async () => undefined}
@@ -627,123 +635,23 @@ function SbPracticeCanvas({
           </div>
 
           {drawer.kind !== "closed" && (
-            <aside className="map-editor-drawer" aria-label="マップ編集">
-              <div className="map-editor-drawer-heading">
-                <h2>
-                  {drawer.kind === "add-concept"
-                    ? "概念を追加"
-                    : drawer.kind === "add-link"
-                      ? "リンクを追加"
-                      : drawer.kind === "edit-concept"
-                        ? "概念を編集"
-                        : "リンクを編集"}
-                </h2>
-                <button
-                  type="button"
-                  aria-label="編集を閉じる"
-                  onClick={() => setDrawer({ kind: "closed" })}
-                >
-                  ×
-                </button>
-              </div>
-
-              {drawer.kind === "add-concept" && (
-                <form className="map-editor-drawer-form" onSubmit={addConcept}>
-                  <label htmlFor="tutorial-sb-concept-name">概念名</label>
-                  <input
-                    id="tutorial-sb-concept-name"
-                    type="text"
-                    autoComplete="off"
-                    autoFocus
-                    value={conceptLabel}
-                    onChange={(event) => setConceptLabel(event.target.value)}
-                    required
-                  />
-                  <div className="map-editor-drawer-actions">
-                    <button type="button" className="is-secondary" onClick={() => setDrawer({ kind: "closed" })}>
-                      キャンセル
-                    </button>
-                    <button type="submit" disabled={!conceptLabel.trim()}>
-                      概念を追加
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {drawer.kind === "add-link" && (
-                <form className="map-editor-drawer-form" onSubmit={startLinkCreation}>
-                  <label htmlFor="tutorial-sb-link-label">リンクラベル</label>
-                  <input
-                    id="tutorial-sb-link-label"
-                    type="text"
-                    autoComplete="off"
-                    autoFocus
-                    value={linkLabel}
-                    onChange={(event) => setLinkLabel(event.target.value)}
-                    required
-                  />
-                  <p className="map-editor-drawer-hint">
-                    接続を開始した後、リンクの両端を概念へドラッグします。
-                  </p>
-                  <div className="map-editor-drawer-actions">
-                    <button type="button" className="is-secondary" onClick={() => setDrawer({ kind: "closed" })}>
-                      キャンセル
-                    </button>
-                    <button type="submit" disabled={!linkLabel.trim()}>
-                      接続を開始
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {(drawer.kind === "edit-concept" || drawer.kind === "edit-link") && (
-                <form className="map-editor-drawer-form" onSubmit={saveSelection}>
-                  {drawer.kind === "edit-concept" && activeConcept ? (
-                    <>
-                      <p className="map-editor-drawer-hint">
-                        選択中の概念：<strong>{activeConcept.label}</strong>。削除すると、この概念に接続するリンク
-                        {links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。
-                      </p>
-                      <label htmlFor="tutorial-sb-concept-edit-label">概念名</label>
-                      <input
-                        id="tutorial-sb-concept-edit-label"
-                        type="text"
-                        autoComplete="off"
-                        value={editLabel}
-                        onChange={(event) => setEditLabel(event.target.value)}
-                        required
-                      />
-                    </>
-                  ) : activeLink ? (
-                    <>
-                      <p className="map-editor-drawer-hint">
-                        選択中のリンク：<strong>{activeLink.label}</strong>
-                      </p>
-                      <label htmlFor="tutorial-sb-link-edit-label">リンクラベル</label>
-                      <input
-                        id="tutorial-sb-link-edit-label"
-                        type="text"
-                        autoComplete="off"
-                        value={editLabel}
-                        onChange={(event) => setEditLabel(event.target.value)}
-                        required
-                      />
-                      <p className="map-editor-drawer-hint">
-                        接続元・接続先はCanvas上のLink handleをドラッグして変更できます。
-                      </p>
-                    </>
-                  ) : null}
-                  <div className="map-editor-drawer-actions">
-                    <button type="button" className="is-danger" onClick={deleteSelection}>
-                      {drawer.kind === "edit-concept" ? "削除" : "Linkを削除"}
-                    </button>
-                    <button type="submit" disabled={!editLabel.trim()}>
-                      保存
-                    </button>
-                  </div>
-                </form>
-              )}
-            </aside>
+            <PracticeEditorDrawer
+              drawer={drawer}
+              close={() => setDrawer({ kind: "closed" })}
+              conceptLabel={conceptLabel}
+              setConceptLabel={setConceptLabel}
+              linkLabel={linkLabel}
+              setLinkLabel={setLinkLabel}
+              editLabel={editLabel}
+              setEditLabel={setEditLabel}
+              activeConcept={activeConcept}
+              activeLink={activeLink}
+              links={links}
+              addConcept={addConcept}
+              startLinkCreation={startLinkCreation}
+              saveSelection={saveSelection}
+              deleteSelection={deleteSelection}
+            />
           )}
         </div>
       </div>
@@ -960,7 +868,7 @@ function KitPracticeCanvas({
 
   const resultMessage = result?.matched
     ? hasFullPlacementMismatch && correctedAfterMismatch
-      ? "練習用Kitと一致しました。"
+      ? "練習用キットと一致しました。"
       : !hasFullPlacementMismatch
         ? "最初の判定で一致しました。残りの課題も確認するには、「必要とする」の両端を一度逆に接続して判定し、不一致を確認してから正しい向きに戻し、もう一度判定してください。"
         : "一致しています。配置後の不一致を確認し、接続を見直してから再判定してください。"
@@ -968,9 +876,9 @@ function KitPracticeCanvas({
 
   return (
     <>
-      <h2 id="tutorial-practice-heading">Kit-Buildの練習</h2>
+      <h2 id="tutorial-practice-heading">KBの練習</h2>
       <p className="tutorial-practice-description">
-        光合成Kitの部品を配置し、一致状況を確認します。不一致の結果を見てリンクの向きを修正し、もう一度判定してください。配置位置は判定に含まれません。
+        光合成キットの部品を配置し、一致状況を確認します。不一致の結果を見てリンクの向きを修正し、もう一度判定してください。配置位置は判定に含まれません。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
       <section className="tutorial-task-progress" aria-label="操作練習の課題">
@@ -991,8 +899,8 @@ function KitPracticeCanvas({
         </ol>
       </section>
 
-      <section className="kit-feedback-actions" aria-label="Kitの一致確認">
-        <p>配置した部品の一致状況を確認できます。判定はこの練習用Kitに対して行います。</p>
+      <section className="kit-feedback-actions" aria-label="キットの一致確認">
+        <p>配置した部品の一致状況を確認できます。判定はこの練習用キットに対して行います。</p>
         <KitBuildFeedbackCheckButton
           disabled={checking || storageBlocked || reconnectionDraft !== null}
           loading={checking}
@@ -1000,7 +908,7 @@ function KitPracticeCanvas({
           onClick={() => void checkKit()}
         />
         {reconnectionDraft && <p>リンクの再接続を完了するか、取り消すと判定できます。</p>}
-        {checking && <p role="status">練習用Kitを確認しています…</p>}
+        {checking && <p role="status">練習用キットを確認しています…</p>}
         {error && <p role="alert">{error}</p>}
         {result && (
           <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
@@ -1020,7 +928,7 @@ function KitPracticeCanvas({
         showZoomControls
         concepts={concepts}
         links={links}
-        kitDefinitionName="Development Kit：光合成"
+        kitDefinitionName="練習用キット：光合成"
         kitPaletteCopy="kits"
         kitConcepts={photosynthesisKitConcepts.map((item) => ({
           ...item,

@@ -577,7 +577,7 @@ try {
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   assert.ok((await page.locator("main").innerText()).includes("TEST ONLY SB"));
   await page.getByRole("button", { name: "開始する", exact: true }).click();
-  await page.getByRole("heading", { name: /Scratch-Build/ }).waitFor();
+  await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
   await page.locator(".experiment-task-instructions summary").click();
   assert.ok(
     (await page.locator(".experiment-task-instructions").innerText()).includes(
@@ -597,7 +597,7 @@ try {
     "unsaved drawer prevents submission",
   );
   await page
-    .getByRole("button", { name: "Drawerを閉じる", exact: true })
+    .getByRole("button", { name: "編集欄を閉じる", exact: true })
     .click();
   await page.getByRole("button", { name: "全体表示", exact: true }).click();
   await page
@@ -622,7 +622,7 @@ try {
   });
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
-  await page.getByRole("heading", { name: /Scratch-Build/ }).waitFor();
+  await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
   await page.locator(".concept-node").first().waitFor();
   assert.equal(await page.locator(".experiment-seed-guidance").count(), 0);
   await page.screenshot({
@@ -636,7 +636,7 @@ try {
   const reopenCurrentMap = async () => {
     await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
     await page.getByRole("button", { name: "続ける", exact: true }).click();
-    await page.getByRole("heading", { name: /Scratch-Build/ }).waitFor();
+    await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
     await page.locator(".experiment-seed-guidance").waitFor();
   };
   const scrollSeed = await page.evaluate(async (sessionId) => {
@@ -850,7 +850,7 @@ try {
   try {
     await seedNode.click();
     await page
-      .getByRole("button", { name: "Drawerを閉じる", exact: true })
+      .getByRole("button", { name: "編集欄を閉じる", exact: true })
       .waitFor();
   } finally {
     page.off("request", countClickPositionWrites);
@@ -863,7 +863,7 @@ try {
   assert.ok(await page.locator(".experiment-seed-guidance").isVisible());
   await page.screenshot({ path: join(dir, "sb-selected.png"), fullPage: true });
   await page
-    .getByRole("button", { name: "Drawerを閉じる", exact: true })
+    .getByRole("button", { name: "編集欄を閉じる", exact: true })
     .click();
   await page.context().setOffline(true);
   await page
@@ -884,8 +884,13 @@ try {
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
-    .getByRole("heading", { name: "STEP 3：Kit-Build", exact: true })
+    .getByRole("heading", { name: "ステップ 3：KB", exact: true })
     .waitFor();
+  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
+  await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "一致状況を確認", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "一時提出", exact: true }).count(), 1);
   assert.ok(
     await page
       .getByRole("button", { name: "最終提出", exact: true })
@@ -1026,7 +1031,7 @@ try {
   });
   assert.ok(
     scrolledPart.scrollLeft > 0,
-    "second Kit Concept is reached by horizontal scrolling",
+    "second kit concept is reached by horizontal scrolling",
   );
   assert.equal(scrolledPart.visible, true);
   const from = await part.boundingBox(),
@@ -1130,8 +1135,9 @@ try {
     "server still supplies a valid device generation",
   );
   await page
-    .getByRole("heading", { name: "STEP 3：Kit-Build", exact: true })
+    .getByRole("heading", { name: "ステップ 3：KB", exact: true })
     .waitFor();
+  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
   assert.ok(
     await page
       .getByRole("button", { name: "最終提出", exact: true })
@@ -1166,7 +1172,7 @@ try {
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
-    .getByRole("heading", { name: "STEP 4：統合", exact: true })
+    .getByRole("heading", { name: "ステップ 4：統合", exact: true })
     .waitFor();
   assert.equal(
     await page.getByRole("button", { name: "一時提出", exact: true }).count(),

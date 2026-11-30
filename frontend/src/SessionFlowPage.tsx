@@ -410,7 +410,7 @@ function SessionDashboard({
         map = await requestJson(`/api/session-stages/${stage.id}/prior-map`, "POST");
       } else if (stage.stageType === "KB_MAP") {
         const kitId = flow.session.researchKitDefinitionId;
-        if (!kitId) throw new Error("このセッションにKitが割り当てられていません。");
+        if (!kitId) throw new Error(isLearner ? "このセッションにキットが設定されていません。" : "このセッションにKitが割り当てられていません。");
         map = await requestJson(`/api/kits/${kitId}/kb-map`, "POST", {
           sessionStageId: stage.id,
         });
@@ -418,13 +418,13 @@ function SessionDashboard({
         const priorStage = flow.stages.find((item) => item.stageType === "PRIOR_MAP");
         const kbStage = flow.stages.find((item) => item.stageType === "KB_MAP");
         if (!priorStage?.mapId || !kbStage?.mapId) {
-          throw new Error("Scratch-BuildまたはKit-Build マップが見つかりません。");
+          throw new Error(isLearner ? "SBまたはKBマップが見つかりません。" : "Scratch-BuildまたはKit-Build マップが見つかりません。");
         }
         const kbMap = await requestJson<{ kitDefinitionId: string | null }>(
           `/api/maps/${kbStage.mapId}`,
         );
         if (!kbMap.kitDefinitionId) {
-          throw new Error("Kit-Build マップにKitDefinitionが設定されていません。");
+          throw new Error(isLearner ? "KBマップにキットが設定されていません。" : "Kit-Build マップにKitDefinitionが設定されていません。");
         }
         map = await requestJson(`/api/maps/${priorStage.mapId}/integration`, "POST", {
           sessionStageId: stage.id,
@@ -533,17 +533,33 @@ function SessionDashboard({
     requestedStage.id !== flow.currentStage?.id;
   const current = flow.currentStage;
   // Only the four-activity learner flow uses concise, non-numbered activity names.
-  // Keep researcher and older protocols' STEP labels unchanged.
+  // Keep researcher labels unchanged while localizing participant-facing steps.
   const conciseLearnerFlow = isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1";
   const label = (stage: SessionStage) => {
     if (conciseLearnerFlow)
-      return stage.stageType === "INTEGRATION_MAP"
-        ? "統合マップ"
-        : stageLabels[stage.stageType].replace(/^STEP \d+：/, "");
+      return ({
+        LESSON: "授業動画",
+        PRIOR_MAP: "SB",
+        KB_MAP: "KB",
+        INTEGRATION_MAP: "統合マップ",
+        PRE_ASSESSMENT: "事前評価",
+        SELF_STUDY: "自主学習",
+        POST_ASSESSMENT: "事後評価",
+        SURVEY: "アンケート",
+      } satisfies Record<StageType, string>)[stage.stageType];
+    if (isLearner && stage.stageType === "PRIOR_MAP")
+      return flow.session.protocolKey === "STAGE1_5"
+        ? `ステップ ${stage.orderIndex + 1}：学習者マップ（SB）`
+        : `ステップ ${stage.orderIndex + 1}：SB`;
+    if (isLearner && stage.stageType === "KB_MAP")
+      return `ステップ ${stage.orderIndex + 1}：KB`;
     if (isLearner && (stage.stageType === "PRE_ASSESSMENT" || stage.stageType === "POST_ASSESSMENT")) return "評価問題";
-    if(flow.session.protocolKey==="STAGE1_5" && stage.stageType==="PRIOR_MAP")return "STEP 2：学習者マップ（Scratch-Build）";
-    return flow.session.protocolKey === "STAGE1_6"
-      ? `STEP ${stage.orderIndex + 1}：${stage.stageType === "INTEGRATION_MAP" ? "統合マップ" : stageLabels[stage.stageType].replace(/^STEP \d+：/, "")}`
+    if (isLearner && flow.session.protocolKey === "STAGE1_5" && stage.stageType === "PRIOR_MAP")
+      return `ステップ ${stage.orderIndex + 1}：学習者マップ（SB）`;
+    if (flow.session.protocolKey === "STAGE1_6")
+      return `${isLearner ? "ステップ" : "STEP"} ${stage.orderIndex + 1}：${stage.stageType === "INTEGRATION_MAP" ? "統合マップ" : stageLabels[stage.stageType].replace(/^STEP \d+：/, "")}`;
+    return isLearner
+      ? stageLabels[stage.stageType].replace(/^STEP/, "ステップ")
       : stageLabels[stage.stageType];
   };
   const timed = ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) && (current?.stageType === "SELF_STUDY" || current?.stageType === "INTEGRATION_MAP");
@@ -565,7 +581,7 @@ function SessionDashboard({
         {flow.session.status === "NOT_STARTED" && (
           <div className="session-current-panel">
             <h2>{flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? "活動の案内" : "セッションを開始してください"}</h2>
-            {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && <p>授業・動画、Scratch-Build、Kit-Build、統合マップの順に操作します。各画面の案内を確認して進んでください。</p>}
+            {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && <p>授業・動画、SB、KB、統合マップの順に操作します。各画面の案内を確認して進んでください。</p>}
             <p>開始後、最初の活動から順番に進みます。</p>
             {isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? (
               <section
@@ -575,7 +591,7 @@ function SessionDashboard({
                 <div>
                   <h3 id="session-practice-heading">操作の練習</h3>
                   <p>
-                    Scratch-Build、Kit-Build、統合マップの練習をすべて完了するとセッションを開始できます。
+                    SB、KB、統合マップの練習をすべて完了するとセッションを開始できます。
                   </p>
                 </div>
                 <button type="button" className="session-secondary-button" onClick={() => {
@@ -637,8 +653,8 @@ function SessionDashboard({
                 {isLearner ? <>
                   {studyStatus === "loading" && <p role="status">2枚のマップを読み込んでいます…</p>}
                   {studyStatus === "error" && <div className="session-study-error" role="alert"><p>2枚のマップを表示できませんでした。接続を確認し、もう一度お試しください。解決しない場合は研究者に連絡してください。</p><button type="button" className="session-secondary-button" onClick={() => { setStudyStatus("loading"); setStudyRetry(value => value + 1); }}>再読み込み</button></div>}
-                  {studyStatus === "ready" && studySnapshots && <div className="session-study-compare"><ReadOnlyMapSnapshot key={studySnapshots.prior.mapId} snapshot={studySnapshots.prior} title="Scratch-Build（自分が提出したマップ）" allowZoom /><ReadOnlyMapSnapshot key={studySnapshots.kb.mapId} snapshot={studySnapshots.kb} title="Kit-Build（キットを使ったマップ）" allowZoom /></div>}
-                </> : <div>{studyMaps.map((map) => <a key={map.id} className="session-secondary-button" href={`/maps/${map.id}`}>{map.type === "PRIOR" ? "Scratch-Build" : "Kit-Build"}</a>)}</div>}
+                  {studyStatus === "ready" && studySnapshots && <div className="session-study-compare"><ReadOnlyMapSnapshot key={studySnapshots.prior.mapId} snapshot={studySnapshots.prior} title="SB（自分が提出したマップ）" allowZoom /><ReadOnlyMapSnapshot key={studySnapshots.kb.mapId} snapshot={studySnapshots.kb} title="KB（キットを使ったマップ）" allowZoom /></div>}
+        </> : <div>{studyMaps.map((map) => <a key={map.id} className="session-secondary-button" href={`/maps/${map.id}`}>{map.type === "PRIOR" ? "Scratch-Build" : "Kit-Build"}</a>)}</div>}
               </div>}
               {current.stageType === "INTEGRATION_MAP" && <p>{integrationSubmitted ? "統合マップは提出済みです。" : remaining === 0 ? flow.currentIntegrationMapExists ? "統合マップの自動提出を確認しています。処理が続く場合は研究者に連絡してください。" : "時間が終了しました。" : "時間内は統合マップを編集できます。時間終了時に自動提出されます。"}</p>}
               {!isLearner && current.stageType === "INTEGRATION_MAP" && flow.currentMapAutoSubmittedAt && <p>自動提出日時: {new Date(flow.currentMapAutoSubmittedAt).toLocaleString()}</p>}
