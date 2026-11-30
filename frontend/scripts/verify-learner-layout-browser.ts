@@ -237,9 +237,9 @@ try {
       await page.goto(new URL(path, vite.resolvedUrls!.local[0]!).toString());
       const expectedHeading = {
         lesson: "授業動画",
-        prior: "STEP 2：Scratch-Build",
-        kb: "STEP 3：Kit-Build",
-        integration: "STEP 4：統合",
+        prior: "ステップ 2：SB",
+        kb: "ステップ 3：KB",
+        integration: "ステップ 4：統合",
       }[screen];
       await page
         .getByRole("heading", { name: expectedHeading, exact: true })
@@ -506,7 +506,7 @@ try {
           );
           await page.getByText("現在の活動", { exact: true }).waitFor();
         }
-        const activity = screen === "lesson" ? "授業動画" : "Scratch-Build";
+        const activity = screen === "lesson" ? "授業動画" : "SB";
         assert.equal(
           await page.locator(".session-current-panel h2").innerText(),
           activity, "current activity uses a concise label without STEP",
