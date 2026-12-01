@@ -988,54 +988,75 @@ try {
     "bounded visible working area",
   );
   await page.setViewportSize({ width: 1366, height: 1200 });
-  assert.equal(await page.locator(".kit-palette-list").count(), 2);
-  assert.ok(
-    await page
-      .locator(".kit-palette-list")
-      .evaluateAll((nodes) =>
-        nodes.every((n) => getComputedStyle(n).overflowX === "auto"),
-      ),
-    "independent scrolling palettes",
-  );
   await page
     .locator("#kb-submission-guidance")
     .filter({ hasText: "確認結果：不一致" })
     .waitFor();
   await page.screenshot({ path: join(dir, "kb-mismatch.png"), fullPage: true });
-  // Force the existing two-item real palette into a scrollable row in this
-  // test only, then use the scrolled part through the actual learner API.
-  const conceptList = page.locator(".kit-palette-list").first(),
-    part = page.locator(".kit-palette-part.is-concept").nth(1),
-    canvas = page.locator(".concept-canvas").first();
-  const paletteWidth = await conceptList.evaluate((list) => {
-    const first = list.firstElementChild as HTMLElement | null;
-    if (!first) throw new Error("palette concept fixture unavailable");
-    first.style.flex = `0 0 ${list.clientWidth}px`;
-    return { clientWidth: list.clientWidth, scrollWidth: list.scrollWidth };
-  });
-  assert.ok(paletteWidth.scrollWidth > paletteWidth.clientWidth);
-  await part.scrollIntoViewIfNeeded();
-  const scrolledPart = await conceptList.evaluate((list) => {
-    const item = list.querySelectorAll<HTMLElement>(
-        ".kit-palette-part.is-concept",
-      )[1],
-      viewport = list.getBoundingClientRect(),
-      bounds = item?.getBoundingClientRect();
-    return {
-      scrollLeft: list.scrollLeft,
-      visible:
-        !!bounds &&
-        bounds.right > viewport.left &&
-        bounds.left < viewport.right,
-    };
-  });
+  const palette = page.locator(".is-kb-palette");
+  const lists = palette.locator(".kit-palette-list");
+  assert.equal(await lists.count(), 2);
   assert.ok(
-    scrolledPart.scrollLeft > 0,
-    "second kit concept is reached by horizontal scrolling",
+    await lists.evaluateAll((nodes) =>
+      nodes.every((node) => {
+        const style = getComputedStyle(node);
+        return style.flexWrap === "wrap" && style.overflowX === "visible";
+      }),
+    ),
+    "KB lists wrap without independent horizontal scrollbars",
   );
-  assert.equal(scrolledPart.visible, true);
-  const from = await part.boundingBox(),
-    box = await canvas.boundingBox();
+  assert.equal(await palette.evaluate((node) => getComputedStyle(node).overflowY), "auto");
+  const conceptList = palette.locator(".kit-palette-concepts .kit-palette-list");
+  const part = conceptList.locator(".kit-palette-part.is-concept").last();
+  const linkPart = palette.locator(".kit-palette-links .kit-palette-part").last();
+  const canvas = page.locator(".concept-canvas").first();
+  const canvasViewport = page.locator(".concept-canvas-viewport");
+
+  // The real API fixture has two concepts and one link. Force a second concept
+  // row and a short scrollport without replacing the application's scroll rules.
+  await palette.evaluate((node) => {
+    node.style.maxHeight = "100px";
+    const first = node.querySelector<HTMLElement>(".kit-palette-concepts li");
+    if (!first) throw new Error("palette concept fixture unavailable");
+    first.style.flexBasis = "100%";
+    first.style.maxWidth = "100%";
+    node.scrollTop = 0;
+  });
+  assert.ok(await conceptList.evaluate((list) =>
+    list.lastElementChild!.getBoundingClientRect().top >
+      list.firstElementChild!.getBoundingClientRect().top,
+  ), "second concept wraps");
+  assert.ok(await palette.evaluate((node) =>
+    node.scrollHeight > node.clientHeight && node.scrollWidth <= node.clientWidth,
+  ), "palette overflows only vertically");
+
+  const canvasScroll = () => canvasViewport.evaluate(
+    (node) => [node.scrollLeft, node.scrollTop],
+  );
+  const initialCanvasScroll = await canvasScroll();
+  async function revealPart(item: typeof part) {
+    await item.scrollIntoViewIfNeeded();
+    const geometry = await item.evaluate((node) => {
+      const panel = node.closest<HTMLElement>(".is-kb-palette")!;
+      const bounds = node.getBoundingClientRect();
+      const top = panel.getBoundingClientRect().top + panel.clientTop;
+      return {
+        scrollTop: panel.scrollTop,
+        scrollLeft: panel.scrollLeft,
+        visible: bounds.top >= top - 1 &&
+          bounds.bottom <= top + panel.clientHeight + 1,
+      };
+    });
+    assert.ok(geometry.scrollTop > 0, "part requires vertical palette scrolling");
+    assert.equal(geometry.scrollLeft, 0);
+    assert.equal(geometry.visible, true);
+    assert.deepEqual(await canvasScroll(), initialCanvasScroll,
+      "scrolling either palette group leaves canvas scroll unchanged");
+    return geometry.scrollTop;
+  }
+  const conceptScroll = await revealPart(part);
+  const from = await part.boundingBox();
+  const box = await canvasViewport.boundingBox();
   assert.ok(box && from);
   page.on("response", (r) => {
     if (r.url().includes("/import"))
@@ -1075,10 +1096,32 @@ try {
     );
     return parts[1]?.disabled === false;
   });
-  await conceptList.evaluate((list) => {
-    const first = list.firstElementChild as HTMLElement | null;
-    if (first) first.style.flex = "";
-    list.scrollLeft = 0;
+  assert.ok(await revealPart(linkPart) > conceptScroll,
+    "link at the bottom of the palette is reachable below the last concept");
+  const linkLabel = (await linkPart.locator("span").innerText()).trim();
+  const linkFrom = await linkPart.boundingBox();
+  const linkTarget = await canvasViewport.boundingBox();
+  assert.ok(linkFrom && linkTarget);
+  await page.mouse.move(linkFrom.x + linkFrom.width / 2, linkFrom.y + linkFrom.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(linkTarget.x + 250, linkTarget.y + 100, { steps: 15 });
+  await page.mouse.move(linkTarget.x + 255, linkTarget.y + 105);
+  await page.mouse.up();
+  const cancelLink = canvas.getByRole("button", {
+    name: `${linkLabel}をキャンセル`,
+    exact: true,
+  });
+  await cancelLink.waitFor();
+  await cancelLink.click();
+  await cancelLink.waitFor({ state: "hidden" });
+  await palette.evaluate((node) => {
+    node.style.maxHeight = "";
+    const first = node.querySelector<HTMLElement>(".kit-palette-concepts li");
+    if (first) {
+      first.style.flexBasis = "";
+      first.style.maxWidth = "";
+    }
+    node.scrollTop = 0;
   });
   await page.screenshot({ path: join(dir, "p06.png"), fullPage: true });
   // Use the same application client for the rest of the synthetic graph, preserving
