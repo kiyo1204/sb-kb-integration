@@ -466,11 +466,9 @@ async function installIntegrationDeadlineFlowFixture(
   };
 }
 
-async function readDisplayedRemainingSeconds(page: Page) {
-  const label = await page.locator(".integration-deadline-status").innerText();
-  const match = label.match(/(\d+):(\d{2})$/);
-  assert.ok(match, "active deadline displays a numeric minutes:seconds value");
-  return Number(match[1]) * 60 + Number(match[2]);
+async function assertIntegrationTimerHidden(page: Page) {
+  assert.equal(await page.locator('[role="timer"], .session-timer').count(), 0);
+  assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
 }
 
 async function captureBeforeAfter(
@@ -1909,7 +1907,14 @@ try {
       2,
       "integration practice explains display-only numbering and origins",
     );
-    assert.equal(await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(), 1);
+    const practiceReference = activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" });
+    const practiceRequiredLink = practiceReference.locator(`.link-connector[data-connector-id="${requiredLinkId}"]`);
+    await practiceRequiredLink.waitFor();
+    assert.deepEqual(await readKitLinkPosition(practiceRequiredLink), kitPositionAfterReconnect);
+    assert.equal(await practiceReference.locator(".concept-node").count(), 3);
+    assert.equal(await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(), 0);
+    await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
     assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress ol li").count(), 4);
     const integrationTasks = await activeTutorialPanel.locator(".tutorial-task-progress ol li").allInnerTexts();
     assert.equal(integrationTasks.length, 4);
@@ -2106,6 +2111,9 @@ try {
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
       await tutorialPage.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
       assert.equal(await tutorialPage.getByRole("button", { name: "統合マップの練習", exact: true }).getAttribute("aria-pressed"), "true", "P02 resumes the unfinished integration mode");
+      await activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2, "the merged practice map is restored");
       assert.deepEqual(await readNodes(copiedNodes), editedCopy, "the edited integration copy is restored");
       await importedPlant.waitFor();
@@ -2166,6 +2174,9 @@ try {
         } }));
       }, { key: legacyIntegrationKey, sessionId: p02SessionId });
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
+      await activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       await activeTutorialPanel.getByRole("heading", { name: "旧統合記録" }).waitFor();
       await activeTutorialPanel.getByText(/^課題1：キットから概念/).waitFor();
       await activeTutorialPanel.getByText(/^課題2：同名概念を選ぶ.*課題3：マージする/).waitFor();
@@ -2174,6 +2185,9 @@ try {
       assert.ok(await plantPart.isEnabled());
       tutorialPage.once("dialog", dialog => dialog.accept());
       await tutorialPage.getByRole("button", { name: "この練習をやり直す", exact: true }).click();
+      await activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2, "reset restores only the integration practice's initial map");
       assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "3 / 4 件達成");
       assert.equal(await tutorialPage.getByRole("button", { name: "練習内で提出", exact: true }).isDisabled(), true, "reset integration practice cannot remain submitted");
@@ -2182,6 +2196,9 @@ try {
       assert.equal(await tutorialPage.getByRole("button", { name: "セッションを開始", exact: true }).isDisabled(), true, "resetting one practice clears the P02 completion gate");
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
       await tutorialPage.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
+      await activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "3 / 4 件達成", "reopening retains integration achievements");
       assert.equal(await practiceSubmitButton.isDisabled(), true);
       await tutorialPage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }).click();
@@ -2203,6 +2220,9 @@ try {
 
       tutorialPage.once("dialog", (dialog) => dialog.accept());
       await tutorialPage.getByRole("button", { name: "この練習をやり直す", exact: true }).click();
+      await activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       const sbRecordKey = legacyIntegrationKey.replace(/:INTEGRATION$/, ":PRIOR");
       const readStored = (key: string) => tutorialPage.evaluate((key) => sessionStorage.getItem(key), key);
       const originalSb = await readStored(sbRecordKey);
@@ -2235,6 +2255,9 @@ try {
       assert.equal(beforeRecovery.links.length, 1);
       await tutorialPage.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
+      await activeTutorialPanel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       await recover.waitFor();
       assert.equal(await copiedNodes.count(), 0);
       assert.equal(await practiceConcept("practice-sb-photosynthesis").count(), 0);
@@ -2505,6 +2528,9 @@ try {
           await page.getByRole("button", { name: "統合マップの練習", exact: true }).click();
           const panel = page.locator(".tutorial-practice-panel:not([hidden])");
           await panel.getByRole("heading", { name: "統合マップの練習" }).waitFor();
+          await panel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+          await panel.getByRole("button", { name: "キット一覧に戻る" }).click();
+          await panel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
           const readRecord = () => page.evaluate((key) => sessionStorage.getItem(key), integrationKey);
           const setWriteFailure = (blocked: boolean) => page.evaluate((blocked) => {
             if (blocked) sessionStorage.setItem("synthetic-block-integration-write", "1");
@@ -2551,6 +2577,9 @@ try {
           const submitted = (await readRecord())!;
           await page.getByRole("button", { name: "練習を終了", exact: true }).click();
           await open.click();
+          await panel.getByRole("region", { name: "本人のKB練習マップ" }).waitFor();
+          await panel.getByRole("button", { name: "キット一覧に戻る" }).click();
+          await panel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
           await panel.getByRole("button", { name: "練習内で提出済み", exact: true }).waitFor();
           assert.equal(await progress.innerText(), "4 / 4 件達成");
           assert.equal(await panel.locator(".kit-palette-part.is-concept:disabled").count(), 3);
@@ -3109,16 +3138,14 @@ try {
     await pendingObservation.waitFor();
     await waitForDeadlineLayoutToSettle(countdownPage, "observation-pending");
     const pendingLayout = await readDeadlineLayout(countdownPage);
-    const initialRemaining = await readDisplayedRemainingSeconds(countdownPage);
-    assert.ok(initialRemaining > 0 && initialRemaining < 90);
+    await assertIntegrationTimerHidden(countdownPage);
     const initialCanvasTop = await canvasTop(countdownPage);
     await countdownPage.waitForTimeout(1200);
-    const afterTickRemaining = await readDisplayedRemainingSeconds(countdownPage);
-    assert.ok(afterTickRemaining < initialRemaining);
+    await assertIntegrationTimerHidden(countdownPage);
     await assertCanvasTopStable(
       countdownPage,
       initialCanvasTop,
-      "changing countdown digits does not move the canvas",
+      "the active deadline does not move the canvas",
     );
     const failedObservation = countdownPage.waitForResponse((response) =>
       isPauseObservation(response.request()) && response.status() === 503,
@@ -3154,25 +3181,16 @@ try {
     await countdownPage.locator(".integration-deadline-status").waitFor();
     await countdownPage.locator(".map-editor-history-actions").waitFor();
     await waitForDeadlineLayoutToSettle(countdownPage, "countdown-reloaded");
-    const afterReloadRemaining =
-      await readDisplayedRemainingSeconds(countdownPage);
-    assert.ok(
-      afterReloadRemaining < initialRemaining,
-      "reload recalculates against the same server deadline instead of restarting it",
-    );
+    await assertIntegrationTimerHidden(countdownPage);
     const reloadedCanvasTop = await canvasTop(countdownPage);
 
     await countdownPage.evaluate(() => window.dispatchEvent(new Event("blur")));
-    const beforeBackgroundResume =
-      await readDisplayedRemainingSeconds(countdownPage);
     await countdownPage.waitForTimeout(1200);
     await countdownPage.evaluate(() => {
       window.dispatchEvent(new Event("focus"));
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    const afterBackgroundResume =
-      await readDisplayedRemainingSeconds(countdownPage);
-    assert.ok(afterBackgroundResume < beforeBackgroundResume);
+    await assertIntegrationTimerHidden(countdownPage);
     await assertCanvasTopStable(
       countdownPage,
       reloadedCanvasTop,
@@ -3196,6 +3214,19 @@ try {
     const submissionPage = await submissionContext.newPage();
     await submissionPage.clock.install();
     await installApiFixture(submissionPage, "legacy-session");
+    let kbReferenceAvailable: "missing" | "error" | "available" = "missing";
+    const referenceMapId = "00000000-0000-4000-8000-000000000098";
+    await submissionPage.route(`**/api/sessions/${deadlineSessionId}/integration-kb-reference`, (route) =>
+      kbReferenceAvailable === "available" ? json(route, {
+        mapId: referenceMapId,
+        mapType: "KB",
+        concepts: [{
+          id: productionDuplicateConceptIds.kb, mapId: referenceMapId, label: "提出済みKBの合成概念",
+          positionX: 100, positionY: 100, mergedIntoConceptId: null,
+        }],
+        links: [],
+      }) : json(route, { error: "integration_kb_reference_unavailable" }, kbReferenceAvailable === "missing" ? 404 : 500),
+    );
     await submissionPage.route(deadlineEventRoute, acknowledgeDeadlineEvent);
     const submissionFixture = await installProductionIntegrationMapFixture(
       submissionPage,
@@ -3251,11 +3282,26 @@ try {
       ".integration-deadline-status",
     );
     await submissionLabel.waitFor();
+    await submissionPage.getByText("参照できる提出済みKBマップがありません。").waitFor();
+    await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await submissionPage.locator(".kit-palette").waitFor();
+    kbReferenceAvailable = "error";
+    await submissionPage.getByRole("button", { name: "KBマップを参照" }).click();
+    await submissionPage.getByRole("alert").getByText("KBマップを取得できませんでした。接続を確認してください。").waitFor();
+    await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await submissionPage.locator(".kit-palette").waitFor();
+    kbReferenceAvailable = "available";
+    await submissionPage.getByRole("button", { name: "KBマップを参照" }).click();
+    const submittedReference = submissionPage.getByRole("region", { name: "本人が提出したKBマップ" });
+    await submittedReference.getByText("提出済みKBの合成概念").waitFor();
+    assert.equal(await submissionPage.locator(".kit-palette").count(), 0);
+    await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await submissionPage.locator(".kit-palette").waitFor();
     await submissionPage.locator(".map-editor-history-actions").waitFor();
     await waitForDeadlineLayoutToSettle(submissionPage, "before-deadline");
-    const beforeDeadlineRemaining =
-      await readDisplayedRemainingSeconds(submissionPage);
-    assert.ok(beforeDeadlineRemaining > 0);
+    await assertIntegrationTimerHidden(submissionPage);
+    assert.equal(await submissionLabel.innerText(), "編集中");
+    assert.equal(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isEnabled(), true);
     const beforeDeadlineLayout = await readDeadlineLayout(submissionPage);
     deadlineExpired = true;
     await submissionPage.clock.fastForward(submissionDurationSeconds * 1000);
@@ -3270,6 +3316,8 @@ try {
     assert.ok(submissionFlow.requestCount() >= 2);
     if (width === 1366) await observeMapAccessDenial();
     assert.equal(await submissionLabel.innerText(), "提出状態を確認中", "access denial does not confirm submission");
+    await assertIntegrationTimerHidden(submissionPage);
+    assert.equal(await submissionPage.getByRole("button", { name: "KBマップを参照" }).isDisabled(), true);
     assert.equal(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled(), true);
     assert.equal(
       submissionFixture.snapshot().status,

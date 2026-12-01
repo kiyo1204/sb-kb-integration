@@ -85,6 +85,7 @@ export default function TutorialPage({
     navigation: readPracticeRecord(practiceSessionId, "navigation", () => ({ mode: "PRIOR" as PracticeStep }), isValidPracticeNavigation, ownerDigest),
   }));
   const [latestSbPractice, rememberSbPractice] = useState(initialProgress.sb.value);
+  const [latestKbPractice, rememberKbPractice] = useState(initialProgress.kb.value);
   const liveTasks = useRef<Partial<Record<PracticeStep, readonly string[]>>>({});
   const rememberTasks = useCallback((step: PracticeStep, tasks: readonly string[]) => {
     liveTasks.current[step] = tasks;
@@ -287,7 +288,7 @@ export default function TutorialPage({
               inert={mode !== step.mode}
             >
               {step.mode === "INTEGRATION" ? (
-                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} sbProgress={latestSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} onTasks={rememberTasks} />
+                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} onTasks={rememberTasks} />
               ) : step.mode === "PRIOR" ? (
                 <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR:${resetVersions.PRIOR}`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} onTasks={rememberTasks} />
               ) : (
@@ -296,6 +297,7 @@ export default function TutorialPage({
                   active={mode === "KB"}
                   visit={kitVisit}
                   sessionId={practiceSessionId}
+                  onProgress={rememberKbPractice}
                   onComplete={completeStep}
                   retainedTasks={retainedTasks.KB}
                   onTasks={rememberTasks}
@@ -720,6 +722,7 @@ function KitPracticeCanvas({
   active,
   visit,
   sessionId,
+  onProgress,
   onComplete,
   retainedTasks,
   onTasks,
@@ -727,6 +730,7 @@ function KitPracticeCanvas({
   active: boolean;
   visit: number;
   sessionId?: string;
+  onProgress: (progress: KitPracticeProgress) => void;
   onComplete: (step: PracticeStep) => void;
   retainedTasks: readonly string[];
   onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
@@ -744,6 +748,7 @@ function KitPracticeCanvas({
   const requestId = useRef(0);
   const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch, correctedAfterMismatch } = progress;
   const achievements = new Set([...completedTasks, ...retainedTasks]);
+  useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
   useLayoutEffect(() => onTasks("KB", completedTasks), [onTasks, completedTasks]);
   const concepts = placedConcepts.map(({ concept }) => concept);
   // ConceptCanvas uses the link array to distinguish new saved data from local moves.

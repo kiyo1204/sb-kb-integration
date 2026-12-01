@@ -1211,6 +1211,10 @@ try {
     path: join(dir, "kb-confirmed.png"),
     fullPage: true,
   });
+  const kbConceptIds = await page.locator(".concept-node").evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
+  );
+  assert.ok(kbConceptIds.length > 0);
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
@@ -1221,6 +1225,16 @@ try {
     await page.getByRole("button", { name: "一時提出", exact: true }).count(),
     0,
   );
+  assert.equal(await page.getByRole("timer").count(), 0);
+  assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
+  const kbReference = page.getByRole("region", { name: "本人が提出したKBマップ" });
+  await kbReference.locator(".concept-node").first().waitFor();
+  assert.deepEqual(await kbReference.locator(".concept-node").evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
+  ), kbConceptIds);
+  assert.equal(await page.locator(".kit-palette").count(), 0);
+  await page.getByRole("button", { name: "キット一覧に戻る" }).click();
+  await page.locator(".kit-palette").waitFor();
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("button", { name: "次へ", exact: true }).click();
   await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();

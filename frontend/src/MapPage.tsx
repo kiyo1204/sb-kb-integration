@@ -490,16 +490,6 @@ type SessionFlowResponse = {
   stages: { id: string; status: "PENDING" | "IN_PROGRESS" | "COMPLETED" }[];
 };
 
-function formatRemainingTime(totalSeconds: number) {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return (
-    String(minutes).padStart(2, "0") +
-    ":" +
-    String(seconds).padStart(2, "0")
-  );
-}
-
 function stageDisplayName(type: string) {
   return (
     (
@@ -2577,7 +2567,7 @@ export default function MapPage({
         : integrationRemainingSeconds === null
           ? null
           : integrationRemainingSeconds > 0
-            ? "残り時間 " + formatRemainingTime(integrationRemainingSeconds)
+            ? "編集中"
             : integrationDeadlineCheck === "error"
               ? "提出状態を確認できません"
               : "提出状態を確認中"
@@ -3846,16 +3836,7 @@ function MapEditorShell({
           {integrationDeadlineLabel && (
             <p
               className="integration-deadline-status"
-              role={
-                integrationDeadlineLabel.startsWith("残り時間")
-                  ? "timer"
-                  : "status"
-              }
-              aria-live={
-                integrationDeadlineLabel.startsWith("残り時間")
-                  ? "off"
-                  : "polite"
-              }
+              role="status"
             >
               {integrationDeadlineLabel}
             </p>
@@ -4091,6 +4072,10 @@ function MapEditorShell({
             participantJapaneseCopy={participantJapaneseCopy}
             fitRef={canvasFitRef}
             kitPaletteCopy={participantJapaneseCopy ? "kits" : "parts"}
+            integrationKbReference={isLearner && map.type === "INTEGRATION" &&
+              map.sessionId && map.sessionStageId
+              ? { sessionId: map.sessionId, available: !readOnly && !deadlineReached }
+              : undefined}
             showZoomControls={isLearner || map.type === "GOAL"}
             allowMergeRelease={
               map.type === "INTEGRATION" &&
@@ -4631,6 +4616,7 @@ export function ConceptCanvas({
   kitLinks,
   participantJapaneseCopy = false,
   kitPaletteCopy = "parts",
+  integrationKbReference,
   kitConceptsOnly = false,
   readOnly,
   snapshotZoom,
@@ -4681,6 +4667,7 @@ export function ConceptCanvas({
   participantJapaneseCopy?: boolean;
   /** Tutorial-only wording; keep production and legacy Map terminology unchanged. */
   kitPaletteCopy?: "parts" | "kits";
+  integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null };
   kitConceptsOnly?: boolean;
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
@@ -4747,6 +4734,10 @@ export function ConceptCanvas({
 }) {
   const integrationMap = mapType === "INTEGRATION";
   const japanesePractice = mapType === "KB" && kitPaletteCopy === "kits";
+  const [showKbReference, setShowKbReference] = useState(true);
+  const canShowKbReference = integrationKbReference &&
+    (!("sessionId" in integrationKbReference) || integrationKbReference.available);
+  const kbReferenceVisible = canShowKbReference && showKbReference;
   const japaneseUi = integrationMap || japanesePractice || participantJapaneseCopy;
   const conceptTerm = japaneseUi ? "概念" : "Concept";
   const nameTerm = japaneseUi ? "名称" : "label";
@@ -6316,7 +6307,19 @@ export function ConceptCanvas({
       className={`concept-canvas-section${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}`}
       aria-label="マップ表示領域"
     >
-      {supportsKitPalette && kitDefinitionName && (
+      {integrationKbReference && (
+        <button type="button" disabled={!canShowKbReference} onClick={() => setShowKbReference((visible) => !visible)}>
+          {kbReferenceVisible ? "キット一覧に戻る" : "KBマップを参照"}
+        </button>
+      )}
+      {integrationKbReference && kbReferenceVisible && (
+        "sessionId" in integrationKbReference
+          ? <SubmittedKbReference key={integrationKbReference.sessionId} sessionId={integrationKbReference.sessionId} />
+          : integrationKbReference.snapshot
+            ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKB練習マップ" allowZoom />
+            : <p role="status">このタブに参照できるKB練習マップがありません。</p>
+      )}
+      {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
         <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
           <div className="kit-palette-heading">
             <div>
@@ -7506,6 +7509,41 @@ export function ConceptCanvas({
       </p>
     </section>
   );
+}
+
+function SubmittedKbReference({ sessionId }: { sessionId: string }) {
+  const [reference, setReference] = useState<HistoricalMapSnapshot | "unavailable" | "error" | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await apiFetch(
+          `/api/sessions/${encodeURIComponent(sessionId)}/integration-kb-reference`,
+          { signal: controller.signal },
+        );
+        if (response.status === 404) {
+          if (!controller.signal.aborted) setReference("unavailable");
+          return;
+        }
+        if (!response.ok) throw new Error("KB reference fetch failed");
+        const snapshot: HistoricalMapSnapshot = await response.json();
+        if (snapshot.mapType !== "KB" || !snapshot.mapId ||
+          !Array.isArray(snapshot.concepts) || !Array.isArray(snapshot.links)) {
+          throw new Error("invalid KB reference");
+        }
+        if (!controller.signal.aborted) setReference(snapshot);
+      } catch {
+        if (!controller.signal.aborted) setReference("error");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [sessionId]);
+
+  if (reference === null) return <p role="status">KBマップを読み込んでいます…</p>;
+  if (reference === "unavailable") return <p role="status">参照できる提出済みKBマップがありません。</p>;
+  if (reference === "error") return <p role="alert">KBマップを取得できませんでした。接続を確認してください。</p>;
+  return <ReadOnlyMapSnapshot snapshot={reference} title="本人が提出したKBマップ" allowZoom />;
 }
 
 export function ReadOnlyMapSnapshot({

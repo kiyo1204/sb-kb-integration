@@ -2350,6 +2350,58 @@ app.get("/api/sessions/:sessionId/flow", async (request, response) => {
   }
 });
 
+app.get("/api/sessions/:sessionId/integration-kb-reference", async (request, response) => {
+  const { sessionId } = request.params;
+  const actor = principalOf(response);
+  if (actor.role !== "learner" || actor.sessionId !== sessionId || !uuidPattern.test(sessionId)) {
+    return response.status(404).json({ error: "not_found" });
+  }
+
+  try {
+    await withExperimentMapRead(pool, request, response, async (db) => {
+      const result = await db.query(
+        `SELECT kb.id AS "mapId", kb.type AS "mapType",
+           (SELECT coalesce(json_agg(json_build_object(
+             'id', c.id, 'mapId', kb.id, 'label', c.label, 'positionX', c.position_x,
+             'positionY', c.position_y, 'mergedIntoConceptId', NULL
+           ) ORDER BY c.id), '[]'::json) FROM concepts c
+             WHERE c.map_id = kb.id AND c.merged_into_concept_id IS NULL) AS concepts,
+           (SELECT coalesce(json_agg(json_strip_nulls(json_build_object(
+             'id', l.id, 'mapId', kb.id, 'sourceConceptId', l.source_concept_id,
+             'targetConceptId', l.target_concept_id, 'label', l.label,
+             'labelPositionX', l.label_position_x, 'labelPositionY', l.label_position_y
+           )) ORDER BY l.id), '[]'::json) FROM links l WHERE l.map_id = kb.id) AS links
+         FROM sessions s
+         JOIN session_stages target ON target.session_id = s.id AND target.stage_type = 'INTEGRATION_MAP'
+           AND target.status = 'IN_PROGRESS'
+         JOIN maps integration ON integration.session_stage_id = target.id
+           AND integration.type = 'INTEGRATION' AND integration.status = 'DRAFT'
+         JOIN session_stages kb_stage ON kb_stage.session_id = s.id AND kb_stage.stage_type = 'KB_MAP'
+           AND kb_stage.status = 'COMPLETED'
+         JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type = 'KB'
+           AND kb.status = 'SUBMITTED' AND kb.kit_definition_id = integration.kit_definition_id
+         WHERE s.id = $1::uuid AND s.status = 'IN_PROGRESS'
+           AND (s.protocol_key IN ('STAGE1_4','STAGE1_5','SBKB_INTEGRATION_V1')
+             OR (s.protocol_key = 'STAGE1_6' AND s.study_group = 'EXPERIMENTAL'))
+           AND target.id = (SELECT id FROM session_stages WHERE session_id = s.id
+             AND status <> 'COMPLETED' ORDER BY order_index LIMIT 1)
+           AND (s.protocol_key = 'STAGE1_4'
+             OR clock_timestamp() < target.started_at + s.group_activity_seconds * interval '1 second')
+         LIMIT 2`, [sessionId],
+      );
+      if (result.rows.length !== 1) {
+        return response.status(404).json({ error: "integration_kb_reference_unavailable" });
+      }
+      return response.json(result.rows[0]);
+    });
+  } catch (error) {
+    if (response.destroyed || response.headersSent) return;
+    if (error instanceof ParticipantAccessError) return response.status(error.status).json({ error: error.code });
+    console.error("Failed to read integration KB reference", safeServerErrorCode(error));
+    return response.status(500).json({ error: "integration_kb_reference_fetch_failed" });
+  }
+});
+
 app.get("/api/sessions/:sessionId/self-study-maps", async (request, response) => {
   const { sessionId } = request.params;
   if (!uuidPattern.test(sessionId)) return response.status(404).json({ error: "not_found" });
