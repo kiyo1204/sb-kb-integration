@@ -2901,7 +2901,15 @@ try {
       await mapPage.goto(`${vite.resolvedUrls!.local[0]}maps/${productionIntegrationMapId}`);
       await mapPage.locator(".concept-canvas-viewport").waitFor();
       await exerciseCanvasZoomControls(mapPage);
-      await mapPage.locator(".concept-node").first().click();
+      const photosynthesis = mapPage.locator(
+        `.concept-node[data-concept-id="${productionDuplicateConceptIds.kb}"]`,
+      );
+      await photosynthesis.scrollIntoViewIfNeeded();
+      // As in the integration case, the link label can cover the node center.
+      await photosynthesis.click({ position: nodeGrabPoint });
+      if (mapType === "PRIOR") {
+        await mapPage.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
+      }
       assert.equal(
         mapFixture.positionRequests.length,
         0,
