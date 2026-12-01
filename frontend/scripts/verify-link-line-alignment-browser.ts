@@ -29,12 +29,12 @@ try {
   const mapId = id(1);
   const map = {
     id: mapId,
-    type: "PRIOR",
+    type: "PRIOR" as "PRIOR" | "KB" | "INTEGRATION",
     status: "DRAFT",
     title: "MOCK geometry",
     basedOnMapId: null,
-    kitDefinitionId: null,
-    kitDefinitionName: null,
+    kitDefinitionId: id(80),
+    kitDefinitionName: "MOCK Kit",
     sessionStageId: null,
     sessionId: null,
     sessionProtocolKey: "SBKB_INTEGRATION_V1",
@@ -69,6 +69,7 @@ try {
     })),
     kitConcepts: [],
     kitLinks: [],
+    availableKitDefinitions: [],
   };
   let writes = 0;
   await page.route("**/api/**", async (route) => {
@@ -206,6 +207,36 @@ try {
     await page.reload();
     await inspect(protocol);
   }
+  map.links[0].labelPositionY = 720;
+  map.sessionProtocolKey = "SBKB_INTEGRATION_V1";
+  const borderMisses: string[] = [];
+  for (const type of ["PRIOR", "KB", "INTEGRATION"] as const) {
+    map.type = type;
+    await page.reload();
+    const target = page.locator(`.concept-node[data-concept-id="${id(3)}"]`);
+    await target.waitFor({ timeout: 8000 });
+    console.log(`Checking arrow geometry: ${type}`);
+    for (const percent of [60, 150]) {
+      // The researcher view hides the zoom buttons in some map types. Apply
+      // the same CSS zoom as the learner canvas and force a new measurement.
+      await target.evaluate((node, zoom) => {
+        (node.closest(".concept-canvas") as HTMLElement).style.zoom = String(zoom / 100);
+        (node as HTMLElement).style.height = `${zoom}px`;
+      }, percent);
+      const arrow = page.locator(".concept-edge-path[marker-end]").first();
+      const distance = await arrow.evaluate(async (node, targetId) => {
+        await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        const path = node as SVGPathElement;
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!);
+        const rect = path.closest(".concept-canvas")!
+          .querySelector(`.concept-node[data-concept-id="${CSS.escape(targetId)}"]`)!.getBoundingClientRect();
+        return end.y - rect.bottom;
+      }, id(3));
+      observations.push({ type, condition: `node resize at ${percent}%`, distance });
+      if (Math.abs(distance) >= 2) borderMisses.push(`${type} at ${percent}%: ${distance.toFixed(1)}px`);
+    }
+  }
+  assert.deepEqual(borderMisses, [], "arrow endpoints follow target borders after zoom and resize");
   await writeFile(
     resolve(output, baseline ? "before.json" : "after.json"),
     JSON.stringify(

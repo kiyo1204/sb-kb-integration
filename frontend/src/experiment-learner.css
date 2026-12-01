@@ -147,6 +147,7 @@
 .is-experiment .kit-palette-heading > p {display:none;}
 .is-experiment .kit-palette-list {max-height:50px;overflow-y:hidden;}
 .is-experiment .kit-palette-part {box-sizing:border-box;height:44px;min-height:44px;padding:6px 10px;font-size:12px;}
+.is-experiment .is-kb-palette .kit-palette-list li {flex:0 0 auto;max-width:min(270px, 100%);}
 .is-experiment .canvas-connection-area {min-height:0;padding:0;}
 .is-experiment .canvas-connection-guidance:empty {display:none;}
 .is-experiment .concept-canvas-viewport {min-height:280px;height:min(399px, calc(100vh - 300px));max-height:399px;overflow:auto;}

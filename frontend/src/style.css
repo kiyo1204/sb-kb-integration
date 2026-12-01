@@ -1510,6 +1510,36 @@ h1 {
   font-weight: 500;
 }
 
+.is-kb-palette .kit-palette-groups > div {
+  min-width: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid #54798f;
+}
+
+.is-kb-palette .kit-palette-groups > .kit-palette-links {
+  border-inline-start-color: #36796a;
+}
+
+.is-kb-palette .kit-palette-groups h3 {
+  font-weight: 700;
+}
+
+.is-kb-palette .kit-palette-part {
+  max-width: 100%;
+  text-align: start;
+}
+
+.is-kb-palette .kit-palette-list li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.is-kb-palette .kit-palette-part > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kit-palette-part:disabled {
   border-color: #ccd5da;
   background: #f1f3f4;

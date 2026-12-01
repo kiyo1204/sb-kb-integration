@@ -191,6 +191,12 @@ try {
         map.kitLinks[0].used = true;
         return route.fulfill({ status: 201, json: saved });
       }
+      const movedConcept = map.concepts.find((concept) => path === `/api/concepts/${concept.id}/position`);
+      if (req.method() === "PATCH" && movedConcept) {
+        const { positionX, positionY } = req.postDataJSON();
+        Object.assign(movedConcept, { positionX, positionY });
+        return route.fulfill({ json: movedConcept });
+      }
       if (path.endsWith("/position")) {
         Object.assign(map.links[0], req.postDataJSON());
         return route.fulfill({
@@ -207,6 +213,19 @@ try {
       return route.fulfill({ status: 404, json: { error: "mock_not_found" } });
     });
     await page.goto(vite.resolvedUrls!.local[0] + "maps/" + id(1));
+    if (type === "KB") {
+      const palette = page.locator(".is-kb-palette");
+      const conceptList = palette.getByRole("list", { name: "概念パレット" });
+      const linkList = palette.getByRole("list", { name: "リンクパレット" });
+      const search = palette.getByRole("searchbox");
+      await search.fill("MOCK spare");
+      assert.equal(await conceptList.getByRole("button").count(), 6);
+      assert.equal(await linkList.getByRole("button").count(), 0);
+      await search.fill("MOCK relation");
+      assert.equal(await conceptList.getByRole("button").count(), 0);
+      assert.equal(await linkList.getByRole("button").count(), 2);
+      await search.clear();
+    }
     async function add(partIndex = 0) {
       if (type === "KB") {
         const p = await page
@@ -224,7 +243,7 @@ try {
           .getByRole("button", { name: "＋ リンク", exact: true })
           .click();
         await page
-          .getByLabel("リンクラベル", { exact: true })
+          .getByLabel(type === "INTEGRATION" ? "リンク名称" : "リンクラベル", { exact: true })
           .fill("MOCK relation");
         await page
           .getByRole("button", { name: "接続を開始", exact: true })
@@ -430,6 +449,21 @@ try {
     assert.equal(map.links[0].sourceConceptId, id(2));
     assert.equal(map.links[0].targetConceptId, id(3));
     const saved = `[data-connector-id="${id(7)}"]`;
+    const arrow = page.locator(".concept-edge-path[marker-end]");
+    async function assertArrowAt(targetId: string) {
+      const distance = await arrow.evaluate((element, conceptId) => {
+        const path = element as SVGPathElement;
+        const node = path.closest(".concept-canvas")!
+          .querySelector(`.concept-node[data-concept-id="${CSS.escape(conceptId)}"]`)!;
+        const rect = node.getBoundingClientRect();
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM()!);
+        const dx = Math.max(rect.left - end.x, end.x - rect.right);
+        const dy = Math.max(rect.top - end.y, end.y - rect.bottom);
+        return dx <= 0 && dy <= 0 ? -Math.max(dx, dy) : Math.hypot(Math.max(0, dx), Math.max(0, dy));
+      }, targetId);
+      assert.ok(distance < 2, `${type}/${protocol}: arrow misses target ${targetId} by ${distance}px`);
+    }
+    await assertArrowAt(id(3));
     await drag(page, `${saved} .is-target`, id(4));
     await page.keyboard.press("Escape");
     await page.mouse.up();
@@ -446,6 +480,22 @@ try {
     await page.locator(saved).waitFor();
     assert.equal(map.links[0].sourceConceptId, id(2));
     assert.equal(map.links[0].targetConceptId, id(4));
+    await assertArrowAt(id(4));
+    const target = page.locator(`.concept-node[data-concept-id="${id(4)}"]`);
+    await target.scrollIntoViewIfNeeded();
+    const nodeBounds = await target.boundingBox();
+    assert.ok(nodeBounds);
+    const positionSaved = page.waitForResponse((response) => response.url().endsWith(`/concepts/${id(4)}/position`));
+    const beforeMove = await arrow.getAttribute("d");
+    const x = nodeBounds.x + nodeBounds.width / 2;
+    const y = nodeBounds.y + nodeBounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 42, y - 30, { steps: 8 });
+    await page.mouse.up();
+    assert.equal((await positionSaved).status(), 200);
+    assert.notEqual(await arrow.getAttribute("d"), beforeMove);
+    await assertArrowAt(id(4));
     if (type === "KB") {
       await page.locator(saved + " .link-connector-label").click();
       await page.getByText("選択中のリンク：", { exact: false }).waitFor();
