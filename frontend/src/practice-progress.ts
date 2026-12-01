@@ -204,7 +204,7 @@ function isPracticeConcept(value: unknown): value is PracticeConcept {
 function isPracticeLink(value: unknown, mapId: string): value is PracticeLink {
   if (!isRecord(value)) return false;
   const keys = ["id", "mapId", "sourceConceptId", "targetConceptId", "label"];
-  if (!hasKeys(value, keys) && !(mapId !== "tutorial-photosynthesis-kb" &&
+  if (!hasKeys(value, keys) && !(
     hasKeys(value, [...keys, "labelPositionX", "labelPositionY"]) &&
     isFinitePosition(value.labelPositionX) && isFinitePosition(value.labelPositionY))) return false;
   return isPracticeId(value.id) && value.mapId === mapId && isPracticeId(value.sourceConceptId) &&
@@ -248,7 +248,11 @@ export function kitPracticeMapSignature(progress: Pick<KitPracticeProgress, "pla
   return JSON.stringify({
     concepts: progress.placedConcepts.map(({ kitConceptItemId, concept }) => ({ kitConceptItemId, concept }))
       .sort((a, b) => a.kitConceptItemId.localeCompare(b.kitConceptItemId)),
-    links: progress.placedLinks.map(({ kitLinkItemId, link }) => ({ kitLinkItemId, link }))
+    // Label coordinates do not change any input to the KB judgment.
+    links: progress.placedLinks.map(({ kitLinkItemId, link }) => ({
+      kitLinkItemId,
+      link: { ...link, labelPositionX: undefined, labelPositionY: undefined },
+    }))
       .sort((a, b) => a.kitLinkItemId.localeCompare(b.kitLinkItemId)),
   });
 }

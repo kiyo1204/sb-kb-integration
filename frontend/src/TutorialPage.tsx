@@ -774,7 +774,12 @@ function KitPracticeCanvas({
     });
   }
 
-  async function savePracticeReconnection(link: MapLink, sourceConceptId: string, targetConceptId: string) {
+  async function savePracticeReconnection(
+    link: MapLink,
+    sourceConceptId: string,
+    targetConceptId: string,
+    position?: { x: number; y: number },
+  ) {
     const saved = update((current) => {
       const completed = new Set(current.completedTasks);
       if (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId) {
@@ -786,7 +791,12 @@ function KitPracticeCanvas({
           (current.hasFullPlacementMismatch && (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId)),
         completedTasks: [...completed] as KitPracticeProgress["completedTasks"],
         placedLinks: current.placedLinks.map((placement) => placement.link.id === link.id
-          ? { ...placement, link: { ...placement.link, sourceConceptId, targetConceptId } }
+          ? { ...placement, link: {
+            ...placement.link,
+            sourceConceptId,
+            targetConceptId,
+            ...(position && { labelPositionX: position.x, labelPositionY: position.y }),
+          } }
           : placement),
       };
     });
@@ -804,7 +814,7 @@ function KitPracticeCanvas({
     }
     setReconnectionDraft({ ...next, saving: true, error: null });
     try {
-      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId);
+      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, next.position);
       setReconnectionDraft((draft) => draft?.id === connector.id ? null : draft);
     } catch (error) {
       setReconnectionDraft((draft) => draft?.id === connector.id
@@ -1077,7 +1087,12 @@ function KitPracticeCanvas({
           if (saved) return position;
           return original ? { positionX: original.positionX, positionY: original.positionY } : position;
         }}
-        onLinkPositionSave={async () => true}
+        onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+          ...current,
+          placedLinks: current.placedLinks.map((placement) => placement.link.id === id
+            ? { ...placement, link: { ...placement.link, labelPositionX: x, labelPositionY: y } }
+            : placement),
+        }))}
         onMapLinkCreate={async () => undefined}
         onMapLinkSelect={() => undefined}
         onMapConceptSelect={() => undefined}
