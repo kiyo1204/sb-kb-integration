@@ -57,8 +57,9 @@ try {
       !process.env.LEARNER_LAYOUT_SCREEN ||
       process.env.LEARNER_LAYOUT_SCREEN === screen,
   );
-  for (const width of [1366, 1440]) {
-    for (const screen of screens) {
+  for (const width of [1366, 1440, 390]) {
+    const screensAtWidth = width === 390 ? (["kb"] as const) : screens;
+    for (const screen of screensAtWidth) {
       const context = await activeBrowser.newContext({
         viewport: { width, height: 768 },
       });
@@ -70,8 +71,30 @@ try {
       );
       const page = await context.newPage();
       await page.addInitScript("globalThis.__name = (fn) => fn;");
+      let importedKitConceptId: string | null = null;
       await page.route("**/api/**", async (route) => {
         const { pathname } = new URL(route.request().url());
+        const kitConceptImport = pathname.match(
+          /^\/api\/maps\/([^/]+)\/kit-concepts\/([^/]+)\/import$/,
+        );
+        if (kitConceptImport && route.request().method() === "POST") {
+          const mapId = decodeURIComponent(kitConceptImport[1]);
+          importedKitConceptId = decodeURIComponent(kitConceptImport[2]);
+          const label = "合成部品9・折り返し確認用の長い名称";
+          return route.fulfill({
+            status: 201,
+            json: {
+              id: `${mapId}-imported-concept`,
+              mapId,
+              kitConceptItemId: importedKitConceptId,
+              label,
+              positionX: 240,
+              positionY: 220,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+        }
         if (pathname.endsWith("/kit-feedback"))
           return route.fulfill({ status: 422, json: { logSaved: false, message: "合成記録エラー" } });
         let body: unknown = {};
@@ -179,7 +202,9 @@ try {
               mapType === "KB"
                 ? Array.from({ length: 9 }, (_, index) => ({
                     kitLinkItemId: `synthetic-link-${index + 1}`,
-                    label: `合成関係${index + 1}`,
+                    label: index === 8
+                      ? "合成関係9・折り返し確認用の長い名称"
+                      : `合成関係${index + 1}`,
                     used: false,
                   }))
                 : [],
@@ -187,7 +212,9 @@ try {
               mapType === "KB"
                 ? Array.from({ length: 9 }, (_, index) => ({
                     kitConceptItemId: `synthetic-part-${index + 1}`,
-                    label: `合成部品${index + 1}`,
+                    label: index === 8
+                      ? "合成部品9・折り返し確認用の長い名称"
+                      : `合成部品${index + 1}`,
                     imported: false,
                   }))
                 : [],
@@ -271,7 +298,8 @@ try {
           "Scratch-Build and Kit-Build hide the redundant operation paragraph; integration retains guidance",
         );
       }
-      if (screen !== "lesson") {
+      // The 390px addition targets KB palette scrolling; keep delivery reflow assertions on the existing desktop widths.
+      if (screen !== "lesson" && width !== 390) {
         // Synthetic outbox only: control the actual delivery component without
         // changing the production sender, acknowledgements, or log definitions.
         const setSyntheticDelivery = async (state: "empty" | "pending" | "lost") => {
@@ -359,14 +387,42 @@ try {
             document.querySelectorAll(".kit-palette-list"),
             (element) => {
               const style = getComputedStyle(element);
+              const list = element as HTMLElement;
+              const bounds = list.getBoundingClientRect();
+              const items = Array.from(list.children, (child) => {
+                const item = child.getBoundingClientRect();
+                return {
+                  x: item.x,
+                  right: item.right,
+                  y: item.y,
+                };
+              });
               return {
                 overflowX: style.overflowX,
+                overflowY: style.overflowY,
+                flexWrap: style.flexWrap,
                 scrollWidth: element.scrollWidth,
                 clientWidth: element.clientWidth,
+                scrollHeight: element.scrollHeight,
+                clientHeight: element.clientHeight,
+                x: bounds.x,
+                right: bounds.right,
                 itemCount: element.children.length,
+                items,
               };
             },
           ),
+          paletteScroll: (() => {
+            const element = document.querySelector<HTMLElement>(".is-kb-palette");
+            if (!element) return null;
+            const style = getComputedStyle(element);
+            return {
+              overflowY: style.overflowY,
+              scrollHeight: element.scrollHeight,
+              clientHeight: element.clientHeight,
+              scrollTop: element.scrollTop,
+            };
+          })(),
           lessonVideo: rect(screenSelector(".stage1-video-player")),
           buttons: Array.from(
             document.querySelectorAll(".map-editor-header-actions button"),
@@ -458,8 +514,8 @@ try {
         );
         if (screen === "kb") {
           assert.ok(
-            metrics.palette?.visible && metrics.palette.height <= 170,
-            `KB at ${width}: palette should follow the P06 compact two-row layout`,
+            metrics.palette?.visible,
+            `KB at ${width}: palette must be visible`,
           );
           assert.ok(
             metrics.palette.bottom < metrics.canvas.y,
@@ -473,11 +529,108 @@ try {
           assert.ok(
             metrics.palettePartLists.every(
               (list) =>
-                (list.overflowX === "auto" || list.overflowX === "scroll") &&
-                list.scrollWidth > list.clientWidth,
+                list.flexWrap !== "nowrap" &&
+                list.scrollWidth <= list.clientWidth + 1 &&
+            new Set(list.items.map((item) => item.y)).size > 1 &&
+                list.items.every(
+                  (item) => item.x >= list.x - 1 && item.right <= list.right + 1,
+                ),
             ),
-            `KB at ${width}: part rows must retain independent horizontal scrolling`,
+            `KB at ${width}: parts must wrap without horizontal overflow`,
           );
+          assert.ok(
+            metrics.palettePartLists.every((list) => list.itemCount === 9),
+            `KB at ${width}: synthetic palette must contain enough items to exercise wrapping`,
+          );
+          if (width === 390) {
+            assert.ok(
+              metrics.paletteScroll &&
+                metrics.paletteScroll.scrollHeight > metrics.paletteScroll.clientHeight &&
+                metrics.paletteScroll.overflowY === "auto",
+              "KB at 390: palette must scroll vertically to reach every part",
+            );
+            const palette = page.locator(".is-kb-palette");
+            const lastConcept = palette.locator(
+              ".kit-palette-part.is-concept:not(:disabled)",
+            ).last();
+            const lastLink = palette.locator(
+              ".kit-palette-part.is-link:not(:disabled)",
+            ).last();
+            assert.equal(
+              await lastConcept.locator("span").getAttribute("title"),
+              "合成部品9・折り返し確認用の長い名称",
+            );
+            assert.equal(
+              await lastLink.locator("span").getAttribute("title"),
+              "合成関係9・折り返し確認用の長い名称",
+            );
+            await lastConcept.scrollIntoViewIfNeeded();
+            await lastConcept.waitFor({ state: "visible" });
+            const conceptReachability = await lastConcept.evaluate((element) => {
+              const paletteBounds = element.closest(".is-kb-palette")!.getBoundingClientRect();
+              const partBounds = element.getBoundingClientRect();
+              const palette = element.closest(".is-kb-palette") as HTMLElement;
+              return {
+                reachable: partBounds.top >= paletteBounds.top && partBounds.bottom <= paletteBounds.bottom,
+                scrollTop: palette.scrollTop,
+              };
+            });
+            assert.ok(
+              conceptReachability.reachable && conceptReachability.scrollTop > 0,
+              `KB at 390: last concept is reachable by vertical scrolling ${JSON.stringify(conceptReachability)}`,
+            );
+
+            const importedConcept = page.waitForResponse(
+              (response) =>
+                response.request().method() === "POST" &&
+                response.url().includes("/kit-concepts/") &&
+                response.url().endsWith("/import"),
+            );
+            await page.evaluate(() => {
+              const part = document.querySelector<HTMLButtonElement>(
+                ".is-kb-palette .kit-palette-concepts li:last-child > .kit-palette-part.is-concept:not(:disabled)",
+              );
+              const canvas = document.querySelector<HTMLElement>(".concept-canvas");
+              if (!part || !canvas) throw new Error("lower KB part or map canvas is missing");
+              const dataTransfer = new DataTransfer();
+              part.dispatchEvent(new DragEvent("dragstart", {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer,
+              }));
+              const bounds = canvas.getBoundingClientRect();
+              const x = bounds.left + bounds.width / 2;
+              const y = bounds.top + bounds.height / 2;
+              canvas.dispatchEvent(new DragEvent("dragover", {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer,
+                clientX: x,
+                clientY: y,
+              }));
+              canvas.dispatchEvent(new DragEvent("drop", {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer,
+                clientX: x,
+                clientY: y,
+              }));
+            });
+            assert.equal((await importedConcept).status(), 201);
+            await page
+              .locator(".concept-node")
+              .filter({ hasText: "合成部品9・折り返し確認用の長い名称" })
+              .waitFor();
+            assert.equal(importedKitConceptId, "synthetic-part-9", "the lower concept part is imported");
+
+            await lastLink.scrollIntoViewIfNeeded();
+            const linkReachability = await lastLink.evaluate((element) => {
+              const paletteBounds = element.closest(".is-kb-palette")!.getBoundingClientRect();
+              const partBounds = element.getBoundingClientRect();
+              return partBounds.top >= paletteBounds.top && partBounds.bottom <= paletteBounds.bottom;
+            });
+            assert.ok(linkReachability, "KB at 390: last link is reachable by vertical scrolling");
+          }
         }
         if (screen === "prior")
           assert.ok(
