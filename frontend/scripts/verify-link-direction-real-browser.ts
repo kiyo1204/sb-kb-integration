@@ -146,6 +146,7 @@ try {
     const t = await target.boundingBox();
     assert.ok(t);
     await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 });
+    await target.and(page.locator(".is-connection-target")).waitFor();
   }
 
   const mutations: string[] = [];
@@ -245,9 +246,17 @@ try {
   await page.mouse.up();
   const createdResponse = await created;
   assert.equal(createdResponse.status(), 201);
+  const { sourceConceptId, targetConceptId, label } = createdResponse
+    .request()
+    .postDataJSON();
+  assert.deepEqual(
+    { sourceConceptId, targetConceptId, label },
+    { sourceConceptId: a, targetConceptId: b, label: "MOCK direction new " + mapId },
+  );
   const link = await createdResponse.json();
   assert.equal(link.sourceConceptId, a);
   assert.equal(link.targetConceptId, b);
+  assert.equal(link.label, label);
   await page.locator(".is-temporary").waitFor({ state: "detached" });
   const savedBeforeNode = await snapshot();
   await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
@@ -265,6 +274,12 @@ try {
   );
   await enter();
   const saved = `[data-connector-id="${link.id}"]`;
+  await page.locator(saved).waitFor();
+  assert.deepEqual(
+    await snapshot(),
+    savedBeforeNode,
+    "created link retains its endpoints and label after reload",
+  );
   async function moveReconnectLabel(deltaX: number, deltaY: number) {
     await page.getByRole("button", { name: "全体表示", exact: true }).click();
     const connector = page.locator(saved + ".is-reconnecting"),

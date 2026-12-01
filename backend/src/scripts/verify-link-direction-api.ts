@@ -268,6 +268,17 @@ try {
     `/session-stages/${stage("INTEGRATION_MAP")}/integration-map`,
     {},
   );
+  const { concepts: inheritedConcepts } = (await call(
+    `/maps/${map.id}`,
+    undefined,
+    "GET",
+  )) as { concepts: { positionY: number }[] };
+  // Integration copies SB nodes at their original positions. Keep the new
+  // drag targets in a separate row so the pointer cannot hit an inherited node.
+  const directionRowY = Math.max(
+    650,
+    ...inheritedConcepts.map(({ positionY }) => positionY + 220),
+  );
   const ids: string[] = [];
   for (const [i, label] of [
     "MOCK source",
@@ -277,7 +288,7 @@ try {
     const c = await call(`/maps/${map.id}/concepts`, {
       label,
       positionX: 80 + i * 310,
-      positionY: 650,
+      positionY: directionRowY,
     });
     ids.push(c.id);
   }
