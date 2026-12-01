@@ -4975,11 +4975,11 @@ export function ConceptCanvas({
           const conceptId = element.dataset.conceptId;
           if (!conceptId) continue;
 
-          // Practice edges use canvas coordinates even when the viewport is zoomed.
-          const bounds = enablePracticeReconnection ? null : element.getBoundingClientRect();
+          // SVG paths and node positions share unzoomed canvas coordinates.
+          const bounds = entry.borderBoxSize[0];
           const size = {
-            width: bounds?.width ?? element.offsetWidth,
-            height: bounds?.height ?? element.offsetHeight,
+            width: bounds?.inlineSize ?? element.offsetWidth,
+            height: bounds?.blockSize ?? element.offsetHeight,
           };
           const previous = next.get(conceptId);
           if (
@@ -4999,9 +4999,9 @@ export function ConceptCanvas({
 
     const viewport = canvasViewportRef.current;
     if (viewport) observer.observe(viewport);
-    nodeElementsRef.current.forEach((element) => observer.observe(element));
+    nodeElementsRef.current.forEach((element) => observer.observe(element, { box: "border-box" }));
     return () => observer.disconnect();
-  }, [concepts, enablePracticeReconnection]);
+  }, [concepts]);
 
   useEffect(() => {
     const observer = new ResizeObserver((entries) => {
@@ -6317,7 +6317,7 @@ export function ConceptCanvas({
       aria-label="マップ表示領域"
     >
       {supportsKitPalette && kitDefinitionName && (
-        <section className="kit-palette" aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
+        <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
           <div className="kit-palette-heading">
             <div>
           <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>
@@ -6336,11 +6336,11 @@ export function ConceptCanvas({
             />
           </label>
           <div className="kit-palette-groups">
-            <div>
+            <div className="kit-palette-concepts">
               <h3>
                 概念パレット ({visibleKitConcepts.length}/{kitConcepts.length})
               </h3>
-              <ul className="kit-palette-list">
+              <ul className="kit-palette-list" aria-label="概念パレット">
                 {visibleKitConcepts.map((item) => {
                   const part: KitPalettePart = {
                     kind: "concept",
@@ -6370,7 +6370,7 @@ export function ConceptCanvas({
                         }
                         onPointerUp={finishTouchPaletteDrag}
                       >
-                        <span>{item.label}</span>
+                        <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
                         <small>
                           {kitConceptSavingId === item.kitConceptItemId
                             ? "配置中"
@@ -6389,11 +6389,11 @@ export function ConceptCanvas({
                 )}
               </ul>
             </div>
-            {!kitConceptsOnly && <div>
+            {!kitConceptsOnly && <div className="kit-palette-links">
               <h3>
                 リンクパレット ({visibleKitLinks.length}/{kitLinks.length})
               </h3>
-              <ul className="kit-palette-list">
+              <ul className="kit-palette-list" aria-label="リンクパレット">
                 {visibleKitLinks.map((item) => {
                   const temporary = temporaryConnectors.some(
                     (connector) =>
@@ -6423,7 +6423,7 @@ export function ConceptCanvas({
                         }
                         onPointerUp={finishTouchPaletteDrag}
                       >
-                        <span>{item.label}</span>
+                        <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
                         <small>
                           {item.used
                             ? "使用済み"

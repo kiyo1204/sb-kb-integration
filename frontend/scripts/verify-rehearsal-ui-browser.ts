@@ -1491,6 +1491,14 @@ try {
     assert.equal(await activeTutorialPanel.locator(".link-connector:not(.is-temporary)").count(), 0, "new KB practice starts without placed links");
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-concept:not(:disabled)").count(), 3, "all three Kit concepts are available in the palette");
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-link:not(:disabled)").count(), 2, "both Kit links are available in the palette");
+    const kbPalette = activeTutorialPanel.locator(".is-kb-palette");
+    const kbSearch = kbPalette.getByRole("searchbox");
+    const kbConceptParts = kbPalette.getByRole("list", { name: "概念パレット" });
+    const kbLinkParts = kbPalette.getByRole("list", { name: "リンクパレット" });
+    await kbSearch.fill("必要とする");
+    assert.equal(await kbConceptParts.getByRole("button").count(), 0);
+    assert.equal(await kbLinkParts.getByRole("button", { name: /必要とする/ }).count(), 1);
+    await kbSearch.clear();
     await captureBeforeAfter(tutorialPage, "tutorial-kit-build", width, directory);
     let kbZoom = await exerciseCanvasZoomControls(activeTutorialPanel);
 
@@ -2799,7 +2807,9 @@ try {
       `.concept-node[data-concept-id="${productionDuplicateConceptIds.kb}"]`,
     );
     await learnerKbNode.scrollIntoViewIfNeeded();
-    await learnerKbNode.click();
+    // The link label can overlap the node center at this zoom. Use its exposed top edge.
+    const nodeGrabPoint = { x: 24, y: 14 };
+    await learnerKbNode.click({ position: nodeGrabPoint });
     assert.equal(
       learnerMapFixture.positionRequests.length,
       0,
@@ -2814,13 +2824,13 @@ try {
       response.request().method() === "PATCH",
     );
     await learnerMapPage.mouse.move(
-      learnerKbBox.x + learnerKbBox.width / 2,
-      learnerKbBox.y + learnerKbBox.height / 2,
+      learnerKbBox.x + nodeGrabPoint.x,
+      learnerKbBox.y + nodeGrabPoint.y,
     );
     await learnerMapPage.mouse.down();
     await learnerMapPage.mouse.move(
-      learnerKbBox.x + learnerKbBox.width / 2 + 90,
-      learnerKbBox.y + learnerKbBox.height / 2 + 60,
+      learnerKbBox.x + nodeGrabPoint.x + 90,
+      learnerKbBox.y + nodeGrabPoint.y + 60,
       { steps: 6 },
     );
     await learnerMapPage.mouse.up();
