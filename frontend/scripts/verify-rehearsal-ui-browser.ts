@@ -3085,6 +3085,23 @@ try {
     );
     const countdownPage = await countdownContext.newPage();
     await installApiFixture(countdownPage, "legacy-session");
+    await countdownPage.route(`**/api/sessions/${deadlineSessionId}/integration-kb-reference`, (route) =>
+      json(route, { error: "integration_kb_reference_unavailable" }, 404),
+    );
+    const startupDeliveryComplete = "synthetic-startup-delivery-complete";
+    let startupAckReported = false;
+    await countdownPage.route(`**/api/sessions/${deadlineSessionId}/delivery-status`, async (route) => {
+      const report = route.request().postDataJSON();
+      // SCREEN_ENTER's flush still owns the queue while its final report is in flight.
+      // Wait for the browser's completion notification before dispatching STAGE_PAUSE.
+      if (!startupAckReported && report?.lastResponse === "ACK" && report.pending === 0) {
+        startupAckReported = true;
+        await countdownPage.evaluate((mark) => {
+          window.addEventListener("stage1-delivery-change", () => performance.mark(mark), { once: true });
+        }, startupDeliveryComplete);
+      }
+      await json(route, {});
+    });
     let releaseFirstObservation = () => {};
     const firstObservationGate = new Promise<void>((resolve) => {
       releaseFirstObservation = resolve;
@@ -3121,6 +3138,7 @@ try {
     await countdownPage.goto(deadlineMapUrl);
     await countdownPage.locator(".concept-canvas-viewport").waitFor();
     await countdownPage.locator(".integration-deadline-status").waitFor();
+    await countdownPage.getByText("参照できる提出済みKBマップがありません。").waitFor();
     const pendingObservation = countdownPage.getByText(/操作記録：送信待ち/);
     await countdownPage.locator(".map-editor-history-actions").waitFor();
     await waitForDeadlineLayoutToSettle(countdownPage, "countdown-started");
@@ -3128,13 +3146,19 @@ try {
     const warningSlot = countdownPage.getByText(warningText);
     assert.equal(await warningSlot.getAttribute("aria-hidden"), "true");
     assert.equal(await warningSlot.isVisible(), false);
+    await countdownPage.waitForFunction((mark) => performance.getEntriesByName(mark).length > 0, startupDeliveryComplete);
     const pauseRequested = countdownPage.waitForRequest(isPauseObservation);
     holdObservation = true;
     await countdownPage.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await pauseRequested;
+    const pauseRequest = await pauseRequested;
+    const pauseEvent = pauseRequest.postDataJSON();
+    assert.equal(pauseEvent.stageId, deadlineStageId);
+    assert.equal(pauseEvent.targetType, "STAGE");
+    const pauseKey = await pauseRequest.headerValue("idempotency-key");
+    assert.ok(pauseKey, "the pause observation has a retry key");
     await pendingObservation.waitFor();
     await waitForDeadlineLayoutToSettle(countdownPage, "observation-pending");
     const pendingLayout = await readDeadlineLayout(countdownPage);
@@ -3148,7 +3172,7 @@ try {
       "the active deadline does not move the canvas",
     );
     const failedObservation = countdownPage.waitForResponse((response) =>
-      isPauseObservation(response.request()) && response.status() === 503,
+      response.request() === pauseRequest && response.status() === 503,
     );
     releaseFirstObservation();
     assert.deepEqual(await (await failedObservation).json(), {
@@ -3157,7 +3181,7 @@ try {
     });
     const observationWarning = countdownPage.getByRole("status").filter({ hasText: warningText });
     await observationWarning.waitFor({ state: "visible" });
-    assert.equal(await observationWarning.evaluate((warning) => warning.closest('[aria-hidden="true"]') === null), true);
+    assert.equal(await observationWarning.evaluate((warning) => warning.closest('[aria-hidden="true"], [hidden], [inert]') === null), true);
     assert.equal(await countdownPage.locator("dialog[open]").count(), 0);
     await waitForDeadlineLayoutToSettle(countdownPage, "observation-failed");
     await assertDeadlineAreasStable(countdownPage, pendingLayout, "observation failure does not move the canvas");
@@ -3170,7 +3194,9 @@ try {
       document.dispatchEvent(new Event("visibilitychange"));
       window.dispatchEvent(new Event("online"));
     });
-    await retryAcknowledged;
+    const retryRequest = (await retryAcknowledged).request();
+    assert.equal(await retryRequest.headerValue("idempotency-key"), pauseKey);
+    assert.deepEqual(retryRequest.postDataJSON(), pauseEvent);
     await pendingObservation.waitFor({ state: "hidden" });
     assert.equal(await observationWarning.isVisible(), true, "delivery ACK keeps the save warning visible");
     await waitForDeadlineLayoutToSettle(countdownPage, "observation-acknowledged");
