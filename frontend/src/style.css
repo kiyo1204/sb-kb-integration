@@ -1525,13 +1525,26 @@ h1 {
 }
 
 .is-kb-palette .kit-palette-part {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
   max-width: 100%;
   text-align: start;
 }
 
 .is-kb-palette .kit-palette-list li {
   min-width: 0;
+  flex: 0 1 180px;
   max-width: 100%;
+}
+
+.tutorial-practice-panel .is-kb-palette {
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+
+.tutorial-practice-panel .is-kb-palette .kit-palette-groups {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .is-kb-palette .kit-palette-part > span {
