@@ -1693,6 +1693,23 @@ try {
     await tutorialPage.mouse.up();
     assert.notEqual(await requiredEdge.getAttribute("style"), placedKitPositionBeforeMove, "a placed Kit link body can be dragged while connected");
     assert.equal(await requiredEdge.locator(".link-connector-label").innerText(), "必要とする", "dragging a placed Kit link preserves its label");
+    const readKitLinkPosition = (connector: typeof requiredEdge) =>
+      connector.evaluate((element) => {
+        const { left, top } = (element as HTMLElement).style;
+        return [parseFloat(left), parseFloat(top)];
+      });
+    async function assertSavedKitLinkPosition(expected: number[]) {
+      if (!inlineP02) return;
+      const key = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:KB`;
+      const saved = await tutorialPage.evaluate(({ key, linkId }) => {
+        const link = JSON.parse(sessionStorage.getItem(key) ?? "null")?.value?.placedLinks
+          ?.find((item: { link: { id: string } }) => item.link.id === linkId)?.link;
+        return [link?.labelPositionX ?? null, link?.labelPositionY ?? null];
+      }, { key, linkId: requiredLinkId });
+      assert.deepEqual(saved, expected, "KB saves the displayed link label position");
+    }
+    await assertSavedKitLinkPosition(await readKitLinkPosition(requiredEdge));
+    assert.equal(await activeTutorialPanel.locator(".kit-feedback-result-heading").innerText(), "一致", "moving the label keeps the current KB judgment");
     while (Number((await kbZoom.percentage.innerText()).replace("%", "")) < 150)
       await kbZoom.controls.getByRole("button", { name: "マップを拡大" }).click();
     await activeTutorialPanel.locator(".concept-canvas-viewport").evaluate((element) => {
@@ -1739,11 +1756,13 @@ try {
     await tutorialPage.mouse.up();
     assert.notEqual(await requiredReconnect.getAttribute("style"), kitPositionBeforeMove, "the disconnected Kit link body can be moved");
     assert.equal(await requiredReconnect.locator(".link-connector-label").innerText(), "必要とする", "moving preserves the Kit link label");
+    const kitPositionAfterReconnect = await readKitLinkPosition(requiredReconnect);
     await requiredReconnect.locator(".link-connector-handle.is-target").dragTo(photosynthesisNode);
     await requiredReconnect.locator(".link-connector-handle.is-source").dragTo(carbonDioxideNode);
     await requiredReconnect.waitFor({ state: "detached" });
     const restoredRequiredLink = activeTutorialPanel.locator(`.link-connector:not(.is-temporary):not(.is-reconnecting)[data-connector-id="${requiredLinkId}"]`);
     await restoredRequiredLink.waitFor({ state: "visible" });
+    await assertSavedKitLinkPosition(kitPositionAfterReconnect);
     assert.equal(await restoredRequiredLink.locator(".link-connector-label").innerText(), "必要とする", "reconnecting preserves the original Kit link and label");
     const requiredLinkAccessibleLabels = await activeTutorialPanel.locator(".concept-edge-hit-target").evaluateAll((elements) =>
       elements.map((element) => element.getAttribute("aria-label") ?? ""),
@@ -1849,6 +1868,7 @@ try {
       assert.equal(await activeTutorialPanel.locator(".kit-feedback-result-heading").innerText(), "一致", "the saved KB result is shown only for its unchanged judged map");
       const resumedKitLink = activeTutorialPanel.locator(`.link-connector:not(.is-temporary):not(.is-reconnecting)[data-connector-id="${requiredLinkId}"]`);
       await resumedKitLink.waitFor({ state: "visible" });
+      assert.deepEqual(await readKitLinkPosition(resumedKitLink), kitPositionAfterReconnect, "KB resume restores the link label position");
       assert.equal(await resumedKitLink.locator(".link-connector-label").innerText(), "必要とする", "same-tab P02 resume restores the saved link label and ID");
       const resumedLinkAccessibleLabels = await activeTutorialPanel.locator(".concept-edge-hit-target").evaluateAll((elements) =>
         elements.map((element) => element.getAttribute("aria-label") ?? ""),
