@@ -435,7 +435,13 @@ export function isPracticeStepComplete(step: PracticeStep, value: unknown) {
 }
 
 export type PracticeStorageStatus = "ready" | "disabled" | "corrupt" | "unavailable" | "write-error";
-export type PracticeRecordRead<T> = { value: T; status: PracticeStorageStatus; stored: boolean };
+export type PracticeRecordRead<T> = { value: T; status: PracticeStorageStatus; stored: boolean; retainedTasks?: string[] };
+
+function isValidRetainedTasks(step: PracticeRecordStep, value: unknown) {
+  if (step === "navigation") return false;
+  const keys = step === "PRIOR" ? sbTaskKeys : step === "KB" ? kitTaskKeys : currentIntegrationTaskKeys;
+  return isUniqueStringArray(value, keys);
+}
 
 export function getPracticeOwnerDigest() {
   try {
@@ -474,10 +480,15 @@ export function readPracticeRecord<T>(
   } catch {
     return { value: initial(), status: "corrupt", stored: true };
   }
-  if (!isRecord(envelope) || !hasKeys(envelope, ["version", "sessionId", "step", "value"]) ||
+  if (!isRecord(envelope)) return { value: initial(), status: "corrupt", stored: true };
+  const keys = ["version", "sessionId", "step", "value"];
+  const hasHistory = Object.hasOwn(envelope, "retainedTasks");
+  if (!hasKeys(envelope, hasHistory ? [...keys, "retainedTasks"] : keys) ||
     envelope.version !== 1 || envelope.sessionId !== sessionId || envelope.step !== step ||
-    !validate(envelope.value)) return { value: initial(), status: "corrupt", stored: true };
-  return { value: envelope.value, status: "ready", stored: true };
+    !validate(envelope.value) || (hasHistory && !isValidRetainedTasks(step, envelope.retainedTasks))) {
+    return { value: initial(), status: "corrupt", stored: true };
+  }
+  return { value: envelope.value, status: "ready", stored: true, retainedTasks: envelope.retainedTasks as string[] | undefined };
 }
 
 export function writePracticeRecord<T>(
@@ -485,12 +496,15 @@ export function writePracticeRecord<T>(
   step: PracticeRecordStep,
   value: T,
   ownerDigest = getPracticeOwnerDigest(),
+  retainedTasks?: string[],
 ) {
   if (!sessionId) return true;
   try {
     const key = storageKey(sessionId, step, ownerDigest);
     if (!key) return false;
-    const serialized = JSON.stringify({ version: 1, sessionId, step, value });
+    const serialized = JSON.stringify({ version: 1, sessionId, step, value,
+      ...(retainedTasks?.length ? { retainedTasks } : {}),
+    });
     if (serialized.length > practiceRecordLengthLimit(step)) return false;
     sessionStorage.setItem(key, serialized);
     return true;
@@ -525,6 +539,7 @@ export function usePracticeProgress<T>(
   const [loaded] = useState(() => readPracticeRecord(sessionId, step, initial, validate, ownerDigest));
   const [value, setValue] = useState(loaded.value);
   const valueRef = useRef(loaded.value);
+  const retainedTasks = useRef(loaded.retainedTasks);
   const [status, setStatus] = useState<PracticeStorageStatus>(loaded.status);
 
   const update = useCallback((change: T | ((current: T) => T)) => {
@@ -533,7 +548,7 @@ export function usePracticeProgress<T>(
       : change;
     if (sessionId) {
       if (status === "corrupt" || status === "unavailable") return false;
-      if (getPracticeOwnerDigest() !== ownerDigest || !validate(next) || !writePracticeRecord(sessionId, step, next, ownerDigest)) {
+      if (getPracticeOwnerDigest() !== ownerDigest || !validate(next) || !writePracticeRecord(sessionId, step, next, ownerDigest, retainedTasks.current)) {
         setStatus("write-error");
         return false;
       }
@@ -550,6 +565,7 @@ export function usePracticeProgress<T>(
       return false;
     }
     const latest = readPracticeRecord(sessionId, step, initial, validate, ownerDigest);
+    retainedTasks.current = latest.retainedTasks;
     valueRef.current = latest.value;
     setValue(latest.value);
     setStatus(latest.status);

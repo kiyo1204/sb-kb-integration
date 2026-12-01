@@ -192,6 +192,8 @@
 .tutorial-task-progress p { margin: 6px 0; color: var(--ink-soft); }
 .tutorial-task-progress ol { margin: 8px 0; padding-left: 1.7em; line-height: 1.8; }
 .tutorial-task-progress li { padding: 3px 0; }
+.tutorial-task-reference { font-size: 0.875rem; font-weight: 700; }
+.tutorial-kit-mismatch { margin: 0 0 0.5rem; font-size: 1.05rem; }
 .tutorial-task-result { margin-left: 12px; color: var(--ink-soft); font-size: 0.9em; }
 .tutorial-controls button:disabled,
 .tutorial-stage-progress button:disabled { opacity: .55; cursor: not-allowed; }

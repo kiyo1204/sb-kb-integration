@@ -1,5 +1,5 @@
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   ConceptCanvas,
@@ -21,6 +21,7 @@ import {
   usePracticeProgress,
   type IntegrationPracticeConcept,
   type IntegrationPracticeProgress,
+  type PracticeStep,
   type SbPracticeProgress,
 } from "./practice-progress";
 
@@ -58,10 +59,14 @@ export default function IntegrationPractice({
   sessionId,
   sbProgress,
   onComplete,
+  retainedTasks,
+  onTasks,
 }: {
   sessionId?: string;
   sbProgress: SbPracticeProgress;
   onComplete: (step: "INTEGRATION") => void;
+  retainedTasks: readonly string[];
+  onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
 }) {
   const [initialSb] = useState(sbProgress);
   const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored } = usePracticeProgress(
@@ -71,6 +76,8 @@ export default function IntegrationPractice({
     isValidIntegrationPracticeProgress,
   );
   const { concepts, completed, submitted } = progress;
+  const achievements = new Set([...completed, ...retainedTasks]);
+  useLayoutEffect(() => onTasks("INTEGRATION", completed), [onTasks, completed]);
   const links = progress.links ?? [];
   const linkCreation = progress.linkCreation ?? null;
   const [drawer, setDrawer] = useState<PracticeDrawer>({ kind: "closed" });
@@ -107,7 +114,7 @@ export default function IntegrationPractice({
         ? "練習の変更を保存できませんでした。表示と達成状況は保存前のままです。保存領域を確認してもう一度操作してください。"
         : null;
   const displayLabelsByConceptId = buildDuplicateConceptDisplayLabels(concepts);
-  const completedCount = tasks.filter((task) => completed.includes(task.key)).length;
+  const completedCount = tasks.filter((task) => achievements.has(task.key)).length;
   useEffect(() => {
     if (isPracticeStepComplete("INTEGRATION", progress) && (status === "ready" || status === "disabled")) onComplete("INTEGRATION");
   }, [onComplete, progress, status]);
@@ -326,11 +333,11 @@ export default function IntegrationPractice({
           {tasks.map((task) => (
             <li key={task.key}>
               <span aria-hidden="true">
-                {completed.includes(task.key) ? "✓" : "○"}
+                {achievements.has(task.key) ? "✓" : "○"}
               </span>{" "}
               {task.label}
               <span className="tutorial-task-result">
-                {completed.includes(task.key) ? "完了" : "未完了"}
+                {completed.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
               </span>
             </li>
           ))}
@@ -346,6 +353,7 @@ export default function IntegrationPractice({
           </button>
         </div>
       )}
+      <p className="tutorial-task-reference">課題2：同名概念を選ぶ / 課題3：マージする</p>
       <IntegrationConceptMergeForm
         concepts={concepts}
         displayLabelsByConceptId={displayLabelsByConceptId}
@@ -356,6 +364,7 @@ export default function IntegrationPractice({
         onMerge={mergeSelectedConcepts}
       />
       <section className="tutorial-practice-submit" aria-label="練習の提出">
+        <span className="tutorial-task-reference">課題4</span>
         <button
           type="button"
           className="session-primary-button"
@@ -381,6 +390,7 @@ export default function IntegrationPractice({
           <button type="button" onClick={() => editMap((current) => ({ ...current, linkCreation: null }))}>キャンセル</button>
         </div>
       )}
+      <p className="tutorial-task-reference">課題1：キットから概念をキャンバスにドラッグして取り込みます。</p>
       <div className={drawer.kind === "closed" ? "map-editor-workspace" : "map-editor-workspace has-drawer"}>
         <div className="map-editor-canvas-column">
           <ConceptCanvas

@@ -23,7 +23,6 @@ import {
   getPracticeOwnerDigest,
   kitPracticeMapSignature,
   readPracticeRecord,
-  removePracticeRecord,
   usePracticeProgress,
   writePracticeRecord,
   photosynthesisKitConcepts,
@@ -86,6 +85,15 @@ export default function TutorialPage({
     navigation: readPracticeRecord(practiceSessionId, "navigation", () => ({ mode: "PRIOR" as PracticeStep }), isValidPracticeNavigation, ownerDigest),
   }));
   const [latestSbPractice, rememberSbPractice] = useState(initialProgress.sb.value);
+  const liveTasks = useRef<Partial<Record<PracticeStep, readonly string[]>>>({});
+  const rememberTasks = useCallback((step: PracticeStep, tasks: readonly string[]) => {
+    liveTasks.current[step] = tasks;
+  }, []);
+  const [retainedTasks, setRetainedTasks] = useState<Record<PracticeStep, string[]>>(() => ({
+    PRIOR: initialProgress.sb.retainedTasks ?? [],
+    KB: initialProgress.kb.retainedTasks ?? [],
+    INTEGRATION: initialProgress.integration.retainedTasks ?? [],
+  }));
   const initialCompleted = practiceSteps
     .filter((step) => isPracticeStepComplete(step.mode, initialProgress[step.mode === "PRIOR" ? "sb" : step.mode === "KB" ? "kb" : "integration"].value))
     .map((step) => step.mode);
@@ -157,7 +165,7 @@ export default function TutorialPage({
   }
 
   function resetCurrentPractice() {
-    if (!window.confirm("この練習のマップと達成状況を初期化しますか？他の練習は保持されます。")) return;
+    if (!window.confirm("この練習のマップを初期化しますか？達成済みの課題は保持されます。")) return;
     if (practiceSessionId && getPracticeOwnerDigest() !== ownerDigest) {
       setStorageNotice("認証状態が変わったため、練習を初期化できません。利用状態を再確認してください。");
       return;
@@ -167,10 +175,15 @@ export default function TutorialPage({
       setStorageNotice("練習の開始条件を初期化できませんでした。保存領域を確認してください。");
       return;
     }
-    if (!removePracticeRecord(practiceSessionId, mode, ownerDigest)) {
+    const history = [...new Set([...retainedTasks[mode], ...(liveTasks.current[mode] ?? [])])];
+    const initial = mode === "PRIOR" ? createInitialSbPracticeProgress()
+      : mode === "KB" ? createInitialKitPracticeProgress()
+      : createInitialIntegrationPracticeProgress(latestSbPractice);
+    if (!writePracticeRecord(practiceSessionId, mode, initial, ownerDigest, history)) {
       setStorageNotice("この練習を初期化できませんでした。保存領域を確認してください。");
       return;
     }
+    setRetainedTasks((current) => ({ ...current, [mode]: history }));
     setCompletedSteps((current) => current.filter((step) => step !== mode));
     setResetVersions((current) => ({ ...current, [mode]: current[mode] + 1 }));
     setStorageNotice(null);
@@ -242,7 +255,9 @@ export default function TutorialPage({
             ステップ {currentIndex + 1} / {practiceSteps.length}：
             {currentCompleted
               ? "このマップの操作タスクをすべて達成しました。"
-              : "すべての操作タスクを達成すると次へ進めます。"}
+              : retainedTasks[mode].length
+                ? "以前の達成は課題一覧に残ります。次へ進むには、現在のマップで練習を完了してください。"
+                : "すべての操作タスクを達成すると次へ進めます。"}
           </p>
           {nextStep ? (
             <button
@@ -272,9 +287,9 @@ export default function TutorialPage({
               inert={mode !== step.mode}
             >
               {step.mode === "INTEGRATION" ? (
-                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} sbProgress={latestSbPractice} onComplete={completeStep} />
+                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} sbProgress={latestSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} onTasks={rememberTasks} />
               ) : step.mode === "PRIOR" ? (
-                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR:${resetVersions.PRIOR}`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} />
+                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR:${resetVersions.PRIOR}`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} onTasks={rememberTasks} />
               ) : (
                 <KitPracticeCanvas
                   key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB:${resetVersions.KB}`}
@@ -282,6 +297,8 @@ export default function TutorialPage({
                   visit={kitVisit}
                   sessionId={practiceSessionId}
                   onComplete={completeStep}
+                  retainedTasks={retainedTasks.KB}
+                  onTasks={rememberTasks}
                 />
               )}
             </div>
@@ -303,10 +320,14 @@ function SbPracticeCanvas({
   sessionId,
   onComplete,
   onProgress,
+  retainedTasks,
+  onTasks,
 }: {
   sessionId?: string;
   onComplete: (step: PracticeStep) => void;
   onProgress: (progress: SbPracticeProgress) => void;
+  retainedTasks: readonly string[];
+  onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
 }) {
   const { value: progress, update, status, storageBlocked, retry } = usePracticeProgress(
     sessionId,
@@ -315,6 +336,8 @@ function SbPracticeCanvas({
     isValidSbPracticeProgress,
   );
   const { concepts, links, linkCreation, completedTasks } = progress;
+  const achievements = new Set([...completedTasks, ...retainedTasks]);
+  useLayoutEffect(() => onTasks("PRIOR", completedTasks), [onTasks, completedTasks]);
   const [drawer, setDrawer] = useState<SbPracticeDrawer>({ kind: "closed" });
   const [conceptLabel, setConceptLabel] = useState("");
   const [linkLabel, setLinkLabel] = useState("");
@@ -494,21 +517,21 @@ function SbPracticeCanvas({
     <>
       <h2 id="tutorial-practice-heading">Scratch-Buildの練習</h2>
       <p className="tutorial-practice-description">
-        概念を追加してドラッグで移動し、リンクの両端を概念へ接続します。矢印の先が関係先です。
+        課題3：概念をドラッグで移動します。課題5：リンクをダブルクリックすると両端の接続を解除できます。接続先を変更するときは、端を概念へつなぎ直してください。矢印の先が関係先です。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
       <section className="tutorial-task-progress" aria-label="操作練習の課題">
         <h3>練習する操作</h3>
         <p role="status">
-          {tasks.filter((task) => completedTasks.includes(task.key)).length} / {tasks.length} 件達成
+          {tasks.filter((task) => achievements.has(task.key)).length} / {tasks.length} 件達成
         </p>
         <ol>
           {tasks.map((task) => (
             <li key={task.key}>
-              <span aria-hidden="true">{completedTasks.includes(task.key) ? "✓" : "○"}</span>{" "}
+              <span aria-hidden="true">{achievements.has(task.key) ? "✓" : "○"}</span>{" "}
               {task.label}
               <span className="tutorial-task-result">
-                {completedTasks.includes(task.key) ? "完了" : "未完了"}
+                {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
               </span>
             </li>
           ))}
@@ -519,6 +542,7 @@ function SbPracticeCanvas({
         <div className="map-editor-header-actions">
           <div className="map-editor-tools" aria-label="マップ操作">
             <span>追加</span>
+            <span className="tutorial-task-reference">課題1</span>
             <button
               type="button"
               disabled={storageBlocked}
@@ -529,6 +553,7 @@ function SbPracticeCanvas({
             >
               ＋ 概念
             </button>
+            <span className="tutorial-task-reference">課題4</span>
             <button
               type="button"
               disabled={!!linkCreation || storageBlocked}
@@ -651,6 +676,7 @@ function SbPracticeCanvas({
               startLinkCreation={startLinkCreation}
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
+              showSbTaskNumbers
             />
           )}
         </div>
@@ -695,11 +721,15 @@ function KitPracticeCanvas({
   visit,
   sessionId,
   onComplete,
+  retainedTasks,
+  onTasks,
 }: {
   active: boolean;
   visit: number;
   sessionId?: string;
   onComplete: (step: PracticeStep) => void;
+  retainedTasks: readonly string[];
+  onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
 }) {
   const { value: progress, valueRef, update, status, storageBlocked, retry } = usePracticeProgress(
     sessionId,
@@ -713,6 +743,8 @@ function KitPracticeCanvas({
   const checking = checkingVisit === visit;
   const requestId = useRef(0);
   const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch, correctedAfterMismatch } = progress;
+  const achievements = new Set([...completedTasks, ...retainedTasks]);
+  useLayoutEffect(() => onTasks("KB", completedTasks), [onTasks, completedTasks]);
   const concepts = placedConcepts.map(({ concept }) => concept);
   // ConceptCanvas uses the link array to distinguish new saved data from local moves.
   const links = useMemo(() => placedLinks.map(({ link }) => link), [placedLinks]);
@@ -722,7 +754,7 @@ function KitPracticeCanvas({
     ? progress.lastResult.result
     : null;
   const completedCount = photosynthesisPracticeTasks.filter((task) =>
-    completedTasks.includes(task.key),
+    achievements.has(task.key),
   ).length;
 
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
@@ -888,11 +920,11 @@ function KitPracticeCanvas({
           {photosynthesisPracticeTasks.map((task) => (
             <li key={task.key}>
               <span aria-hidden="true">
-                {completedTasks.includes(task.key) ? "✓" : "○"}
+                {achievements.has(task.key) ? "✓" : "○"}
               </span>{" "}
               {task.label}
               <span className="tutorial-task-result">
-                {completedTasks.includes(task.key) ? "完了" : "未完了"}
+                {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
               </span>
             </li>
           ))}
@@ -900,11 +932,13 @@ function KitPracticeCanvas({
       </section>
 
       <section className="kit-feedback-actions" aria-label="キットの一致確認">
+        <p className="tutorial-task-reference">課題2・4</p>
         <p>配置した部品の一致状況を確認できます。判定はこの練習用キットに対して行います。</p>
         <KitBuildFeedbackCheckButton
           disabled={checking || storageBlocked || reconnectionDraft !== null}
           loading={checking}
-          label="一致状況を確認"
+          label="一時提出"
+          loadingLabel="一時提出"
           onClick={() => void checkKit()}
         />
         {reconnectionDraft && <p>リンクの再接続を完了するか、取り消すと判定できます。</p>}
@@ -912,6 +946,7 @@ function KitPracticeCanvas({
         {error && <p role="alert">{error}</p>}
         {result && (
           <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
+            {!result.matched && <h3 className="tutorial-kit-mismatch">課題3：不一致を確認してください</h3>}
             <KitBuildFeedbackResultDisplay
               result={{
                 ...result,
@@ -922,6 +957,7 @@ function KitPracticeCanvas({
         )}
       </section>
 
+      <p className="tutorial-task-reference">課題1：キットから部品をキャンバスにドラッグして配置します。</p>
       <ConceptCanvas
         mapId="tutorial-photosynthesis-kb"
         mapType="KB"

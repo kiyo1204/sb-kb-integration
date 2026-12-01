@@ -4445,6 +4445,7 @@ export function KitBuildFeedbackCheckButton({
   disabled,
   loading,
   label,
+  loadingLabel = "確認中…",
   onClick,
   onActivate,
   ariaDescribedBy,
@@ -4452,6 +4453,7 @@ export function KitBuildFeedbackCheckButton({
   disabled: boolean;
   loading: boolean;
   label: string;
+  loadingLabel?: string;
   onClick: () => void;
   onActivate?: (button: HTMLButtonElement) => void;
   ariaDescribedBy?: string;
@@ -4467,7 +4469,7 @@ export function KitBuildFeedbackCheckButton({
         onClick();
       }}
     >
-      {loading ? "確認中…" : label}
+      {loading ? loadingLabel : label}
     </button>
   );
 }
