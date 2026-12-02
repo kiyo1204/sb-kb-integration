@@ -66,9 +66,11 @@ export function compareKitBuild({
         conceptSources.get(actual.id)?.has(expected.id),
     ),
   ).length;
-  const matchedLinks = coveredLinks.filter((expected) =>
-    builtLinks.some(
-      (actual) =>
+  const matchedBuiltLinks = new Set<string>();
+  const matchedLinks = coveredLinks.filter((expected) => {
+    let matched = false;
+    for (const actual of builtLinks) {
+      if (
         actual.label === expected.label &&
         linkSources.get(actual.id)?.has(expected.id) &&
         conceptSources
@@ -76,9 +78,14 @@ export function compareKitBuild({
           ?.has(expected.sourceConceptId) &&
         conceptSources
           .get(actual.targetConceptId)
-          ?.has(expected.targetConceptId),
-    ),
-  ).length;
+          ?.has(expected.targetConceptId)
+      ) {
+        matched = true;
+        matchedBuiltLinks.add(actual.id);
+      }
+    }
+    return matched;
+  }).length;
 
   const concepts = { matched: matchedConcepts, total: goal.concepts.length };
   const relations = { matched: matchedLinks, total: goalLinks.length };
@@ -104,5 +111,9 @@ export function compareKitBuild({
     relations,
     conceptsMatch,
     relationsMatch,
+    linkResults: builtLinks.map(({ id }) => ({
+      linkId: id,
+      matched: matchedBuiltLinks.has(id),
+    })),
   };
 }

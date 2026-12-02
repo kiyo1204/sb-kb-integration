@@ -1687,23 +1687,23 @@ textarea:focus {
 }
 
 :where(.is-map-editor-canvas) .concept-edge-path {
-  stroke: var(--map-link);
+  stroke: var(--practice-link-color, var(--map-link));
   stroke-width: 2.5;
 }
 
 :where(.is-map-editor-canvas) .concept-edge-path.is-selected {
-  stroke: var(--map-selected);
+  stroke: var(--practice-link-color, var(--map-selected));
   stroke-width: 3.5;
 }
 
 /* Avoid masking history-added / removed / changed link colors. */
 :where(.is-map-editor-canvas) .concept-edges > g:not(.is-history-added):not(.is-history-removed):not(.is-history-modified):not(.is-history-changed) .concept-edge-hit-target:focus-visible + .concept-edge-path {
-  stroke: var(--map-selected);
+  stroke: var(--practice-link-color, var(--map-selected));
   stroke-width: 3.5;
 }
 
 :where(.is-map-editor-canvas) .concept-edges .concept-arrowhead {
-  fill: var(--map-link);
+  fill: var(--practice-link-color, var(--map-link));
   stroke: var(--map-canvas-bg);
 }
 
@@ -1728,6 +1728,33 @@ textarea:focus {
 
 .is-map-editor-canvas .link-connector.is-selected .link-connector-label {
   color: var(--map-selected);
+}
+
+.kit-practice-feedback.is-match,
+.kit-practice-link-legend .is-match {
+  --practice-link-color: #1d4ed8;
+  color: var(--practice-link-color);
+}
+
+.kit-practice-feedback.is-mismatch,
+.kit-practice-link-legend .is-mismatch {
+  --practice-link-color: #b91c1c;
+  color: var(--practice-link-color);
+}
+
+.kit-practice-link-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  font-size: 0.875rem;
+}
+
+span.kit-practice-feedback.is-match::before {
+  content: "✓ ";
+}
+
+span.kit-practice-feedback.is-mismatch::before {
+  content: "! ";
 }
 
 .is-map-editor-canvas .temporary-connector-path,

@@ -216,5 +216,6 @@ export function evaluatePhotosynthesisKitPractice(body: unknown) {
     matched: result.matched,
     concepts: result.concepts,
     relations: result.relations,
+    linkResults: result.linkResults,
   };
 }

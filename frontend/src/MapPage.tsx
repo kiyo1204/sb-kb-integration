@@ -4595,6 +4595,7 @@ export function ConceptCanvas({
   concepts,
   displayLabelsByConceptId,
   links,
+  practiceLinkResults,
   kitDefinitionName,
   kitConcepts,
   kitLinks,
@@ -4645,6 +4646,7 @@ export function ConceptCanvas({
   concepts: Concept[];
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
   links: MapLink[];
+  practiceLinkResults?: ReadonlyMap<string, boolean>;
   kitDefinitionName: string | null;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
@@ -6580,6 +6582,22 @@ export function ConceptCanvas({
                   d="M 1 1 L 13 6 L 1 11 L 4 6 Z"
                 />
               </marker>
+              {practiceLinkResults && (["match", "mismatch"] as const).map((status) => (
+                <marker
+                  key={status}
+                  id={`${arrowMarkerId}-practice-${status}`}
+                  viewBox="0 0 14 12"
+                  markerWidth="14"
+                  markerHeight="12"
+                  refX="15"
+                  refY="6"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                  overflow="visible"
+                >
+                  <path className={`concept-arrowhead kit-practice-feedback is-${status}`} d="M 1 1 L 13 6 L 1 11 L 4 6 Z" />
+                </marker>
+              ))}
             </defs>
             {edges.map((edge) => {
               const geometry = geometryForEdge(edge);
@@ -6595,10 +6613,17 @@ export function ConceptCanvas({
                 conceptsById.get(edge.source)?.label ?? edge.source;
               const targetLabel =
                 conceptsById.get(edge.target)?.label ?? edge.target;
+              const judged = practiceLinkResults?.get(edge.id);
+              const status = judged === undefined ? null : judged ? "match" : "mismatch";
+              const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：不一致";
+              const selected = selectedLinkId === edge.id;
+              const pathClass = `concept-edge-path${selected ? " is-selected" : ""}${status ? ` kit-practice-feedback is-${status}` : ""}`;
+              const marker = `url(#${arrowMarkerId}-${status ? `practice-${status}` : selected ? "selected" : "normal"})`;
 
               return (
                 <g
                   key={edge.id}
+                  data-practice-link-result={status ?? undefined}
                   className={
                     historyHighlightClass(
                       !!highlightedLinkIds?.has(edge.id),
@@ -6612,6 +6637,7 @@ export function ConceptCanvas({
                     role="button"
                     tabIndex={0}
                     aria-label={`${japanesePractice || participantJapaneseCopy ? "リンク" : "Link"} ${edge.id}: ${sourceLabel} → ${edge.label} → ${targetLabel}`}
+                    aria-description={resultLabel}
                     aria-pressed={selectedLinkId === edge.id}
                     onClick={() => {
                       const link = links.find(
@@ -6638,7 +6664,7 @@ export function ConceptCanvas({
                         connectionPreview.endpoint === "source"
                       ) && (
                         <path
-                        className={`concept-edge-path${selectedLinkId === edge.id ? " is-selected" : ""}`}
+                        className={pathClass}
                         d={`M ${endpoints.source.x} ${endpoints.source.y} L ${center.x} ${center.y}`}
                         aria-hidden="true"
                         />
@@ -6649,18 +6675,18 @@ export function ConceptCanvas({
                         connectionPreview.endpoint === "target"
                       ) && (
                         <path
-                        className={`concept-edge-path${selectedLinkId === edge.id ? " is-selected" : ""}`}
+                        className={pathClass}
                         d={`M ${center.x} ${center.y} L ${endpoints.target.x} ${endpoints.target.y}`}
-                        markerEnd={`url(#${arrowMarkerId}-${selectedLinkId === edge.id ? "selected" : "normal"})`}
+                        markerEnd={marker}
                         aria-hidden="true"
                         />
                       )}
                     </>
                   ) : (
                     <path
-                      className={`concept-edge-path${selectedLinkId === edge.id ? " is-selected" : ""}`}
+                      className={pathClass}
                       d={geometry.path}
-                      markerEnd={`url(#${arrowMarkerId}-${selectedLinkId === edge.id ? "selected" : "normal"})`}
+                      markerEnd={marker}
                       aria-hidden="true"
                     />
                   )}
@@ -6834,6 +6860,8 @@ export function ConceptCanvas({
             if (!geometry) return null;
             const link = links.find((candidate) => candidate.id === edge.id);
             if (!link) return null;
+            const judged = practiceLinkResults?.get(edge.id);
+            const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：不一致";
             const center = linkConnectorPositions.get(edge.id) ?? {
               x: geometry.labelX,
               y: geometry.labelY,
@@ -6872,6 +6900,7 @@ export function ConceptCanvas({
                     aria-label={canMoveConnector
                     ? `${integrationMap || participantJapaneseCopy ? "リンク" : "Link"} ${edge.label}の中央をドラッグして移動。クリックで選択`
                     : `リンク ${edge.label}を選択`}
+                  aria-description={resultLabel}
                   title={
                     readOnly
                       ? edge.label
@@ -6890,6 +6919,9 @@ export function ConceptCanvas({
                     handleLinkClick(link);
                   }}
                 >
+                  {judged !== undefined && (
+                    <span aria-hidden="true" className={`kit-practice-feedback is-${judged ? "match" : "mismatch"}`} />
+                  )}
                   {edge.label}
                 </button>
                 <button

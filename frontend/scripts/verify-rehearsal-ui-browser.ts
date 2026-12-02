@@ -65,6 +65,7 @@ function syntheticKitPracticeResult(body: unknown) {
       matched: false,
       concepts: { matched: 2, total: 3 },
       relations: { matched: 1, total: 2 },
+      linkResults: links.map(({ id }) => ({ linkId: id, matched: true })),
     };
   }
   if (conceptCount !== 3 || links.length !== 2) return null;
@@ -81,6 +82,10 @@ function syntheticKitPracticeResult(body: unknown) {
     matched: correctDirection,
     concepts: { matched: 3, total: 3 },
     relations: { matched: correctDirection ? 2 : 1, total: 2 },
+    linkResults: links.map(({ id, kitLinkItemId }) => ({
+      linkId: id,
+      matched: kitLinkItemId !== tutorialKitLinkItems.require || correctDirection,
+    })),
   };
 }
 
@@ -1677,6 +1682,33 @@ try {
       .filter({ hasText: "二酸化炭素" });
     const requiredLinkId = await requiredEdge.getAttribute("data-connector-id");
     assert.ok(requiredLinkId, "the required relation has a stable Kit link ID");
+    const requiredHitTarget = activeTutorialPanel.locator(".concept-edge-hit-target").filter({ visible: true })
+      .and(activeTutorialPanel.getByRole("button", { name: new RegExp(requiredLinkId) }));
+    const judgedLinks = activeTutorialPanel.locator("[data-practice-link-result]");
+    async function assertRequiredLinkColor(status: "match" | "mismatch") {
+      const label = status === "match" ? "一致" : "不一致";
+      const rgb = status === "match" ? "rgb(29, 78, 216)" : "rgb(185, 28, 28)";
+      assert.equal(await requiredHitTarget.getAttribute("aria-description"), `判定：${label}`);
+      const expected = {
+        status,
+        stroke: rgb,
+        arrow: rgb,
+      };
+      const actual = await requiredHitTarget.evaluate((hitTarget) => {
+        const group = hitTarget.parentElement!;
+        const path = group.querySelector<SVGPathElement>(".concept-edge-path[marker-end]")!;
+        const markerId = path.getAttribute("marker-end")!.slice(5, -1);
+        return {
+          status: group.dataset.practiceLinkResult,
+          stroke: getComputedStyle(path).stroke,
+          arrow: getComputedStyle(document.getElementById(markerId)!.querySelector("path")!).fill,
+        };
+      });
+      assert.deepEqual(actual, expected);
+    }
+    await activeTutorialPanel.getByText("✓ 一致（青）").waitFor();
+    assert.equal(await judgedLinks.count(), 2);
+    await assertRequiredLinkColor("match");
     await assertDirection(requiredLinkId, "光合成", "必要とする", "二酸化炭素");
     const placedKitLabel = requiredEdge.locator(".link-connector-label");
     await placedKitLabel.hover();
@@ -1714,7 +1746,21 @@ try {
       assert.deepEqual(saved, expected, "KB saves the displayed link label position");
     }
     await assertSavedKitLinkPosition(await readKitLinkPosition(requiredEdge));
+    await assertRequiredLinkColor("match");
     assert.equal(await activeTutorialPanel.locator(".kit-feedback-result-heading").innerText(), "一致", "moving the label keeps the current KB judgment");
+    const plantTitle = activeTutorialPanel.getByRole("heading", { name: "植物", exact: true });
+    await plantTitle.scrollIntoViewIfNeeded();
+    const plantBounds = await plantTitle.boundingBox();
+    assert.ok(plantBounds);
+    const beforePlantMove = await plantTitle.locator("..").getAttribute("style");
+    const plantX = plantBounds.x + plantBounds.width / 2;
+    const plantY = plantBounds.y + plantBounds.height / 2;
+    await tutorialPage.mouse.move(plantX, plantY);
+    await tutorialPage.mouse.down();
+    await tutorialPage.mouse.move(plantX + 12, plantY - 12, { steps: 4 });
+    await tutorialPage.mouse.up();
+    assert.notEqual(await plantTitle.locator("..").getAttribute("style"), beforePlantMove);
+    await assertRequiredLinkColor("match");
     while (Number((await kbZoom.percentage.innerText()).replace("%", "")) < 150)
       await kbZoom.controls.getByRole("button", { name: "マップを拡大" }).click();
     await activeTutorialPanel.locator(".concept-canvas-viewport").evaluate((element) => {
@@ -1725,6 +1771,7 @@ try {
     await requiredEdge.locator(".link-connector-label").dblclick();
     const requiredReconnect = activeTutorialPanel.locator(`.link-connector.is-reconnecting[data-connector-id="${requiredLinkId}"]`);
     await requiredReconnect.waitFor({ state: "visible" });
+    assert.equal(await judgedLinks.count(), 0, "no grading colors during a reconnection draft");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects a saved Kit link source");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "double-click disconnects a saved Kit link target");
     async function assertCheckBlocked() {
@@ -1743,8 +1790,23 @@ try {
     assert.equal((await (await canceledCheck).json()).matched, true);
     assert.deepEqual(tutorialPracticeBodies.at(-1), tutorialPracticeBodies[checksBeforeReconnect - 1],
       "canceling restores the same saved endpoints for judgment");
+    let releaseJudgment!: () => void;
+    let markJudgmentSeen!: () => void;
+    const judgmentGate = new Promise<void>((resolve) => { releaseJudgment = resolve; });
+    const judgmentSeen = new Promise<void>((resolve) => { markJudgmentSeen = resolve; });
+    await tutorialPage.route(`**${practiceCheckPath}`, async (route) => {
+      const original = syntheticKitPracticeResult(route.request().postDataJSON());
+      markJudgmentSeen();
+      await judgmentGate;
+      await json(route, original);
+    }, { times: 1 });
+    await activeTutorialPanel.locator(".kit-feedback-result-heading").filter({ hasText: /^一致$/ }).waitFor();
+    const heldJudgment = checkResponse();
+    await checkButton.click();
+    await judgmentSeen;
     await requiredEdge.locator(".link-connector-label").dblclick();
     await requiredReconnect.waitFor({ state: "visible" });
+    // No second check can start until the current edit is confirmed or canceled.
     await assertCheckBlocked();
     await requiredReconnect.locator(".link-connector-handle.is-source").dragTo(carbonDioxideNode);
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 1, "a partially reconnected Kit link keeps its first endpoint");
@@ -1797,10 +1859,23 @@ try {
     await assertDirection(requiredLinkId, "植物", "必要とする", "光合成");
     await requiredEdge.locator(".is-source").dragTo(carbonDioxideNode, conceptDropPoint);
     await assertDirection(requiredLinkId, "二酸化炭素", "必要とする", "光合成");
+    releaseJudgment();
+    const oldJudgment = await heldJudgment;
+    assert.equal((await oldJudgment.json()).matched, true);
+    await tutorialPage.evaluate(() => new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await judgedLinks.count(), 0, "a delayed judgment cannot color a changed graph");
 
     const wrongDirectionCheck = checkResponse();
     await checkButton.click();
     assert.equal((await wrongDirectionCheck).status(), 200, "reversed Kit check uses its synthetic fixture");
+    await activeTutorialPanel.getByText("! 不一致（赤）").waitFor();
+    assert.equal(await judgedLinks.locator(".concept-edge-hit-target[aria-description='判定：一致']").count(), 1);
+    await assertRequiredLinkColor("mismatch");
+    await requiredHitTarget.press("Enter");
+    assert.equal(await requiredEdge.evaluate((element) => getComputedStyle(element).borderTopColor), "rgb(117, 64, 156)");
+    await assertRequiredLinkColor("mismatch");
+    await kbDrawer.getByRole("button", { name: "編集欄を閉じる" }).click();
     assert.equal(
       await activeTutorialPanel.locator(".kit-feedback-result-heading").innerText(),
       "不一致",
@@ -1843,6 +1918,8 @@ try {
     const correctedCheck = checkResponse();
     await checkButton.click();
     assert.equal((await correctedCheck).status(), 200, "corrected Kit check uses its synthetic fixture");
+    await activeTutorialPanel.locator(".kit-feedback-result-heading").filter({ hasText: /^一致$/ }).waitFor();
+    await assertRequiredLinkColor("match");
     await assertDirection(requiredLinkId, "光合成", "必要とする", "二酸化炭素");
     const checkedDirection = (tutorialPracticeBodies.at(-1) as { links: Array<{ id: string; sourceConceptId: string; targetConceptId: string }> }).links.find(({ id }) => id === requiredLinkId);
     assert.equal(checkedDirection?.sourceConceptId, await photosynthesisNode.getAttribute("data-concept-id"));
@@ -1883,7 +1960,7 @@ try {
       kbZoom = await exerciseCanvasZoomControls(activeTutorialPanel);
     }
     assert.equal(await kbZoom.percentage.innerText(), "150%", "KB correction succeeds after zoom and scroll");
-    assert.equal(tutorialPracticeBodies.length, inlineP02 ? 6 : 5, "KB uses only the fixed practice check endpoint, including the check after canceling");
+    assert.equal(tutorialPracticeBodies.length, inlineP02 ? 7 : 6, "KB uses only the fixed practice check endpoint, including the held check");
     for (const body of tutorialPracticeBodies) {
       assert.deepEqual(Object.keys(body as object).sort(), ["concepts", "links"]);
       const value = body as { concepts: Array<Record<string, unknown>>; links: Array<Record<string, unknown>> };
