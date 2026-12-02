@@ -3410,7 +3410,7 @@ try {
       await submissionPage.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     };
     await submissionPage.goto(deadlineMapUrl);
-    await submissionPage.locator(".concept-canvas-viewport").waitFor();
+    await submissionPage.locator("main.is-integration .concept-canvas-section:not(.integration-reference-maps .concept-canvas-section) > .concept-canvas-viewport").waitFor();
     const submissionLabel = submissionPage.locator(
       ".integration-deadline-status",
     );
