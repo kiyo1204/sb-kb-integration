@@ -1989,6 +1989,18 @@ try {
       "integration practice explains display-only numbering and origins",
     );
     const practiceReference = activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" });
+    const sbReference = activeTutorialPanel.getByRole("region", { name: "本人のScratch-Build練習マップ" });
+    await sbReference.waitFor();
+    assert.deepEqual(await readNodes(sbReference.locator(".concept-node")), sbSnapshot);
+    const referenceSbLink = sbReference.locator(`.link-connector[data-connector-id="${sbLinkId}"]`);
+    await referenceSbLink.waitFor({ state: "attached" });
+    assert.equal(await referenceSbLink.locator(".link-connector-label").innerText(), "合成リンク");
+    await practiceReference.waitFor();
+    const leftReference = await sbReference.boundingBox();
+    const rightReference = await practiceReference.boundingBox();
+    assert.ok(leftReference && rightReference);
+    assert.ok(leftReference.x + leftReference.width <= rightReference.x);
+    assert.ok(Math.abs(leftReference.y - rightReference.y) < 2);
     const practiceRequiredLink = practiceReference.locator(`.link-connector[data-connector-id="${requiredLinkId}"]`);
     await practiceRequiredLink.waitFor();
     assert.deepEqual(await readKitLinkPosition(practiceRequiredLink), kitPositionAfterReconnect);
@@ -3249,6 +3261,17 @@ try {
         links: [],
       }) : json(route, { error: "integration_kb_reference_unavailable" }, kbReferenceAvailable === "missing" ? 404 : 500),
     );
+    await submissionPage.route(`**/api/sessions/${deadlineSessionId}/integration-prior-reference`, (route) =>
+      json(route, {
+        mapId: "test-only-submitted-prior",
+        mapType: "PRIOR",
+        concepts: [{
+          id: "test-only-prior-concept", mapId: "test-only-submitted-prior", label: "提出済みSBの合成概念",
+          positionX: 100, positionY: 100, mergedIntoConceptId: null,
+        }],
+        links: [],
+      }),
+    );
     await submissionPage.route(deadlineEventRoute, acknowledgeDeadlineEvent);
     const submissionFixture = await installProductionIntegrationMapFixture(
       submissionPage,
@@ -3299,12 +3322,14 @@ try {
       await submissionPage.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     };
     await submissionPage.goto(deadlineMapUrl);
-    await submissionPage.locator(".concept-canvas-viewport").waitFor();
+    await submissionPage.locator("main.is-integration .concept-canvas-section:not(.integration-reference-maps .concept-canvas-section) > .concept-canvas-viewport").waitFor();
     const submissionLabel = submissionPage.locator(
       ".integration-deadline-status",
     );
     await submissionLabel.waitFor();
     await submissionPage.getByText("参照できる提出済みKit-Buildマップがありません。").waitFor();
+    const submissionSbReference = submissionPage.getByRole("region", { name: "本人が提出したScratch-Buildマップ" });
+    await submissionSbReference.getByText("提出済みSBの合成概念").waitFor();
     await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     kbReferenceAvailable = "error";

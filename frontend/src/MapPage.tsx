@@ -4653,7 +4653,7 @@ export function ConceptCanvas({
   participantJapaneseCopy?: boolean;
   /** Tutorial-only wording; keep production and legacy Map terminology unchanged. */
   kitPaletteCopy?: "parts" | "kits";
-  integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null };
+  integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
   kitConceptsOnly?: boolean;
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
@@ -6296,11 +6296,23 @@ export function ConceptCanvas({
         </button>
       )}
       {integrationKbReference && kbReferenceVisible && (
-        "sessionId" in integrationKbReference
-          ? <SubmittedKbReference key={integrationKbReference.sessionId} sessionId={integrationKbReference.sessionId} />
-          : integrationKbReference.snapshot
-            ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
-            : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>
+        <section className="integration-reference-maps" aria-label="参照マップ">
+          {"sessionId" in integrationKbReference ? (
+            <>
+              <SubmittedMapReference key={`prior:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="PRIOR" />
+              <SubmittedMapReference key={`kb:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="KB" />
+            </>
+          ) : (
+            <>
+              {integrationKbReference.priorSnapshot
+                ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.priorSnapshot} title="本人のScratch-Build練習マップ" allowZoom />
+                : <p role="status">このタブに参照できるScratch-Build練習マップがありません。</p>}
+              {integrationKbReference.snapshot
+                ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
+                : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>}
+            </>
+          )}
+        </section>
       )}
       {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
         <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
@@ -7518,25 +7530,27 @@ export function ConceptCanvas({
   );
 }
 
-function SubmittedKbReference({ sessionId }: { sessionId: string }) {
+function SubmittedMapReference({ sessionId, mapType }: { sessionId: string; mapType: "PRIOR" | "KB" }) {
+  const name = mapType === "PRIOR" ? "Scratch-Build" : "Kit-Build";
+  const route = mapType === "PRIOR" ? "integration-prior-reference" : "integration-kb-reference";
   const [reference, setReference] = useState<HistoricalMapSnapshot | "unavailable" | "error" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       try {
         const response = await apiFetch(
-          `/api/sessions/${encodeURIComponent(sessionId)}/integration-kb-reference`,
+          `/api/sessions/${encodeURIComponent(sessionId)}/${route}`,
           { signal: controller.signal },
         );
         if (response.status === 404) {
           if (!controller.signal.aborted) setReference("unavailable");
           return;
         }
-        if (!response.ok) throw new Error("KB reference fetch failed");
+        if (!response.ok) throw new Error("Map reference fetch failed");
         const snapshot: HistoricalMapSnapshot = await response.json();
-        if (snapshot.mapType !== "KB" || !snapshot.mapId ||
+        if (snapshot.mapType !== mapType || !snapshot.mapId ||
           !Array.isArray(snapshot.concepts) || !Array.isArray(snapshot.links)) {
-          throw new Error("invalid KB reference");
+          throw new Error("invalid map reference");
         }
         if (!controller.signal.aborted) setReference(snapshot);
       } catch {
@@ -7545,12 +7559,12 @@ function SubmittedKbReference({ sessionId }: { sessionId: string }) {
     }
     void load();
     return () => controller.abort();
-  }, [sessionId]);
+  }, [sessionId, mapType, route]);
 
-  if (reference === null) return <p role="status">Kit-Buildマップを読み込んでいます…</p>;
-  if (reference === "unavailable") return <p role="status">参照できる提出済みKit-Buildマップがありません。</p>;
-  if (reference === "error") return <p role="alert">Kit-Buildマップを取得できませんでした。接続を確認してください。</p>;
-  return <ReadOnlyMapSnapshot snapshot={reference} title="本人が提出したKit-Buildマップ" allowZoom />;
+  if (reference === null) return <p role="status">{name}マップを読み込んでいます…</p>;
+  if (reference === "unavailable") return <p role="status">参照できる提出済み{name}マップがありません。</p>;
+  if (reference === "error") return <p role="alert">{name}マップを取得できませんでした。接続を確認してください。</p>;
+  return <ReadOnlyMapSnapshot snapshot={reference} title={`本人が提出した${name}マップ`} allowZoom />;
 }
 
 export function ReadOnlyMapSnapshot({

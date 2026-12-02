@@ -284,15 +284,35 @@ try {
   await secondConnectionRetry.waitFor({ state: "detached" });
   assert.equal((await readMap(id)).links.find(({ id }) => id === secondMovedLink.id)?.targetConceptId, b.id);
   await page.getByRole("button", { name: `Link ${edited.id}: 変更後の概念 → 変更後の関係 → 概念A` }).waitFor({ state: "attached" });
-  const deletedLink = page.locator(".link-connector-label").filter({ hasText: "削除する関係" });
+  async function confirmDeletion(button: Locator, label: string, path: string) {
+    const response = page.waitForResponse((candidate) =>
+      candidate.request().method() === "DELETE" && new URL(candidate.url()).pathname === path,
+    );
+    page.once("dialog", async (dialog) => {
+      const mentionsTarget = dialog.message().includes(label);
+      await (mentionsTarget ? dialog.accept() : dialog.dismiss());
+    });
+    await button.click();
+    const deleted = await response;
+    assert.equal(deleted.status(), 200);
+    assert.equal((await deleted.json()).id, path.split("/").at(-1));
+    // The element can disappear before the editor finishes updating history and closes.
+    await drawer.waitFor({ state: "detached" });
+  }
+
+  const deletedLink = secondConnector.getByText(secondMovedLink.label, { exact: true });
   await deletedLink.click();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await drawer.getByRole("button", { name: "Linkを削除", exact: true }).click();
+  assert.equal(await drawer.getByLabel("リンクラベル").inputValue(), secondMovedLink.label);
+  await confirmDeletion(drawer.getByRole("button", { name: "Linkを削除", exact: true }),
+    secondMovedLink.label, `/api/links/${secondMovedLink.id}`);
   await deletedLink.waitFor({ state: "detached" });
-  await concept("削除する概念").click({ position: { x: 18, y: 18 } });
-  page.once("dialog", (dialog) => void dialog.accept());
-  await drawer.getByRole("button", { name: "削除", exact: true }).click();
-  await concept("削除する概念").waitFor({ state: "detached" });
+
+  const deletedConcept = concept(secondConcept.label);
+  await deletedConcept.click({ position: { x: 18, y: 18 } });
+  assert.equal(await drawer.getByLabel("概念名").inputValue(), secondConcept.label);
+  await confirmDeletion(drawer.getByRole("button", { name: "削除", exact: true }),
+    secondConcept.label, `/api/concepts/${secondConcept.id}`);
+  await deletedConcept.waitFor({ state: "detached" });
 
   await page.reload();
   await page.getByRole("heading", { name: title, exact: true }).waitFor();

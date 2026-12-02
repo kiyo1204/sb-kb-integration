@@ -1222,12 +1222,27 @@ try {
   );
   assert.equal(await page.getByRole("timer").count(), 0);
   assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
+  const sbReference = page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" });
   const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
+  await sbReference.locator(".concept-node").first().waitFor();
   await kbReference.locator(".concept-node").first().waitFor();
+  const leftReference = await sbReference.boundingBox();
+  const rightReference = await kbReference.boundingBox();
+  assert.ok(leftReference && rightReference);
+  assert.ok(leftReference.x + leftReference.width <= rightReference.x);
+  assert.ok(Math.abs(leftReference.y - rightReference.y) < 2);
   assert.deepEqual(await kbReference.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
   ), kbConceptIds);
   assert.equal(await page.locator(".kit-palette").count(), 0);
+  await page.getByRole("button", { name: "キット一覧に戻る" }).click();
+  await page.locator(".kit-palette").waitFor();
+  await page.route(`**/api/sessions/${sid}/integration-prior-reference`, (route) =>
+    route.fulfill({ status: 500, json: { error: "test_only_failure" } }),
+  );
+  await page.getByRole("button", { name: "Kit-Buildマップを参照", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Scratch-Buildマップを取得できませんでした。" }).waitFor();
+  await kbReference.locator(".concept-node").first().waitFor();
   await page.getByRole("button", { name: "キット一覧に戻る" }).click();
   await page.locator(".kit-palette").waitFor();
   await page.getByRole("button", { name: "最終提出", exact: true }).click();

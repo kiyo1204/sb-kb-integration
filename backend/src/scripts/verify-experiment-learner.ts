@@ -667,6 +667,8 @@ try {
     );
     await call(`/maps/${kb.id}/submit`, "POST", {});
     const kbReferencePath = `/sessions/${sessionId}/integration-kb-reference`;
+    const sbReferencePath = `/sessions/${sessionId}/integration-prior-reference`;
+    await call(sbReferencePath, "GET", undefined, 404);
     await call(kbReferencePath, "GET", undefined, 404);
     await call(`/session-stages/${st("INTEGRATION_MAP")}/start`, "POST", {});
     const int = (
@@ -690,6 +692,12 @@ try {
       m = (await call(`/maps/${int.id}`)).data;
     }
     assert.equal(m.type, "INTEGRATION");
+    const sbReference = (await call(sbReferencePath)).data;
+    assert.equal(sbReference.mapId, sb.id);
+    assert.equal(sbReference.mapType, "PRIOR");
+    assert.ok(sbReference.concepts.some((concept: { id: string }) => concept.id === a.id));
+    await call(`/sessions/${randomUUID()}/integration-prior-reference`, "GET", undefined, 404);
+    await call(`/maps/${sb.id}`, "GET", undefined, 404);
     const kbReference = (await call(kbReferencePath)).data;
     assert.equal(kbReference.mapId, kb.id);
     assert.equal(kbReference.mapType, "KB");
@@ -777,6 +785,7 @@ try {
       assert.ok(done, "automatic submission accepted");
     }
     await call(kbReferencePath, "GET", undefined, 404);
+    await call(sbReferencePath, "GET", undefined, 404);
     assert.equal(
       (await call(`/sessions/${sessionId}/flow`)).data.session.status,
       "IN_PROGRESS",
