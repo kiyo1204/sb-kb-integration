@@ -246,7 +246,7 @@ export default function HomePage({
                   <div className="home-card-heading-row">
                     <div>
                       <h2 id="system-status-heading">システム状態</h2>
-                      <p>MVPの接続状況</p>
+                      <p>研究用システムの接続状況</p>
                     </div>
                     <button
                       className="home-refresh-button"

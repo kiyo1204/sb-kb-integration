@@ -430,7 +430,8 @@ try {
     const conflictResponse=await conflictReply;assert.equal(conflictResponse.status(),409);
     assert.equal((await conflictResponse.json()).error,"link_connection_conflict");
     const pending=page.getByRole("region",{name:"保存済みリンクの接続編集"});
-    await pending.getByRole("alert").waitFor();assert.match(await pending.innerText(),/接続編集中・未保存/);
+    await pending.getByRole("alert").waitFor();
+    await page.getByText("接続編集中・未保存", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button",{name:"接続の保存を再試行",exact:true}).count(),0);
     assert.equal((await snapshot()).find((l:{id:string})=>l.id===link.id).source,a);
     await page.getByRole("button",{name:"接続編集を取消",exact:true}).click();

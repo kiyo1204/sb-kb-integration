@@ -577,7 +577,7 @@ try {
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   assert.ok((await page.locator("main").innerText()).includes("TEST ONLY SB"));
   await page.getByRole("button", { name: "開始する", exact: true }).click();
-  await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
   await page.locator(".experiment-task-instructions summary").click();
   assert.ok(
     (await page.locator(".experiment-task-instructions").innerText()).includes(
@@ -622,7 +622,7 @@ try {
   });
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
-  await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
   await page.locator(".concept-node").first().waitFor();
   assert.equal(await page.locator(".experiment-seed-guidance").count(), 0);
   await page.screenshot({
@@ -636,7 +636,7 @@ try {
   const reopenCurrentMap = async () => {
     await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
     await page.getByRole("button", { name: "続ける", exact: true }).click();
-    await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
     await page.locator(".experiment-seed-guidance").waitFor();
   };
   const scrollSeed = await page.evaluate(async (sessionId) => {
@@ -884,7 +884,7 @@ try {
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
-    .getByRole("heading", { name: "ステップ 3：KB", exact: true })
+    .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
   await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
   await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
@@ -900,12 +900,7 @@ try {
     .locator("#kb-submission-guidance")
     .filter({ hasText: "未確認です" })
     .waitFor();
-  await page
-    .getByText(
-      "最終提出時は、前回の結果にかかわらずサーバーが最新のマップを再判定します。",
-      { exact: true },
-    )
-    .waitFor();
+  assert.equal(await page.getByText(/最終提出時は、前回の結果にかかわらず/).count(), 0);
   await page.screenshot({
     path: join(dir, "kb-unchecked.png"),
     fullPage: true,
@@ -1178,7 +1173,7 @@ try {
     "server still supplies a valid device generation",
   );
   await page
-    .getByRole("heading", { name: "ステップ 3：KB", exact: true })
+    .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
   await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
   assert.ok(
@@ -1219,7 +1214,7 @@ try {
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
-    .getByRole("heading", { name: "ステップ 4：統合", exact: true })
+    .getByRole("heading", { name: "統合マップ", exact: true })
     .waitFor();
   assert.equal(
     await page.getByRole("button", { name: "一時提出", exact: true }).count(),
@@ -1227,7 +1222,7 @@ try {
   );
   assert.equal(await page.getByRole("timer").count(), 0);
   assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
-  const kbReference = page.getByRole("region", { name: "本人が提出したKBマップ" });
+  const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
   await kbReference.locator(".concept-node").first().waitFor();
   assert.deepEqual(await kbReference.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),

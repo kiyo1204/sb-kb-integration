@@ -197,7 +197,7 @@ try {
     .waitFor();
   protocol = "SBKB_INTEGRATION_V1";
   await page.goto(url);
-  await page.getByRole("heading", { name: "ステップ 3：KB", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
   await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
   await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
   await page.getByRole("button", { name: "一時提出", exact: true }).waitFor();

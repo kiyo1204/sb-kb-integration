@@ -519,32 +519,14 @@ function SbPracticeCanvas({
     <>
       <h2 id="tutorial-practice-heading">Scratch-Buildの練習</h2>
       <p className="tutorial-practice-description">
-        課題3：概念をドラッグで移動します。課題5：リンクをダブルクリックすると両端の接続を解除できます。接続先を変更するときは、端を概念へつなぎ直してください。矢印の先が関係先です。
+        概念をドラッグで移動します。リンクをダブルクリックすると両端の接続を解除できます。接続先を変更するときは、端を概念へつなぎ直してください。矢印の先が関係先です。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
-      <section className="tutorial-task-progress" aria-label="操作練習の課題">
-        <h3>練習する操作</h3>
-        <p role="status">
-          {tasks.filter((task) => achievements.has(task.key)).length} / {tasks.length} 件達成
-        </p>
-        <ol>
-          {tasks.map((task) => (
-            <li key={task.key}>
-              <span aria-hidden="true">{achievements.has(task.key) ? "✓" : "○"}</span>{" "}
-              {task.label}
-              <span className="tutorial-task-result">
-                {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </section>
 
       <div className="map-editor-page is-experiment is-prior is-learner tutorial-map-editor">
         <div className="map-editor-header-actions">
           <div className="map-editor-tools" aria-label="マップ操作">
             <span>追加</span>
-            <span className="tutorial-task-reference">課題1</span>
             <button
               type="button"
               disabled={storageBlocked}
@@ -555,7 +537,6 @@ function SbPracticeCanvas({
             >
               ＋ 概念
             </button>
-            <span className="tutorial-task-reference">課題4</span>
             <button
               type="button"
               disabled={!!linkCreation || storageBlocked}
@@ -568,6 +549,24 @@ function SbPracticeCanvas({
             </button>
           </div>
         </div>
+
+        <section className="tutorial-task-progress" aria-label="操作練習の課題">
+          <h3>練習する操作</h3>
+          <p role="status">
+            {tasks.filter((task) => achievements.has(task.key)).length} / {tasks.length} 件達成
+          </p>
+          <ol>
+            {tasks.map((task) => (
+              <li key={task.key}>
+                <span aria-hidden="true">{achievements.has(task.key) ? "✓" : "○"}</span>{" "}
+                {task.label}
+                <span className="tutorial-task-result">
+                  {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
 
         {linkCreation && (
           <div className="map-editor-link-creation-status" role="status">
@@ -678,7 +677,6 @@ function SbPracticeCanvas({
               startLinkCreation={startLinkCreation}
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
-              showSbTaskNumbers
             />
           )}
         </div>
@@ -753,6 +751,11 @@ function KitPracticeCanvas({
   const concepts = placedConcepts.map(({ concept }) => concept);
   // ConceptCanvas uses the link array to distinguish new saved data from local moves.
   const links = useMemo(() => placedLinks.map(({ link }) => link), [placedLinks]);
+  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  const selectedLink = !storageBlocked && !reconnectionDraft
+    ? links.find((link) => link.id === selectedLinkId)
+    : undefined;
+  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
   const allPartsPlaced = placedConcepts.length === 3 && placedLinks.length === 2;
   const mapSignature = kitPracticeMapSignature(progress);
   const result = !checking && !reconnectionDraft && progress.lastResult?.mapSignature === mapSignature
@@ -764,6 +767,7 @@ function KitPracticeCanvas({
 
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
     if (reconnectionDraft) return;
+    setSelectedLinkId(null);
     setReconnectionDraft({
       id: link.id,
       kind: "reconnect",
@@ -928,40 +932,43 @@ function KitPracticeCanvas({
         光合成キットの部品を配置し、一致状況を確認します。不一致の結果を見てリンクの向きを修正し、もう一度判定してください。配置位置は判定に含まれません。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
-      <section className="tutorial-task-progress" aria-label="操作練習の課題">
-        <h3>練習する操作</h3>
-        <p role="status">{completedCount} / {photosynthesisPracticeTasks.length} 件達成</p>
-        <ol>
-          {photosynthesisPracticeTasks.map((task) => (
-            <li key={task.key}>
-              <span aria-hidden="true">
-                {achievements.has(task.key) ? "✓" : "○"}
-              </span>{" "}
-              {task.label}
-              <span className="tutorial-task-result">
-                {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </section>
 
-      <section className="kit-feedback-actions" aria-label="キットの一致確認">
-        <p className="tutorial-task-reference">課題2・4</p>
-        <p>配置した部品の一致状況を確認できます。判定はこの練習用キットに対して行います。</p>
-        <KitBuildFeedbackCheckButton
-          disabled={checking || storageBlocked || reconnectionDraft !== null}
-          loading={checking}
-          label="一時提出"
-          loadingLabel="一時提出"
-          onClick={() => void checkKit()}
-        />
-        {reconnectionDraft && <p>リンクの再接続を完了するか、取り消すと判定できます。</p>}
+      <div className="map-editor-page is-experiment is-kb is-learner tutorial-map-editor">
+        <div className="map-editor-header-actions">
+          <section className="kit-feedback-actions" aria-label="キットの一致確認">
+            <p>配置した部品の一致状況を確認できます。判定はこの練習用キットに対して行います。</p>
+            <KitBuildFeedbackCheckButton
+              disabled={checking || storageBlocked || reconnectionDraft !== null}
+              loading={checking}
+              label="一時提出"
+              loadingLabel="一時提出"
+              onClick={() => void checkKit()}
+            />
+            {reconnectionDraft && <p>リンクの再接続を完了するか、取り消すと判定できます。</p>}
+          </section>
+        </div>
+        <section className="tutorial-task-progress" aria-label="操作練習の課題">
+          <h3>練習する操作</h3>
+          <p role="status">{completedCount} / {photosynthesisPracticeTasks.length} 件達成</p>
+          <ol>
+            {photosynthesisPracticeTasks.map((task) => (
+              <li key={task.key}>
+                <span aria-hidden="true">
+                  {achievements.has(task.key) ? "✓" : "○"}
+                </span>{" "}
+                {task.label}
+                <span className="tutorial-task-result">
+                  {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
         {checking && <p role="status">練習用キットを確認しています…</p>}
         {error && <p role="alert">{error}</p>}
         {result && (
           <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
-            {!result.matched && <h3 className="tutorial-kit-mismatch">課題3：不一致を確認してください</h3>}
+            {!result.matched && <h3 className="tutorial-kit-mismatch">不一致を確認してください</h3>}
             <KitBuildFeedbackResultDisplay
               result={{
                 ...result,
@@ -970,143 +977,162 @@ function KitPracticeCanvas({
             />
           </div>
         )}
-      </section>
 
-      <p className="tutorial-task-reference">課題1：キットから部品をキャンバスにドラッグして配置します。</p>
-      <ConceptCanvas
-        mapId="tutorial-photosynthesis-kb"
-        mapType="KB"
-        showZoomControls
-        concepts={concepts}
-        links={links}
-        kitDefinitionName="練習用キット：光合成"
-        kitPaletteCopy="kits"
-        kitConcepts={photosynthesisKitConcepts.map((item) => ({
-          ...item,
-          imported: placedConcepts.some(
-            (placement) => placement.kitConceptItemId === item.kitConceptItemId,
-          ),
-        }))}
-        kitLinks={photosynthesisKitLinks.map((item) => ({
-          ...item,
-          used: placedLinks.some(
-            (placement) => placement.kitLinkItemId === item.kitLinkItemId,
-          ),
-        }))}
-        readOnly={storageBlocked}
-        canEditConceptStructure={false}
-        canEditLinkLabel={false}
-        positionSaving={false}
-        positionFeedback={null}
-        onLabelSave={async () => undefined}
-        onConceptDelete={async (conceptId) => {
-          invalidateResult();
-          update((current) => ({
-            ...current,
-            placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
-            placedLinks: current.placedLinks.filter(({ link }) => link.sourceConceptId !== conceptId && link.targetConceptId !== conceptId),
-          }));
-        }}
-        onLinkLabelSave={async (link, label) => {
-          update((current) => ({
-            ...current,
-            placedLinks: current.placedLinks.map((placement) => placement.link.id === link.id
-              ? { ...placement, link: { ...placement.link, label } }
-              : placement),
-          }));
-          invalidateResult();
-        }}
-        onLinkReconnect={savePracticeReconnection}
-        onLinkDelete={async (linkId) => {
-          update((current) => ({ ...current, placedLinks: current.placedLinks.filter(({ link }) => link.id !== linkId) }));
-          invalidateResult();
-        }}
-        onKitConceptDrop={async (itemId, position) => {
-          const item = photosynthesisKitConcepts.find(
-            (candidate) => candidate.kitConceptItemId === itemId,
-          );
-          if (
-            !item ||
-            placedConcepts.some(
-              (placement) => placement.kitConceptItemId === itemId,
-            )
-          ) return;
-          const saved = update((current) => {
-            const nextConcepts: KitConceptPlacement[] = [...current.placedConcepts, {
-              kitConceptItemId: itemId,
-              concept: {
-                id: id(),
-                label: item.label,
-                positionX: position.positionX,
-                positionY: position.positionY,
-                createdAt: "",
-                updatedAt: "",
-              },
-            }];
-            const completed = new Set(current.completedTasks);
-            if (nextConcepts.length === 3 && current.placedLinks.length === 2) completed.add("kit.place");
-            return { ...current, placedConcepts: nextConcepts, completedTasks: [...completed] as KitPracticeProgress["completedTasks"] };
-          });
-          if (!saved) return;
-          invalidateResult();
-        }}
-        onKitLinkCreate={async (_targetMapId, itemId, source, target) => {
-          const item = photosynthesisKitLinks.find(
-            (candidate) => candidate.kitLinkItemId === itemId,
-          );
-          if (
-            !item ||
-            placedLinks.some(
-              (placement) => placement.kitLinkItemId === itemId,
-            )
-          ) return;
-          const linkId = id();
-          const saved = update((current) => {
-            const nextLinks: KitLinkPlacement[] = [...current.placedLinks, {
-              kitLinkItemId: itemId,
-              link: {
-                id: linkId,
-                mapId: "tutorial-photosynthesis-kb",
-                sourceConceptId: source,
-                targetConceptId: target,
-                label: item.label,
-              },
-            }];
-            const completed = new Set(current.completedTasks);
-            if (current.placedConcepts.length === 3 && nextLinks.length === 2) completed.add("kit.place");
-            return { ...current, placedLinks: nextLinks, completedTasks: [...completed] as KitPracticeProgress["completedTasks"] };
-          });
-          if (!saved) return;
-          invalidateResult();
-          return linkId;
-        }}
-        onDragStart={() => undefined}
-        onPositionSave={async (conceptId, position) => {
-          const original = valueRef.current.placedConcepts.find(({ concept }) => concept.id === conceptId)?.concept;
-          const saved = update((current) => ({
-            ...current,
-            placedConcepts: current.placedConcepts.map((placement) => placement.concept.id === conceptId
-              ? { ...placement, concept: { ...placement.concept, ...position } }
-              : placement),
-          }));
-          if (saved) return position;
-          return original ? { positionX: original.positionX, positionY: original.positionY } : position;
-        }}
-        onLinkPositionSave={async (id, { x, y }) => update((current) => ({
-          ...current,
-          placedLinks: current.placedLinks.map((placement) => placement.link.id === id
-            ? { ...placement, link: { ...placement.link, labelPositionX: x, labelPositionY: y } }
-            : placement),
-        }))}
-        onMapLinkCreate={async () => undefined}
-        onMapLinkSelect={() => undefined}
-        onMapConceptSelect={() => undefined}
-        enablePracticeReconnection
-        practiceReconnectionDraft={reconnectionDraft}
-        onReconnectionStart={beginPracticeReconnection}
-        onReconnectionUpdate={handleReconnectionUpdate}
-        onReconnectionCancel={() => setReconnectionDraft(null)}
-      />
+        <p className="map-editor-operation-hint">キットから部品をキャンバスにドラッグして配置します。</p>
+        <div className={`map-editor-workspace${selectedLink ? " has-drawer" : ""}`}>
+          <div className="map-editor-canvas-column">
+            <ConceptCanvas
+              mapId="tutorial-photosynthesis-kb"
+              mapType="KB"
+              fitRef={canvasTools}
+              showZoomControls
+              concepts={concepts}
+              links={links}
+              kitDefinitionName="練習用キット：光合成"
+              kitPaletteCopy="kits"
+              kitConcepts={photosynthesisKitConcepts.map((item) => ({
+                ...item,
+                imported: placedConcepts.some(
+                  (placement) => placement.kitConceptItemId === item.kitConceptItemId,
+                ),
+              }))}
+              kitLinks={photosynthesisKitLinks.map((item) => ({
+                ...item,
+                used: placedLinks.some(
+                  (placement) => placement.kitLinkItemId === item.kitLinkItemId,
+                ),
+              }))}
+              readOnly={storageBlocked}
+              canEditConceptStructure={false}
+              canEditLinkLabel={false}
+              positionSaving={false}
+              positionFeedback={null}
+              onLabelSave={async () => undefined}
+              onConceptDelete={async (conceptId) => {
+                invalidateResult();
+                update((current) => ({
+                  ...current,
+                  placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
+                  placedLinks: current.placedLinks.filter(({ link }) => link.sourceConceptId !== conceptId && link.targetConceptId !== conceptId),
+                }));
+              }}
+              onLinkLabelSave={async (link, label) => {
+                update((current) => ({
+                  ...current,
+                  placedLinks: current.placedLinks.map((placement) => placement.link.id === link.id
+                    ? { ...placement, link: { ...placement.link, label } }
+                    : placement),
+                }));
+                invalidateResult();
+              }}
+              onLinkReconnect={savePracticeReconnection}
+              onLinkDelete={async (linkId) => {
+                update((current) => ({ ...current, placedLinks: current.placedLinks.filter(({ link }) => link.id !== linkId) }));
+                invalidateResult();
+              }}
+              onKitConceptDrop={async (itemId, position) => {
+                const item = photosynthesisKitConcepts.find(
+                  (candidate) => candidate.kitConceptItemId === itemId,
+                );
+                if (
+                  !item ||
+                  placedConcepts.some(
+                    (placement) => placement.kitConceptItemId === itemId,
+                  )
+                ) return;
+                const saved = update((current) => {
+                  const nextConcepts: KitConceptPlacement[] = [...current.placedConcepts, {
+                    kitConceptItemId: itemId,
+                    concept: {
+                      id: id(),
+                      label: item.label,
+                      positionX: position.positionX,
+                      positionY: position.positionY,
+                      createdAt: "",
+                      updatedAt: "",
+                    },
+                  }];
+                  const completed = new Set(current.completedTasks);
+                  if (nextConcepts.length === 3 && current.placedLinks.length === 2) completed.add("kit.place");
+                  return { ...current, placedConcepts: nextConcepts, completedTasks: [...completed] as KitPracticeProgress["completedTasks"] };
+                });
+                if (!saved) return;
+                invalidateResult();
+              }}
+              onKitLinkCreate={async (_targetMapId, itemId, source, target) => {
+                const item = photosynthesisKitLinks.find(
+                  (candidate) => candidate.kitLinkItemId === itemId,
+                );
+                if (
+                  !item ||
+                  placedLinks.some(
+                    (placement) => placement.kitLinkItemId === itemId,
+                  )
+                ) return;
+                const linkId = id();
+                const saved = update((current) => {
+                  const nextLinks: KitLinkPlacement[] = [...current.placedLinks, {
+                    kitLinkItemId: itemId,
+                    link: {
+                      id: linkId,
+                      mapId: "tutorial-photosynthesis-kb",
+                      sourceConceptId: source,
+                      targetConceptId: target,
+                      label: item.label,
+                    },
+                  }];
+                  const completed = new Set(current.completedTasks);
+                  if (current.placedConcepts.length === 3 && nextLinks.length === 2) completed.add("kit.place");
+                  return { ...current, placedLinks: nextLinks, completedTasks: [...completed] as KitPracticeProgress["completedTasks"] };
+                });
+                if (!saved) return;
+                invalidateResult();
+                return linkId;
+              }}
+              onDragStart={() => undefined}
+              onPositionSave={async (conceptId, position) => {
+                const original = valueRef.current.placedConcepts.find(({ concept }) => concept.id === conceptId)?.concept;
+                const saved = update((current) => ({
+                  ...current,
+                  placedConcepts: current.placedConcepts.map((placement) => placement.concept.id === conceptId
+                    ? { ...placement, concept: { ...placement.concept, ...position } }
+                    : placement),
+                }));
+                if (saved) return position;
+                return original ? { positionX: original.positionX, positionY: original.positionY } : position;
+              }}
+              onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+                ...current,
+                placedLinks: current.placedLinks.map((placement) => placement.link.id === id
+                  ? { ...placement, link: { ...placement.link, labelPositionX: x, labelPositionY: y } }
+                  : placement),
+              }))}
+              onMapLinkCreate={async () => undefined}
+              onMapLinkSelect={(link) => {
+                if (!reconnectionDraft) setSelectedLinkId(link.id);
+              }}
+              onMapConceptSelect={() => undefined}
+              enablePracticeReconnection
+              practiceReconnectionDraft={reconnectionDraft}
+              onReconnectionStart={beginPracticeReconnection}
+              onReconnectionUpdate={handleReconnectionUpdate}
+              onReconnectionCancel={() => setReconnectionDraft(null)}
+            />
+          </div>
+          {selectedLink && (
+            <aside className="map-editor-drawer" aria-label="マップ編集">
+              <div className="map-editor-drawer-heading">
+                <h2>リンクを編集</h2>
+                <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedLinkId(null)}>×</button>
+              </div>
+              <div className="map-editor-drawer-form">
+                <p className="link-label-fixed">キット由来のリンク名称：<strong>{selectedLink.label}</strong></p>
+                <button type="button" onClick={() => canvasTools.current?.editConnection?.(selectedLink)}>接続を編集</button>
+              </div>
+            </aside>
+          )}
+        </div>
+      </div>
     </>
   );
 }

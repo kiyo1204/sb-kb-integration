@@ -46,7 +46,6 @@ function Header({ create }: { create: boolean }) {
   return (
     <header className="materials-header">
       <h1>実施管理 / {create ? "実施を作成" : "実施一覧"}</h1>
-      <span>研究者画面 / {create ? "R06" : "R07"}</span>
     </header>
   );
 }

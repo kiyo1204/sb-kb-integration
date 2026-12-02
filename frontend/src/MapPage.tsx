@@ -506,11 +506,11 @@ function stageDisplayName(type: string) {
   );
 }
 
-function mapDisplayName(type: MapResponse["type"], participantJapaneseCopy = false) {
+function mapDisplayName(type: MapResponse["type"]) {
   return {
     GOAL: "ゴールマップ",
-    PRIOR: participantJapaneseCopy ? "SBマップ" : "Scratch-Build マップ",
-    KB: participantJapaneseCopy ? "KBマップ" : "Kit-Build マップ",
+    PRIOR: "Scratch-Build マップ",
+    KB: "Kit-Build マップ",
     INTEGRATION: "統合マップ",
   }[type];
 }
@@ -944,10 +944,10 @@ export default function MapPage({
 
     const mapLabel =
       state.map.type === "KB"
-        ? isLearner ? "KBマップ" : "Kit-Build マップ"
+        ? "Kit-Build マップ"
         : state.map.type === "INTEGRATION"
           ? "統合マップ"
-          : isLearner ? "学習者マップ（SB）" : "学習者マップ（Scratch-Build）";
+          : "学習者マップ（Scratch-Build）";
     if (
       !window.confirm(`提出後はこの${mapLabel}を編集できません。提出しますか？`)
     ) {
@@ -2845,7 +2845,7 @@ export default function MapPage({
     <MapPageFrame isKBMap={isKBMap} participantJapaneseCopy={isLearner}>
       <section className="map-information" aria-labelledby="map-title">
         <div>
-          <p className="eyebrow">{mapDisplayName(state.map.type, isLearner)}</p>
+          <p className="eyebrow">{mapDisplayName(state.map.type)}</p>
           <h2 id="map-title">{state.map.title || "概念マップ"}</h2>
         </div>
         <dl className="map-metadata">
@@ -2886,7 +2886,7 @@ export default function MapPage({
             ? isLearner
               ? `キット「${state.map.kitDefinitionName ?? "登録済み"}」の原本です。キット登録後はゴールマップを編集できません。`
               : `Kit「${state.map.kitDefinitionName ?? "登録済み"}」の原本です。Kit登録後はゴールマップを編集できません。`
-            : `提出済みの${mapDisplayName(state.map.type, isLearner)}です。内容は読み取り専用です。`}
+            : `提出済みの${mapDisplayName(state.map.type)}です。内容は読み取り専用です。`}
         </p>
       )}
 
@@ -3777,15 +3777,7 @@ function MapEditorShell({
   const mapTitle = map.type === "GOAL"
     ? (map.title || "ゴールマップ")
     : isLearner
-    ? map.type === "PRIOR"
-      ? map.sessionProtocolKey === "STAGE1_5"
-        ? "ステップ 2：学習者マップ（SB）"
-        : "ステップ 2：SB"
-      : map.type === "KB"
-        ? "ステップ 3：KB"
-        : map.sessionProtocolKey === "STAGE1_6"
-          ? "ステップ 5：統合マップ"
-          : "ステップ 4：統合"
+      ? map.type === "PRIOR" ? "Scratch-Build" : map.type === "KB" ? "Kit-Build" : "統合マップ"
     : map.type === "PRIOR"
       ? "学習者マップ（Scratch-Build）"
       : map.type === "INTEGRATION"
@@ -3972,12 +3964,7 @@ function MapEditorShell({
 
       {validReconnection && (
         <section className="map-editor-link-creation-status" aria-label="保存済みリンクの接続編集">
-          <div role="status"><strong>接続編集中・未保存</strong>：{validReconnection.label}。
-            両端を接続すると接続先を保存します。リンク中央をドラッグして位置を調整した場合、位置は両端の接続を保存した後に保存します。取消・再読込では保存済み状態へ戻ります。
-            接続完成または取消まで提出・元に戻す・やり直すはできません。
-            再読込すると保存済みの接続へ戻ります。
-            {validReconnection.error && <p role="alert">{validReconnection.error}</p>}
-          </div>
+          {validReconnection.error && <p role="alert">{validReconnection.error}</p>}
           {validReconnection.error && !validReconnection.conflicted && validReconnection.sourceConceptId && validReconnection.targetConceptId &&
             <button type="button" onClick={() => void updateReconnection(validReconnection)}>接続の保存を再試行</button>}
           <button type="button" disabled={validReconnection.saving} onClick={cancelReconnection}>接続編集を取消</button>
@@ -3995,9 +3982,6 @@ function MapEditorShell({
         <div className="experiment-state-guidance">
           <p id="kb-submission-guidance" role="status" aria-live="polite">
             {kbSubmissionHint}
-          </p>
-          <p className="experiment-submission-note">
-            最終提出時は、前回の結果にかかわらずサーバーが最新のマップを再判定します。
           </p>
         </div>
       )}
@@ -4579,15 +4563,15 @@ function MapPageFrame({
   return (
     <main className="page map-page">
       <a className="back-link" href="/">
-        ← {participantJapaneseCopy ? "研究用アプリ" : "研究用MVP"}
+        ← 研究用システム
       </a>
       <header className="map-page-heading">
         <p className="eyebrow">
           {isKBMap
-            ? participantJapaneseCopy ? "KB概念・リンクの再構成" : "KB Concept / Link再構成"
+            ? participantJapaneseCopy ? "Kit-Buildの概念・リンクの再構成" : "KB Concept / Link再構成"
             : "概念マップ"}
         </p>
-        <h1>{isKBMap ? participantJapaneseCopy ? "KBマップ" : "Kit-Build マップ" : participantJapaneseCopy ? "概念マップ" : "Concept マップ"}</h1>
+        <h1>{isKBMap ? "Kit-Build マップ" : participantJapaneseCopy ? "概念マップ" : "Concept マップ"}</h1>
         <p className="description">
           {isKBMap
             ? participantJapaneseCopy
@@ -6304,12 +6288,12 @@ export function ConceptCanvas({
 
   return (
     <section
-      className={`concept-canvas-section${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}`}
+      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}`}
       aria-label="マップ表示領域"
     >
       {integrationKbReference && (
         <button type="button" disabled={!canShowKbReference} onClick={() => setShowKbReference((visible) => !visible)}>
-          {kbReferenceVisible ? "キット一覧に戻る" : "KBマップを参照"}
+          {kbReferenceVisible ? "キット一覧に戻る" : ("sessionId" in integrationKbReference ? "Kit-Buildマップを参照" : "KBマップを参照")}
         </button>
       )}
       {integrationKbReference && kbReferenceVisible && (
@@ -6323,8 +6307,8 @@ export function ConceptCanvas({
         <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
           <div className="kit-palette-heading">
             <div>
-          <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>
-              <h2>{kitDefinitionName}</h2>
+              {mapType !== "KB" && <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>}
+              <h2>{mapType === "KB" ? "キット一覧" : kitDefinitionName}</h2>
             </div>
             <p>{kitConceptsOnly ? "取り込む概念をマップへドラッグしてください。" : kitPaletteCopy === "kits" ? "キット一覧から概念またはリンクをマップへドラッグしてください。" : "概念またはリンク部品をマップへドラッグしてください。"}</p>
           </div>
@@ -6460,8 +6444,7 @@ export function ConceptCanvas({
         <div className="canvas-connection-area">
           {!readOnly && showConnectionGuidance && (
             <p className="canvas-direction-hint">
-              関係は「始点のConcept → Link →
-              矢印の先のConcept」の向きにつながります。
+              関係は「始点の概念 → リンク → 矢印の先の概念」の向きにつながります。
             </p>
           )}
           <div
@@ -7540,10 +7523,10 @@ function SubmittedKbReference({ sessionId }: { sessionId: string }) {
     return () => controller.abort();
   }, [sessionId]);
 
-  if (reference === null) return <p role="status">KBマップを読み込んでいます…</p>;
-  if (reference === "unavailable") return <p role="status">参照できる提出済みKBマップがありません。</p>;
-  if (reference === "error") return <p role="alert">KBマップを取得できませんでした。接続を確認してください。</p>;
-  return <ReadOnlyMapSnapshot snapshot={reference} title="本人が提出したKBマップ" allowZoom />;
+  if (reference === null) return <p role="status">Kit-Buildマップを読み込んでいます…</p>;
+  if (reference === "unavailable") return <p role="status">参照できる提出済みKit-Buildマップがありません。</p>;
+  if (reference === "error") return <p role="alert">Kit-Buildマップを取得できませんでした。接続を確認してください。</p>;
+  return <ReadOnlyMapSnapshot snapshot={reference} title="本人が提出したKit-Buildマップ" allowZoom />;
 }
 
 export function ReadOnlyMapSnapshot({

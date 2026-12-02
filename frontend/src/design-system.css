@@ -1657,9 +1657,17 @@ textarea:focus {
   --map-ink: #1e293b;
   --map-link: #475569;
   --map-selected: #1d4ed8;
+  --map-selected-background: #eff6ff;
+  --map-selected-ring: rgb(29 78 216 / 25%);
   --map-draft: #b45309;
   --map-connected: #15803d;
   --map-error: #b91c1c;
+}
+
+.is-map-editor-canvas.is-kb-canvas {
+  --map-selected: #75409c;
+  --map-selected-background: #f5eef9;
+  --map-selected-ring: rgb(117 64 156 / 25%);
 }
 
 .is-map-editor-canvas .concept-canvas-viewport {
@@ -1714,8 +1722,8 @@ textarea:focus {
 
 .is-map-editor-canvas .link-connector.is-selected {
   border-color: var(--map-selected);
-  background: #eff6ff;
-  box-shadow: 0 0 0 3px rgb(29 78 216 / 25%);
+  background: var(--map-selected-background);
+  box-shadow: 0 0 0 3px var(--map-selected-ring);
 }
 
 .is-map-editor-canvas .link-connector.is-selected .link-connector-label {

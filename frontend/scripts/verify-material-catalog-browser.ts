@@ -97,12 +97,14 @@ try {
       .getByRole("button", { name, exact: true })
       .click();
   await page.goto(origin + "research/materials");
+  assert.equal(await page.title(), "研究用システム");
   await page
     .getByRole("button", { name: "教材の下書きを作成", exact: true })
     .click();
   await page.waitForURL(/\/research\/materials\/[a-f0-9-]{36}$/);
   const id = page.url().split("/").at(-1)!;
   await page.locator("#material-title").waitFor();
+  assert.equal(await page.getByText(/研究者画面\s*\//).count(), 0);
   assert.equal(await page.locator("#material-title").inputValue(), "");
   assert.equal(
     await page
