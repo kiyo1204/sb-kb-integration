@@ -48,9 +48,9 @@ type View = {
 };
 const stageNames: Record<string, { label: string; completedBefore: number }> = {
   LESSON: { label: "授業", completedBefore: 0 },
-  PRIOR_MAP: { label: "SB", completedBefore: 1 },
-  KB_MAP: { label: "KB", completedBefore: 2 },
-  INTEGRATION_MAP: { label: "統合Map", completedBefore: 3 },
+  PRIOR_MAP: { label: "Scratch-Build", completedBefore: 1 },
+  KB_MAP: { label: "Kit-Build", completedBefore: 2 },
+  INTEGRATION_MAP: { label: "統合マップ", completedBefore: 3 },
 };
 function currentActivity(p: Participant, ended: boolean): string {
   if (

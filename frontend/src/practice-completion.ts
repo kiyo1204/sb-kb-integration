@@ -57,14 +57,3 @@ export function markPracticeCompleted(sessionId: string): boolean {
     return false;
   }
 }
-
-export function clearPracticeCompleted(sessionId: string): boolean {
-  const key = completionKey(sessionId);
-  if (!key) return false;
-  try {
-    sessionStorage.removeItem(key);
-    return true;
-  } catch {
-    return false;
-  }
-}

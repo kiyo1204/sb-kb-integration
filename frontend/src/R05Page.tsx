@@ -88,8 +88,8 @@ class R05HttpError extends Error {
       revision_conflict:
         "別の要求で状態が更新されました。最新状態を確認してください。",
       protected_concept: "初期概念の名称変更・削除はできません。",
-      kit_parts_only: "KBでは固定Kitの部品を使ってください。",
-      kit_label_locked: "KB部品の名称は変更できません。",
+      kit_parts_only: "Kit-Buildでは固定キットの部品を使ってください。",
+      kit_label_locked: "Kit-Build部品の名称は変更できません。",
       kit_part_used: "この部品は使用済みです。",
       invalid_label: "名称と文字数を確認してください。",
       undo_redo_unavailable: "元に戻す・やり直す対象の操作がありません。",
@@ -127,12 +127,12 @@ const operationNames: Record<string, string> = {
   DELETE_LINK: "リンクを削除",
   MOVE_LINK: "リンクラベルを移動",
   RECONNECT_LINK: "リンクを再接続",
-  IMPORT_KIT_CONCEPT: "Kit概念を配置",
-  IMPORT_KIT_LINK: "Kitリンクを接続",
+  IMPORT_KIT_CONCEPT: "キット概念を配置",
+  IMPORT_KIT_LINK: "キットリンクを接続",
   MERGE_CONCEPT: "概念をMerge",
   UNDO: "元に戻す",
   REDO: "やり直す",
-  CHECK: "KB一致を確認",
+  CHECK: "Kit-Build一致を確認",
   SUBMIT: "提出",
   AUTO_SUBMIT: "期限時自動提出",
   MAP_SUBMIT: "提出",
@@ -532,8 +532,8 @@ export default function R05Page({ versionId }: { versionId: string }) {
                       ? "テスト状態：" +
                         ({
                           LESSON: "授業確認",
-                          SB: "SB作成",
-                          KB: "KB再構成",
+                          SB: "Scratch-Build作成",
+                          KB: "Kit-Build再構成",
                           INTEGRATION: "統合マップ作成",
                           COMPLETE: "提出受理・完了",
                           INTERRUPTED: "中断",
@@ -609,7 +609,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                   disabled={!viewed || busy}
                   onClick={() => perform("LESSON_COMPLETE", { viewed: true })}
                 >
-                  SBへ進む
+                  Scratch-Buildへ進む
                 </button>
               </section>
             )}
@@ -639,7 +639,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
             {map && state && (
               <section className="session-card r05-map-workspace">
                 <div className="r05-map-heading">
-                  <h2>{map.map_kind}</h2>
+                  <h2>{map.map_kind === "SB" ? "Scratch-Build" : map.map_kind === "KB" ? "Kit-Build" : "統合マップ"}</h2>
                   <p
                     className={`r05-map-submit-state${map.submitted_at ? " is-submitted" : " is-draft"}`}
                     role="status"
@@ -704,7 +704,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                       </button>
                     )}
                     <label>
-                      始点
+                      端A
                       <select
                         aria-label="始点"
                         value={source}
@@ -715,7 +715,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                       </select>
                     </label>
                     <label>
-                      終点
+                      端B
                       <select
                         aria-label="終点"
                         value={target}

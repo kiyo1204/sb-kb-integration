@@ -61,8 +61,8 @@ try {
     .getByRole("heading", { name: "授業・動画", exact: true })
     .waitFor();
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "SBへ進む", exact: true }).click();
-  await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Scratch-Buildへ進む", exact: true }).click();
+  await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
   const registered = await (
     await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
   ).json();
@@ -275,7 +275,7 @@ try {
   await page
     .getByRole("button", { name: "このMapを提出", exact: true })
     .click();
-  await page.getByRole("heading", { name: "KB", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
   assert.ok(
     await page
       .getByRole("button", { name: "このMapを提出", exact: true })
@@ -331,7 +331,7 @@ try {
     .getByRole("button", { name: "このMapを提出", exact: true })
     .click();
   await page
-    .getByRole("heading", { name: "INTEGRATION", exact: true })
+    .getByRole("heading", { name: "統合マップ", exact: true })
     .waitFor();
   assert.equal(
     await page.getByRole("button", { name: "一致を確認", exact: true }).count(),

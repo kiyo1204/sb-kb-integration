@@ -454,13 +454,13 @@ try {
       name: "r05-unsubmitted",
       path: `/research/materials/${ids.version}/test`,
       mode: "r05-working",
-      expectedText: "SB作成",
+      expectedText: "Scratch-Build作成",
     },
     {
       name: "r05-submitted",
       path: `/research/materials/${ids.version}/test`,
       mode: "r05-submitted",
-      expectedText: "KB再構成",
+      expectedText: "Kit-Build再構成",
     },
     {
       name: "analysis-mixed",
@@ -573,7 +573,7 @@ try {
         throw error;
       }
       if (scenario.name === "r05-unsubmitted") {
-        await page.getByRole("heading", { name: "SB", exact: true }).waitFor();
+        await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
         await page
           .getByRole("heading", { name: "Map・履歴の確認", exact: true })
           .waitFor();

@@ -114,7 +114,7 @@ try {
   assert.equal(await notStarted.getByRole("cell").nth(1).innerText(), "未開始");
   assert.equal(await notStarted.getByRole("cell").nth(2).innerText(), "0 / 4");
   assert.equal(await notStarted.getByRole("cell").nth(3).innerText(), "未開始");
-  assert.equal(await active.getByRole("cell").nth(1).innerText(), "KB");
+  assert.equal(await active.getByRole("cell").nth(1).innerText(), "Kit-Build");
   assert.equal(await active.getByRole("cell").nth(2).innerText(), "2 / 4");
   assert.equal(await active.getByRole("cell").nth(3).innerText(), "進行中");
   assert.equal(
@@ -152,7 +152,7 @@ try {
       .filter({ hasText: "TEST ONLY ended completed" });
   assert.equal(
     await endedActive.getByRole("cell").nth(1).innerText(),
-    "終了時：SB",
+    "終了時：Scratch-Build",
   );
   assert.match(
     await endedActive.getByRole("cell").nth(3).innerText(),
