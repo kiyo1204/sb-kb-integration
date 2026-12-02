@@ -39,7 +39,7 @@ try {
     .getByRole("heading", { name: "実施と固定教材版", exact: true })
     .waitFor();
   await page
-    .getByText("SB/KB統合（アンケートなし）", { exact: false })
+    .getByText("Scratch-Build・Kit-Build統合（アンケートなし）", { exact: false })
     .waitFor();
   await page
     .getByRole("heading", { name: "統合開始時・提出状態", exact: true })

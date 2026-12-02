@@ -54,25 +54,25 @@ type Section =
 const sections: Array<[Section, string]> = [
   ["basic", "基本情報"],
   ["video", "動画"],
-  ["sb", "SB 課題説明"],
-  ["kb", "KB 課題説明"],
+  ["sb", "Scratch-Build 課題説明"],
+  ["kb", "Kit-Build 課題説明"],
   ["integration", "統合 課題説明"],
-  ["kit", "ゴールマップ・Kit"],
+  ["kit", "ゴールマップ・キット"],
   ["seeds", "初期概念"],
   ["test", "テスト実行"],
 ];
 const fields: Array<[Field, string, Section, string]> = [
   ["title", "教材名", "basic", "material-title"],
   ["videoRef", "動画", "video", "material-video"],
-  ["sbInstructions", "SB 課題説明", "sb", "material-sb"],
-  ["kbInstructions", "KB 課題説明", "kb", "material-kb"],
+  ["sbInstructions", "Scratch-Build 課題説明", "sb", "material-sb"],
+  ["kbInstructions", "Kit-Build 課題説明", "kb", "material-kb"],
   [
     "integrationInstructions",
     "統合 課題説明",
     "integration",
     "material-integration",
   ],
-  ["kitId", "ゴールマップ・Kit", "kit", "material-kit"],
+  ["kitId", "ゴールマップ・キット", "kit", "material-kit"],
   ["seedConceptItemIds", "初期概念", "seeds", "material-seeds"],
   ["integrationSeconds", "統合制限時間", "integration", "material-time"],
 ];
@@ -98,7 +98,7 @@ function localIssues(b: Body, assets: Asset[], rawTime: string): Issue[] {
   )
     issues.push({
       field: "seedConceptItemIds",
-      message: "選択したKitからSB初期概念を1件以上選んでください。",
+      message: "選択したキットからScratch-Buildの初期概念を1件以上選んでください。",
     });
   if (
     !rawTime ||
@@ -653,9 +653,9 @@ function MaterialEditor({ versionId }: { versionId: string }) {
               </>
             )}
             {active === "sb" &&
-              instructions("sbInstructions", "material-sb", "SB 課題説明")}
+              instructions("sbInstructions", "material-sb", "Scratch-Build 課題説明")}
             {active === "kb" &&
-              instructions("kbInstructions", "material-kb", "KB 課題説明")}
+              instructions("kbInstructions", "material-kb", "Kit-Build 課題説明")}
             {active === "integration" && (
               <>
                 {instructions(
@@ -754,14 +754,14 @@ function MaterialEditor({ versionId }: { versionId: string }) {
             {active === "seeds" && (
               <>
                 <p>
-                  選択したKitから、SBに初期配置する概念を選びます。1件以上が完成条件です。リンクは初期配置しません。
+                  選択したキットから、Scratch-Buildに初期配置する概念を選びます。1件以上が完成条件です。リンクは初期配置しません。
                 </p>
                 <fieldset
                   id="material-seeds"
                   tabIndex={-1}
                   disabled={readOnly || busy}
                 >
-                  <legend>SB初期概念 *</legend>
+                  <legend>Scratch-Build初期概念 *</legend>
                   {selected?.concepts.map((c) => (
                     <label className="material-seed" key={c.id}>
                       <input

@@ -592,7 +592,7 @@ try {
         await page.getByRole("heading", { name: "完成チェック" }).waitFor();
         await captureComparison(page, item.name, viewport);
         await page
-          .getByRole("button", { name: "SB 課題説明 未設定・要確認" })
+          .getByRole("button", { name: "Scratch-Build 課題説明 未設定・要確認" })
           .click();
         await page.waitForFunction(
           () => document.activeElement?.id === "material-sb",

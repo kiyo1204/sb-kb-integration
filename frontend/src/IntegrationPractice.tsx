@@ -1,5 +1,5 @@
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   ConceptCanvas,
@@ -22,7 +22,6 @@ import {
   type IntegrationPracticeConcept,
   type IntegrationPracticeProgress,
   type KitPracticeProgress,
-  type PracticeStep,
   type SbPracticeProgress,
 } from "./practice-progress";
 
@@ -62,14 +61,12 @@ export default function IntegrationPractice({
   kbProgress,
   onComplete,
   retainedTasks,
-  onTasks,
 }: {
   sessionId?: string;
   sbProgress: SbPracticeProgress;
   kbProgress: KitPracticeProgress;
   onComplete: (step: "INTEGRATION") => void;
   retainedTasks: readonly string[];
-  onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
 }) {
   const [initialSb] = useState(sbProgress);
   const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored } = usePracticeProgress(
@@ -80,7 +77,6 @@ export default function IntegrationPractice({
   );
   const { concepts, completed, submitted } = progress;
   const achievements = new Set([...completed, ...retainedTasks]);
-  useLayoutEffect(() => onTasks("INTEGRATION", completed), [onTasks, completed]);
   const links = progress.links ?? [];
   const linkCreation = progress.linkCreation ?? null;
   const [drawer, setDrawer] = useState<PracticeDrawer>({ kind: "closed" });
@@ -110,9 +106,9 @@ export default function IntegrationPractice({
   const merged = completed.includes("merge");
   const missingSides = merged || submitted ? [] : missingExerciseSides(concepts);
   const storageMessage = status === "corrupt"
-    ? "この練習の保存データが破損しているため、編集を止めています。『この練習をやり直す』で初期化してください。"
+    ? "この練習の保存データが破損しているため、編集を止めています。保存データを確認してください。"
     : status === "unavailable"
-      ? "練習の保存領域を確認できません。再試行するか、この練習だけを初期化してください。"
+      ? "練習の保存領域を確認できません。保存領域を確認して再試行してください。"
       : status === "write-error"
         ? "練習の変更を保存できませんでした。表示と達成状況は保存前のままです。保存領域を確認してもう一度操作してください。"
         : null;
@@ -255,7 +251,7 @@ export default function IntegrationPractice({
     }
 
     if (!merged && !isExercisePair(ids)) {
-      throw new Error("SB由来とKB由来の同名概念を選択してください。");
+      throw new Error("Scratch-Build由来とKit-Build由来の同名概念を選択してください。");
     }
 
     const now = new Date().toISOString();
@@ -321,12 +317,12 @@ export default function IntegrationPractice({
     <>
       <h2 id="tutorial-practice-heading">統合マップの練習</h2>
       <p className="tutorial-practice-description">
-        SB由来とKB由来の同名概念を番号で見分け、選択欄の番号を確かめてマージします。番号は表示専用で、概念名には含まれません。
+        Scratch-Build由来とKit-Build由来の同名概念を番号で見分け、選択欄の番号を確かめてマージします。番号は表示専用で、概念名には含まれません。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
       {sbDisplayName && kbDisplayName ? (
         <p className="tutorial-practice-description" role="note">
-          SB由来：{sbDisplayName}{" / "}KB由来：{kbDisplayName}
+          Scratch-Build由来：{sbDisplayName}{" / "}Kit-Build由来：{kbDisplayName}
         </p>
       ) : null}
 

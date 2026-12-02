@@ -410,7 +410,7 @@ function SessionDashboard({
         map = await requestJson(`/api/session-stages/${stage.id}/prior-map`, "POST");
       } else if (stage.stageType === "KB_MAP") {
         const kitId = flow.session.researchKitDefinitionId;
-        if (!kitId) throw new Error(isLearner ? "このセッションにキットが設定されていません。" : "このセッションにKitが割り当てられていません。");
+        if (!kitId) throw new Error("このセッションにKit-Build用のキットが設定されていません。");
         map = await requestJson(`/api/kits/${kitId}/kb-map`, "POST", {
           sessionStageId: stage.id,
         });
@@ -424,7 +424,7 @@ function SessionDashboard({
           `/api/maps/${kbStage.mapId}`,
         );
         if (!kbMap.kitDefinitionId) {
-          throw new Error(isLearner ? "Kit-Buildマップにキットが設定されていません。" : "Kit-Build マップにKitDefinitionが設定されていません。");
+          throw new Error("Kit-Buildマップにキットが設定されていません。");
         }
         map = await requestJson(`/api/maps/${priorStage.mapId}/integration`, "POST", {
           sessionStageId: stage.id,
@@ -477,7 +477,7 @@ function SessionDashboard({
     return (
       <div className="session-practice-wrapper">
         <div inert={practiceConnectionUncertain}>
-          <TutorialPage key={`${sessionId}:${getPracticeOwnerDigest() ?? "unverified"}`} returnHref={`/sessions/${sessionId}`} practiceSessionId={isLearner ? sessionId : undefined} onProgressReset={() => setPracticeCompleted(false)} onCancel={() => {
+          <TutorialPage key={`${sessionId}:${getPracticeOwnerDigest() ?? "unverified"}`} returnHref={`/sessions/${sessionId}`} practiceSessionId={isLearner ? sessionId : undefined} onCancel={() => {
             setPracticing(false);
             setPracticeConnectionUncertain(false);
           }} onExit={() => {

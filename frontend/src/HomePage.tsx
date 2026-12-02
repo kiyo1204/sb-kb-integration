@@ -292,7 +292,7 @@ export default function HomePage({
                   <h3>教材準備の補助</h3>
                   <p>教材準備に使うゴールマップとKitを管理します。</p>
                   <a className="home-secondary-link" href="/research/goal-maps">
-                    ゴールマップ・Kitを管理
+                    ゴールマップ・キットを管理
                   </a>
                 </section>
 
