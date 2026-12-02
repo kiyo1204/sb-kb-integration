@@ -331,7 +331,7 @@ try {
     .getByRole("button", { name: "このMapを提出", exact: true })
     .click();
   await page
-    .getByRole("heading", { name: "INTEGRATION", exact: true })
+    .getByRole("heading", { name: "統合マップ", exact: true })
     .waitFor();
   assert.equal(
     await page.getByRole("button", { name: "一致を確認", exact: true }).count(),
