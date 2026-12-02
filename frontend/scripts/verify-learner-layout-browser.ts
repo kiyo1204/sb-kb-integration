@@ -264,9 +264,9 @@ try {
       await page.goto(new URL(path, vite.resolvedUrls!.local[0]!).toString());
       const expectedHeading = {
         lesson: "授業動画",
-        prior: "ステップ 2：SB",
-        kb: "ステップ 3：KB",
-        integration: "ステップ 4：統合",
+        prior: "Scratch-Build",
+        kb: "Kit-Build",
+        integration: "統合マップ",
       }[screen];
       await page
         .getByRole("heading", { name: expectedHeading, exact: true })
@@ -556,6 +556,19 @@ try {
             const lastLink = palette.locator(
               ".kit-palette-part.is-link:not(:disabled)",
             ).last();
+            await palette.getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
+            for (const part of [lastConcept, lastLink]) {
+              const label = await part.locator("span").evaluate((element) => ({
+                wraps: getComputedStyle(element).whiteSpace === "normal",
+                fits: element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight,
+              }));
+              assert.ok(label.wraps && label.fits, "the entire long label is visible without a tooltip");
+            }
+            const search = page.getByRole("searchbox", { name: "キット一覧を検索" });
+            await search.fill("合成部品9");
+            assert.equal(await palette.locator(".kit-palette-part.is-concept").count(), 1);
+            assert.equal(await palette.locator(".kit-palette-part.is-link").count(), 0);
+            await search.clear();
             assert.equal(
               await lastConcept.locator("span").getAttribute("title"),
               "合成部品9・折り返し確認用の長い名称",
@@ -659,7 +672,7 @@ try {
           );
           await page.getByText("現在の活動", { exact: true }).waitFor();
         }
-        const activity = screen === "lesson" ? "授業動画" : "SB";
+        const activity = screen === "lesson" ? "授業動画" : "Scratch-Build";
         assert.equal(
           await page.locator(".session-current-panel h2").innerText(),
           activity, "current activity uses a concise label without STEP",

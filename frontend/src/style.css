@@ -1548,9 +1548,8 @@ h1 {
 }
 
 .is-kb-palette .kit-palette-part > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .kit-palette-part:disabled {

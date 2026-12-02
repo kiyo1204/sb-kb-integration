@@ -242,7 +242,6 @@ export default function ExperimentParticipantsPage({
     <main className="materials-page">
       <header className="materials-header">
         <h1>実施管理 / 実施詳細</h1>
-        <span>研究者画面 / R08</span>
       </header>
       <div className="materials-content">
         {error && (

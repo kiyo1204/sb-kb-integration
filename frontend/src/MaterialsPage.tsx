@@ -145,7 +145,6 @@ function Header({ editing = false }: { editing?: boolean }) {
   return (
     <header className="materials-header">
       <h1>教材管理{editing ? " / 教材を編集" : " / 教材一覧"}</h1>
-      <span>研究者画面 / {editing ? "R04" : "R03"}</span>
     </header>
   );
 }

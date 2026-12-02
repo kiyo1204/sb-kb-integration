@@ -148,6 +148,9 @@
 .is-experiment .kit-palette-list {max-height:50px;overflow-y:hidden;}
 .is-experiment .kit-palette-part {box-sizing:border-box;height:44px;min-height:44px;padding:6px 10px;font-size:12px;}
 .is-experiment .is-kb-palette {max-height:min(270px, 70vh);overflow-y:auto;}
+.is-experiment .is-kb-palette .kit-palette-part {height:auto;}
+.is-experiment .is-kb-palette .kit-palette-heading h2 {max-width:none;}
+.is-experiment .is-kb-palette .kit-palette-heading > div {min-width:0;}
 .is-experiment .is-kb-palette .kit-palette-groups {grid-template-rows:none;}
 .is-experiment .is-kb-palette .kit-palette-groups > div {height:auto;align-items:flex-start;}
 .is-experiment .is-kb-palette .kit-palette-list {flex-wrap:wrap;overflow:visible;max-height:none;min-width:0;}

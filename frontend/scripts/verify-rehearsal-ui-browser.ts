@@ -1467,7 +1467,7 @@ try {
     }
     await tutorialPage.getByRole("heading", { name: "KBの練習" }).waitFor();
     activePractice = "KB";
-    await activeTutorialPanel.getByRole("region", { name: "キット一覧" }).getByRole("heading", { name: "練習用キット：光合成" }).waitFor();
+    await activeTutorialPanel.getByRole("region", { name: "キット一覧" }).getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
     await activeTutorialPanel.getByRole("region", { name: "キットの一致確認" }).waitFor();
     assert.equal(
       await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(),
@@ -1507,8 +1507,9 @@ try {
     }
     assert.equal(await activeTutorialPanel.locator(".tutorial-tools form").count(), 0);
     const checkButton = activeTutorialPanel.getByRole("button", { name: "一時提出", exact: true });
-    await activeTutorialPanel.getByText("課題2・4", { exact: true }).waitFor();
-    await activeTutorialPanel.getByText(/^課題1：キットから部品/).waitFor();
+    await activeTutorialPanel.getByText(/^キットから部品/).waitFor();
+    await activeTutorialPanel.locator(".map-editor-header-actions + .tutorial-task-progress").waitFor();
+    assert.equal(await activeTutorialPanel.locator(".tutorial-task-reference").count(), 0);
     const practiceCheckPath = "/api/tutorial/kit-practice/check";
     const checkResponse = () => tutorialPage.waitForResponse(
       (response) =>
@@ -1543,11 +1544,17 @@ try {
       );
       assert.match(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), /概念 2\/3、関係 1\/2/);
       assert.match(await activeTutorialPanel.locator(".kit-feedback-dialog-content").innerText(), /概念 2\/3、関係 1\/2/);
-      await activeTutorialPanel.getByRole("heading", { name: "課題3：不一致を確認してください", exact: true }).waitFor();
+      await activeTutorialPanel.getByRole("heading", { name: "不一致を確認してください", exact: true }).waitFor();
     }
 
     const performLinkId = await activeTutorialPanel.locator(".link-connector:not(.is-temporary)").getAttribute("data-connector-id");
     assert.ok(performLinkId);
+    await activeTutorialPanel.locator(".concept-edge-hit-target").press("Enter");
+    const kbDrawer = activeTutorialPanel.locator(".map-editor-workspace > .map-editor-drawer");
+    await kbDrawer.getByRole("button", { name: "接続を編集" }).waitFor();
+    assert.equal(await activeTutorialPanel.locator(".link-connector.is-selected").evaluate((element) =>
+      getComputedStyle(element).borderTopColor), "rgb(117, 64, 156)");
+    await kbDrawer.getByRole("button", { name: "編集欄を閉じる" }).click();
     if (inlineP02) {
       const returnToGuide = async () => {
         await tutorialPage.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
@@ -2178,9 +2185,9 @@ try {
       await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
       await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       await activeTutorialPanel.getByRole("heading", { name: "旧統合記録" }).waitFor();
-      await activeTutorialPanel.getByText(/^課題1：キットから概念/).waitFor();
-      await activeTutorialPanel.getByText(/^課題2：同名概念を選ぶ.*課題3：マージする/).waitFor();
-      await activeTutorialPanel.getByText("課題4", { exact: true }).waitFor();
+      await activeTutorialPanel.getByText(/^キットから概念/).waitFor();
+      await activeTutorialPanel.locator(".map-editor-header-actions + .tutorial-task-progress").waitFor();
+      await activeTutorialPanel.locator(".map-editor-header-actions").getByRole("button", { name: "＋ 概念" }).waitFor();
       assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "3 / 4 件達成");
       assert.ok(await plantPart.isEnabled());
       tutorialPage.once("dialog", dialog => dialog.accept());
@@ -2445,9 +2452,9 @@ try {
       assert.equal(await resetPanel.getByRole("button", { name: "一時提出", exact: true }).isEnabled(), true);
       assert.equal(await resetPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).isDisabled(), true);
       await resetPage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }).click();
-      await resetPanel.getByText(/^課題3：概念をドラッグ.*課題5：リンクをダブルクリック/).waitFor();
-      await resetPanel.getByText("課題1", { exact: true }).waitFor();
-      await resetPanel.getByText("課題4", { exact: true }).waitFor();
+      await resetPanel.getByText(/^概念をドラッグ.*リンクをダブルクリック/).waitFor();
+      await resetPanel.locator(".map-editor-header-actions + .tutorial-task-progress").waitFor();
+      await resetPanel.locator(".map-editor-header-actions").getByRole("button", { name: "＋ リンク" }).waitFor();
       resetPage.once("dialog", (dialog) => dialog.accept());
       await resetButton.click();
       await reopenAfterReset();
@@ -2845,7 +2852,7 @@ try {
     await learnerMapPage.goto(
       `${vite.resolvedUrls!.local[0]}maps/${productionIntegrationMapId}`,
     );
-    await learnerMapPage.getByRole("heading", { name: "ステップ 5：統合マップ", exact: true }).waitFor();
+    await learnerMapPage.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
     assert.equal(
       await learnerMapPage.locator(".integration-deadline-status").count(),
       0,
@@ -2898,7 +2905,7 @@ try {
       "synthetic map API stores the exact position sent by the pointer drag",
     );
     await learnerMapPage.reload();
-    await learnerMapPage.getByRole("heading", { name: "ステップ 5：統合マップ", exact: true }).waitFor();
+    await learnerMapPage.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
     const reloadedLearnerPosition = await learnerMapPage
       .locator(`.concept-node[data-concept-id="${productionDuplicateConceptIds.kb}"]`)
       .evaluate((element) => ({
@@ -3138,7 +3145,7 @@ try {
     await countdownPage.goto(deadlineMapUrl);
     await countdownPage.locator(".concept-canvas-viewport").waitFor();
     await countdownPage.locator(".integration-deadline-status").waitFor();
-    await countdownPage.getByText("参照できる提出済みKBマップがありません。").waitFor();
+    await countdownPage.getByText("参照できる提出済みKit-Buildマップがありません。").waitFor();
     const pendingObservation = countdownPage.getByText(/操作記録：送信待ち/);
     await countdownPage.locator(".map-editor-history-actions").waitFor();
     await waitForDeadlineLayoutToSettle(countdownPage, "countdown-started");
@@ -3308,17 +3315,17 @@ try {
       ".integration-deadline-status",
     );
     await submissionLabel.waitFor();
-    await submissionPage.getByText("参照できる提出済みKBマップがありません。").waitFor();
+    await submissionPage.getByText("参照できる提出済みKit-Buildマップがありません。").waitFor();
     await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     kbReferenceAvailable = "error";
-    await submissionPage.getByRole("button", { name: "KBマップを参照" }).click();
-    await submissionPage.getByRole("alert").getByText("KBマップを取得できませんでした。接続を確認してください。").waitFor();
+    await submissionPage.getByRole("button", { name: "Kit-Buildマップを参照" }).click();
+    await submissionPage.getByRole("alert").getByText("Kit-Buildマップを取得できませんでした。接続を確認してください。").waitFor();
     await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     kbReferenceAvailable = "available";
-    await submissionPage.getByRole("button", { name: "KBマップを参照" }).click();
-    const submittedReference = submissionPage.getByRole("region", { name: "本人が提出したKBマップ" });
+    await submissionPage.getByRole("button", { name: "Kit-Buildマップを参照" }).click();
+    const submittedReference = submissionPage.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
     await submittedReference.getByText("提出済みKBの合成概念").waitFor();
     assert.equal(await submissionPage.locator(".kit-palette").count(), 0);
     await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
@@ -3343,7 +3350,7 @@ try {
     if (width === 1366) await observeMapAccessDenial();
     assert.equal(await submissionLabel.innerText(), "提出状態を確認中", "access denial does not confirm submission");
     await assertIntegrationTimerHidden(submissionPage);
-    assert.equal(await submissionPage.getByRole("button", { name: "KBマップを参照" }).isDisabled(), true);
+    assert.equal(await submissionPage.getByRole("button", { name: "Kit-Buildマップを参照" }).isDisabled(), true);
     assert.equal(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled(), true);
     assert.equal(
       submissionFixture.snapshot().status,

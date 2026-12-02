@@ -329,171 +329,174 @@ export default function IntegrationPractice({
           SB由来：{sbDisplayName}{" / "}KB由来：{kbDisplayName}
         </p>
       ) : null}
-      <section className="tutorial-task-progress" aria-label="操作練習の課題">
-        <h3>練習する操作</h3>
-        <p role="status">{completedCount} / {tasks.length} 件達成</p>
-        <ol>
-          {tasks.map((task) => (
-            <li key={task.key}>
-              <span aria-hidden="true">
-                {achievements.has(task.key) ? "✓" : "○"}
-              </span>{" "}
-              {task.label}
-              <span className="tutorial-task-result">
-                {completed.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </section>
 
-      {missingSides.length > 0 && (
-        <div>
-          <p>最初のマージに必要な{missingSides.join("・")}由来の概念がありません。</p>
-          <button type="button" className="session-secondary-button"
-            disabled={storageBlocked || !!linkCreation || !!reconnectionDraft} onClick={restoreExerciseConcepts}>
-            課題用の概念を復元
+      <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
+        <div className="map-editor-header-actions">
+          <div className="map-editor-tools" aria-label="マップ操作">
+            <span>追加</span>
+            <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
+              onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
+            <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
+              onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
+          </div>
+        </div>
+        <section className="tutorial-task-progress" aria-label="操作練習の課題">
+          <h3>練習する操作</h3>
+          <p role="status">{completedCount} / {tasks.length} 件達成</p>
+          <ol>
+            {tasks.map((task) => (
+              <li key={task.key}>
+                <span aria-hidden="true">
+                  {achievements.has(task.key) ? "✓" : "○"}
+                </span>{" "}
+                {task.label}
+                <span className="tutorial-task-result">
+                  {completed.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+        {missingSides.length > 0 && (
+          <div>
+            <p>最初のマージに必要な{missingSides.join("・")}由来の概念がありません。</p>
+            <button type="button" className="session-secondary-button"
+              disabled={storageBlocked || !!linkCreation || !!reconnectionDraft} onClick={restoreExerciseConcepts}>
+              課題用の概念を復元
+            </button>
+          </div>
+        )}
+        <IntegrationConceptMergeForm
+          concepts={concepts}
+          displayLabelsByConceptId={displayLabelsByConceptId}
+          disabled={submitted || storageBlocked || !!linkCreation || !!reconnectionDraft}
+          localPractice
+          onCancel={async () => undefined}
+          onSelectionChange={handleMergeSelection}
+          onMerge={mergeSelectedConcepts}
+        />
+        <section className="tutorial-practice-submit" aria-label="練習の提出">
+          <button
+            type="button"
+            className="session-primary-button"
+            disabled={!merged || !kitImported || submitted || storageBlocked}
+            onClick={submitPractice}
+          >
+            {submitted ? "練習内で提出済み" : "練習内で提出"}
           </button>
-        </div>
-      )}
-      <p className="tutorial-task-reference">課題2：同名概念を選ぶ / 課題3：マージする</p>
-      <IntegrationConceptMergeForm
-        concepts={concepts}
-        displayLabelsByConceptId={displayLabelsByConceptId}
-        disabled={submitted || storageBlocked || !!linkCreation || !!reconnectionDraft}
-        localPractice
-        onCancel={async () => undefined}
-        onSelectionChange={handleMergeSelection}
-        onMerge={mergeSelectedConcepts}
-      />
-      <section className="tutorial-practice-submit" aria-label="練習の提出">
-        <span className="tutorial-task-reference">課題4</span>
-        <button
-          type="button"
-          className="session-primary-button"
-          disabled={!merged || !kitImported || submitted || storageBlocked}
-          onClick={submitPractice}
-        >
-          {submitted ? "練習内で提出済み" : "練習内で提出"}
-        </button>
-        {submitted && (
-          <p role="status">練習内で提出しました。</p>
-        )}
-      </section>
+          {submitted && (
+            <p role="status">練習内で提出しました。</p>
+          )}
+        </section>
 
-      <div className="map-editor-toolbar">
-        <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
-          onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
-        <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
-          onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
-      </div>
-      {linkCreation && (
-        <div className="map-editor-link-creation-status" role="status">
-          「{linkCreation.label}」の中央をドラッグして配置し、両端を概念へ接続してください。
-          <button type="button" onClick={() => editMap((current) => ({ ...current, linkCreation: null }))}>キャンセル</button>
-        </div>
-      )}
-      <p className="tutorial-task-reference">課題1：キットから概念をキャンバスにドラッグして取り込みます。</p>
-      <div className={drawer.kind === "closed" ? "map-editor-workspace" : "map-editor-workspace has-drawer"}>
-        <div className="map-editor-canvas-column">
-          <ConceptCanvas
-            mapId={practiceIntegrationMapId}
-            mapType="INTEGRATION"
-            showZoomControls
-            concepts={concepts}
-            displayLabelsByConceptId={displayLabelsByConceptId}
-            links={links}
-            kitDefinitionName="練習用キット：光合成"
-            kitPaletteCopy="kits"
-            integrationKbReference={{ snapshot: kbProgress.placedConcepts.length ? {
-              mapId: "tutorial-photosynthesis-kb",
-              mapType: "KB",
-              concepts: kbProgress.placedConcepts.map(({ concept }) => ({
-                ...concept,
-                mapId: "tutorial-photosynthesis-kb",
-                mergedIntoConceptId: null,
-              })),
-              links: kbProgress.placedLinks.map(({ link }) => link),
-            } : null }}
-            kitConceptsOnly
-            kitConcepts={photosynthesisKitConcepts.map((item) => ({
-              ...item,
-              imported: concepts.some(({ kitConceptItemId }) => kitConceptItemId === item.kitConceptItemId),
-            }))}
-            kitLinks={[]}
-            readOnly={storageBlocked}
-            canEditConceptStructure
-            canEditLinkLabel
-            positionSaving={false}
-            positionFeedback={null}
-            onLabelSave={async () => undefined}
-            onConceptDelete={async () => undefined}
-            onLinkLabelSave={async () => undefined}
-            onLinkDelete={async () => undefined}
-            onLinkReconnect={savePracticeReconnection}
-            linkCreation={linkCreation}
-            onMapLinkCreationCancel={() => editMap((current) => ({ ...current, linkCreation: null }))}
-            onMapLinkCreate={async (sourceConceptId, targetConceptId, label) => {
-              if (!linkCreation) return "";
-              const id = linkCreation.id;
-              return editMap((current) => ({
-                ...current,
-                links: [...current.links, { id, mapId: practiceIntegrationMapId, sourceConceptId, targetConceptId, label }],
-                linkCreation: null,
-              })) ? id : "";
-            }}
-            onMapConceptSelect={(concept) => {
-              if (linkCreation || reconnectionDraft) return;
-              setEditLabel(concept.label);
-              setDrawer({ kind: "edit-concept", conceptId: concept.id });
-            }}
-            onMapLinkSelect={(link) => {
-              if (linkCreation || reconnectionDraft) return;
-              setEditLabel(link.label);
-              setDrawer({ kind: "edit-link", linkId: link.id });
-            }}
-            enablePracticeReconnection
-            practiceReconnectionDraft={reconnectionDraft}
-            onReconnectionStart={beginPracticeReconnection}
-            onReconnectionUpdate={handleReconnectionUpdate}
-            onReconnectionCancel={() => setReconnectionDraft(null)}
-            onKitConceptDrop={importKitConcept}
-            onKitLinkCreate={async () => undefined}
-            onDragStart={() => undefined}
-            onLinkPositionSave={async (id, { x, y }) => update((current) => ({
-              ...current,
-              links: (current.links ?? []).map((link) => link.id === id
-                ? { ...link, labelPositionX: x, labelPositionY: y }
-                : link),
-            }))}
-            onPositionSave={async (conceptId, position) => {
-              const original = valueRef.current.concepts.find((concept) => concept.id === conceptId);
-              const saved = update((current) => ({ ...current, concepts: current.concepts.map((concept) =>
-                concept.id === conceptId ? { ...concept, ...position } : concept,
-              ) }));
-              return saved ? position : original ? { positionX: original.positionX, positionY: original.positionY } : position;
-            }}
-          />
-        </div>
-        {drawer.kind !== "closed" && (
-          <PracticeEditorDrawer
-            drawer={drawer}
-            close={() => setDrawer({ kind: "closed" })}
-            conceptLabel={conceptLabel}
-            setConceptLabel={setConceptLabel}
-            linkLabel={linkLabel}
-            setLinkLabel={setLinkLabel}
-            editLabel={editLabel}
-            setEditLabel={setEditLabel}
-            activeConcept={activeConcept}
-            activeLink={activeLink}
-            links={links}
-            addConcept={addConcept}
-            startLinkCreation={startLinkCreation}
-            saveSelection={saveSelection}
-            deleteSelection={deleteSelection}
-          />
+        {linkCreation && (
+          <div className="map-editor-link-creation-status" role="status">
+            「{linkCreation.label}」の中央をドラッグして配置し、両端を概念へ接続してください。
+            <button type="button" onClick={() => editMap((current) => ({ ...current, linkCreation: null }))}>キャンセル</button>
+          </div>
         )}
+        <p className="map-editor-operation-hint">キットから概念をキャンバスにドラッグして取り込みます。</p>
+        <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${drawer.kind === "edit-link" ? " is-integration-link-selection" : ""}`}>
+          <div className="map-editor-canvas-column">
+            <ConceptCanvas
+              mapId={practiceIntegrationMapId}
+              mapType="INTEGRATION"
+              showZoomControls
+              concepts={concepts}
+              displayLabelsByConceptId={displayLabelsByConceptId}
+              links={links}
+              kitDefinitionName="練習用キット：光合成"
+              kitPaletteCopy="kits"
+              integrationKbReference={{ snapshot: kbProgress.placedConcepts.length ? {
+                mapId: "tutorial-photosynthesis-kb",
+                mapType: "KB",
+                concepts: kbProgress.placedConcepts.map(({ concept }) => ({
+                  ...concept,
+                  mapId: "tutorial-photosynthesis-kb",
+                  mergedIntoConceptId: null,
+                })),
+                links: kbProgress.placedLinks.map(({ link }) => link),
+              } : null }}
+              kitConceptsOnly
+              kitConcepts={photosynthesisKitConcepts.map((item) => ({
+                ...item,
+                imported: concepts.some(({ kitConceptItemId }) => kitConceptItemId === item.kitConceptItemId),
+              }))}
+              kitLinks={[]}
+              readOnly={storageBlocked}
+              canEditConceptStructure
+              canEditLinkLabel
+              positionSaving={false}
+              positionFeedback={null}
+              onLabelSave={async () => undefined}
+              onConceptDelete={async () => undefined}
+              onLinkLabelSave={async () => undefined}
+              onLinkDelete={async () => undefined}
+              onLinkReconnect={savePracticeReconnection}
+              linkCreation={linkCreation}
+              onMapLinkCreationCancel={() => editMap((current) => ({ ...current, linkCreation: null }))}
+              onMapLinkCreate={async (sourceConceptId, targetConceptId, label) => {
+                if (!linkCreation) return "";
+                const id = linkCreation.id;
+                return editMap((current) => ({
+                  ...current,
+                  links: [...current.links, { id, mapId: practiceIntegrationMapId, sourceConceptId, targetConceptId, label }],
+                  linkCreation: null,
+                })) ? id : "";
+              }}
+              onMapConceptSelect={(concept) => {
+                if (linkCreation || reconnectionDraft) return;
+                setEditLabel(concept.label);
+                setDrawer({ kind: "edit-concept", conceptId: concept.id });
+              }}
+              onMapLinkSelect={(link) => {
+                if (linkCreation || reconnectionDraft) return;
+                setEditLabel(link.label);
+                setDrawer({ kind: "edit-link", linkId: link.id });
+              }}
+              enablePracticeReconnection
+              practiceReconnectionDraft={reconnectionDraft}
+              onReconnectionStart={beginPracticeReconnection}
+              onReconnectionUpdate={handleReconnectionUpdate}
+              onReconnectionCancel={() => setReconnectionDraft(null)}
+              onKitConceptDrop={importKitConcept}
+              onKitLinkCreate={async () => undefined}
+              onDragStart={() => undefined}
+              onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+                ...current,
+                links: (current.links ?? []).map((link) => link.id === id
+                  ? { ...link, labelPositionX: x, labelPositionY: y }
+                  : link),
+              }))}
+              onPositionSave={async (conceptId, position) => {
+                const original = valueRef.current.concepts.find((concept) => concept.id === conceptId);
+                const saved = update((current) => ({ ...current, concepts: current.concepts.map((concept) =>
+                  concept.id === conceptId ? { ...concept, ...position } : concept,
+                ) }));
+                return saved ? position : original ? { positionX: original.positionX, positionY: original.positionY } : position;
+              }}
+            />
+          </div>
+          {drawer.kind !== "closed" && (
+            <PracticeEditorDrawer
+              drawer={drawer}
+              close={() => setDrawer({ kind: "closed" })}
+              conceptLabel={conceptLabel}
+              setConceptLabel={setConceptLabel}
+              linkLabel={linkLabel}
+              setLinkLabel={setLinkLabel}
+              editLabel={editLabel}
+              setEditLabel={setEditLabel}
+              activeConcept={activeConcept}
+              activeLink={activeLink}
+              links={links}
+              addConcept={addConcept}
+              startLinkCreation={startLinkCreation}
+              saveSelection={saveSelection}
+              deleteSelection={deleteSelection}
+            />
+          )}
+        </div>
       </div>
     </>
   );

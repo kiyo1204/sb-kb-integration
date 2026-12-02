@@ -121,6 +121,7 @@ try {
   const origin = vite.resolvedUrls!.local[0]!;
   await page.goto(origin + "research/experiment-runs/new");
   await page.locator("#run-name").waitFor();
+  assert.equal(await page.getByText(/研究者画面\s*\//).count(), 0);
   assert.equal(await page.locator("#run-name").inputValue(), "");
   assert.equal(await page.locator("#run-planned").inputValue(), "");
   assert.equal(await page.locator("#run-material").inputValue(), "");

@@ -4,7 +4,6 @@ import type { PracticeConcept, PracticeLink } from "./practice-progress";
 export default function PracticeEditorDrawer({
   drawer, close, conceptLabel, setConceptLabel, linkLabel, setLinkLabel, editLabel, setEditLabel,
   activeConcept, activeLink, links, addConcept, startLinkCreation, saveSelection, deleteSelection,
-  showSbTaskNumbers = false,
 }: {
   drawer: { kind: "add-concept" | "add-link" | "edit-concept" | "edit-link" };
   close: () => void;
@@ -21,7 +20,6 @@ export default function PracticeEditorDrawer({
   startLinkCreation: (event: FormEvent) => void;
   saveSelection: (event: FormEvent) => void;
   deleteSelection: () => void;
-  showSbTaskNumbers?: boolean;
 }) {
   const fieldId = useId();
   return (
@@ -44,13 +42,6 @@ export default function PracticeEditorDrawer({
           ×
         </button>
       </div>
-      {showSbTaskNumbers && drawer.kind === "edit-concept" && (
-        <p className="tutorial-task-reference">課題2：名前を変更する / 課題6：削除する</p>
-      )}
-      {showSbTaskNumbers && drawer.kind === "edit-link" && (
-        <p className="tutorial-task-reference">課題6：削除する</p>
-      )}
-
       {drawer.kind === "add-concept" && (
         <form className="map-editor-drawer-form" onSubmit={addConcept}>
           <label htmlFor={fieldId}>概念名</label>

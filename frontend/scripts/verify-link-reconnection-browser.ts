@@ -694,7 +694,7 @@ try {
     const conflictReply=page.waitForResponse(r=>r.request().method()==="PATCH"&&r.url().endsWith("/reconnect"));
     await drag(page,"target",id(7)); assert.equal((await conflictReply).status(),409);
     await region.getByRole("alert").waitFor();
-    assert.match(await region.innerText(),/接続編集中・未保存/);
+    await page.getByText("接続編集中・未保存", { exact: true }).waitFor();
     assert.equal(await page.locator(".is-reconnecting").count(),1);
     assert.equal(await page.getByRole("button",{name:"接続の保存を再試行",exact:true}).count(),0);
     const conflictPatches=patches;
@@ -823,6 +823,35 @@ try {
     await page.reload();
     await page.locator(root).waitFor();
     assert.equal(await kitPart.isDisabled(), true, "reloaded Kit part remains used");
+    const kbLabel = page.locator(root + " .link-connector-label");
+    await kbLabel.scrollIntoViewIfNeeded();
+    const kbLabelBounds = await kbLabel.boundingBox();
+    assert.ok(kbLabelBounds);
+    const kbPositionSaved = page.waitForResponse((response) =>
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname === `/api/links/${lid}/position`,
+    );
+    const labelX = kbLabelBounds.x + kbLabelBounds.width / 2;
+    const labelY = kbLabelBounds.y + kbLabelBounds.height / 2;
+    await page.mouse.move(labelX, labelY);
+    await page.mouse.down();
+    await page.mouse.move(labelX + 16, labelY + 12, { steps: 4 });
+    await page.mouse.up();
+    assert.equal((await kbPositionSaved).status(), 200);
+    const movedKB = structuredClone(map.links[0]);
+    assert.notEqual(movedKB.labelPositionX, kitOriginal.labelPositionX);
+    assert.equal(movedKB.id, kitOriginal.id);
+    assert.equal(movedKB.label, kitOriginal.label);
+    assert.equal(movedKB.sourceConceptId, id(5));
+    assert.equal(movedKB.targetConceptId, id(6));
+    await page.reload();
+    const restoredKB = page.locator(root);
+    await restoredKB.waitFor();
+    const restoredKBPosition = await restoredKB.evaluate((element) => ({
+      x: Number.parseFloat((element as HTMLElement).style.left),
+      y: Number.parseFloat((element as HTMLElement).style.top),
+    }));
+    assert.deepEqual(restoredKBPosition, { x: movedKB.labelPositionX, y: movedKB.labelPositionY });
     assert.equal(await page.getByRole("button", { name: "接続を編集", exact: true }).count(), 0);
     await page.locator(root + " .link-connector-label").click();
 
@@ -835,6 +864,8 @@ try {
 
     await editConnectionButton.waitFor({ state: "visible" });
     assert.equal(await editConnectionButton.count(), 1);
+    assert.equal(await page.locator(root + ".is-selected").evaluate((element) =>
+      getComputedStyle(element).borderTopColor), "rgb(117, 64, 156)");
 
 
     map.kitDefinitionId = null;

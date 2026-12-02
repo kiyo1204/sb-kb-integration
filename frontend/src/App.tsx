@@ -235,7 +235,7 @@ function RouteNotFound() {
   return (
     <main className="page">
       <section className="status-card" aria-labelledby="route-error-title">
-        <p className="eyebrow">研究用MVP</p>
+        <p className="eyebrow">研究用システム</p>
         <h1 id="route-error-title">ページが見つかりません</h1>
         <p className="description">URLを確認してください。</p>
         <a className="demo-map-link" href="/">

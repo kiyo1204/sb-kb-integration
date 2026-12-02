@@ -111,6 +111,7 @@ try {
     .getByRole("link", { name: "実施詳細", exact: true })
     .click();
   await researcherPage.locator("#participant-label").waitFor();
+  assert.equal(await researcherPage.getByText(/研究者画面\s*\//).count(), 0);
   await researcherPage
     .getByRole("heading", { name: "セッションの削除", exact: true })
     .waitFor();
