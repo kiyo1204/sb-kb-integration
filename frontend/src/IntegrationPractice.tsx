@@ -21,6 +21,7 @@ import {
   usePracticeProgress,
   type IntegrationPracticeConcept,
   type IntegrationPracticeProgress,
+  type KitPracticeProgress,
   type PracticeStep,
   type SbPracticeProgress,
 } from "./practice-progress";
@@ -58,12 +59,14 @@ const tasks: PracticeTask[] = [
 export default function IntegrationPractice({
   sessionId,
   sbProgress,
+  kbProgress,
   onComplete,
   retainedTasks,
   onTasks,
 }: {
   sessionId?: string;
   sbProgress: SbPracticeProgress;
+  kbProgress: KitPracticeProgress;
   onComplete: (step: "INTEGRATION") => void;
   retainedTasks: readonly string[];
   onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
@@ -402,6 +405,16 @@ export default function IntegrationPractice({
             links={links}
             kitDefinitionName="練習用キット：光合成"
             kitPaletteCopy="kits"
+            integrationKbReference={{ snapshot: kbProgress.placedConcepts.length ? {
+              mapId: "tutorial-photosynthesis-kb",
+              mapType: "KB",
+              concepts: kbProgress.placedConcepts.map(({ concept }) => ({
+                ...concept,
+                mapId: "tutorial-photosynthesis-kb",
+                mergedIntoConceptId: null,
+              })),
+              links: kbProgress.placedLinks.map(({ link }) => link),
+            } : null }}
             kitConceptsOnly
             kitConcepts={photosynthesisKitConcepts.map((item) => ({
               ...item,

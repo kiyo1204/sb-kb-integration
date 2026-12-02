@@ -376,6 +376,7 @@ try {
     ["LESSON", "PRIOR_MAP", "KB_MAP", "INTEGRATION_MAP"],
   );
   await call(`/sessions/${late.sessionId}/flow`, "GET", undefined, 404);
+  await call(`/sessions/${late.sessionId}/integration-kb-reference`, "GET", undefined, 404);
   await call(`${root}/${run.id}/participants`, "GET", undefined, 403);
 
   async function buildParticipant(
@@ -665,6 +666,8 @@ try {
       true,
     );
     await call(`/maps/${kb.id}/submit`, "POST", {});
+    const kbReferencePath = `/sessions/${sessionId}/integration-kb-reference`;
+    await call(kbReferencePath, "GET", undefined, 404);
     await call(`/session-stages/${st("INTEGRATION_MAP")}/start`, "POST", {});
     const int = (
       await call(
@@ -687,6 +690,14 @@ try {
       m = (await call(`/maps/${int.id}`)).data;
     }
     assert.equal(m.type, "INTEGRATION");
+    const kbReference = (await call(kbReferencePath)).data;
+    assert.equal(kbReference.mapId, kb.id);
+    assert.equal(kbReference.mapType, "KB");
+    assert.deepEqual(kbReference.concepts.map((concept: { id: string }) => concept.id).sort(), [...nodes.values()].sort());
+    assert.ok(kbReference.links.some((link: { id: string; sourceConceptId: string; targetConceptId: string }) =>
+      link.id === l.id && link.sourceConceptId === nodes.get(part.source) &&
+      link.targetConceptId === nodes.get(part.target)));
+    await call(`/maps/${kb.id}`, "GET", undefined, 404);
     await call(`/maps/${int.id}/kit-feedback`, "GET", undefined, 404);
     const ids = m.concepts
       .filter(
@@ -765,6 +776,7 @@ try {
       }
       assert.ok(done, "automatic submission accepted");
     }
+    await call(kbReferencePath, "GET", undefined, 404);
     assert.equal(
       (await call(`/sessions/${sessionId}/flow`)).data.session.status,
       "IN_PROGRESS",

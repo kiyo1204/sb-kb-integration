@@ -647,7 +647,7 @@ function SessionDashboard({
             {(current.stageType === "PRE_ASSESSMENT" || current.stageType === "POST_ASSESSMENT") && current.status === "IN_PROGRESS" && <LearnerAssessment sessionId={sessionId} key={current.id} stageId={current.id} onSubmitted={async (logSaved) => { if (!logSaved) noteActivityLogFailure(); await reload(); }} />}
             {current.stageType === "SURVEY" && current.status === "IN_PROGRESS" && <Survey key={current.id} sessionId={sessionId} stageId={current.id} onSubmitted={reload}/>}
             {timed && current.status === "IN_PROGRESS" && <div className="session-timed-activity">
-              <p className="session-timer">残り時間: {remaining === null ? "取得中" : `${Math.floor(remaining / 60)}分${remaining % 60}秒`}</p>
+              {current.stageType !== "INTEGRATION_MAP" && <p className="session-timer">残り時間: {remaining === null ? "取得中" : `${Math.floor(remaining / 60)}分${remaining % 60}秒`}</p>}
               {current.stageType === "SELF_STUDY" && flow.session.studyGroup === "CONTROL" && isLearner && remaining === 0 && <p role="status">時間が終了しました。</p>}
               {current.stageType === "SELF_STUDY" && flow.session.studyGroup === "CONTROL" && (!isLearner || (remaining !== null && remaining > 0)) && <div className="session-study-maps"><p>提出済みのマップを読み取り専用で確認してください。各マップは拡大・縮小やスクロールができます。</p>
                 {isLearner ? <>
