@@ -2350,7 +2350,7 @@ app.get("/api/sessions/:sessionId/flow", async (request, response) => {
   }
 });
 
-app.get("/api/sessions/:sessionId/integration-kb-reference", async (request, response) => {
+const integrationMapReference = (mapType: "PRIOR" | "KB") => async (request: Request<{ sessionId: string }>, response: Response) => {
   const { sessionId } = request.params;
   const actor = principalOf(response);
   if (actor.role !== "learner" || actor.sessionId !== sessionId || !uuidPattern.test(sessionId)) {
@@ -2376,10 +2376,12 @@ app.get("/api/sessions/:sessionId/integration-kb-reference", async (request, res
            AND target.status = 'IN_PROGRESS'
          JOIN maps integration ON integration.session_stage_id = target.id
            AND integration.type = 'INTEGRATION' AND integration.status = 'DRAFT'
-         JOIN session_stages kb_stage ON kb_stage.session_id = s.id AND kb_stage.stage_type = 'KB_MAP'
+         JOIN session_stages kb_stage ON kb_stage.session_id = s.id
+           AND kb_stage.stage_type::text = CASE WHEN $2::text = 'KB' THEN 'KB_MAP' ELSE 'PRIOR_MAP' END
            AND kb_stage.status = 'COMPLETED'
-         JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type = 'KB'
-           AND kb.status = 'SUBMITTED' AND kb.kit_definition_id = integration.kit_definition_id
+         JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type::text = $2::text
+           AND kb.status = 'SUBMITTED'
+           AND ($2::text = 'PRIOR' OR kb.kit_definition_id = integration.kit_definition_id)
          WHERE s.id = $1::uuid AND s.status = 'IN_PROGRESS'
            AND (s.protocol_key IN ('STAGE1_4','STAGE1_5','SBKB_INTEGRATION_V1')
              OR (s.protocol_key = 'STAGE1_6' AND s.study_group = 'EXPERIMENTAL'))
@@ -2387,20 +2389,22 @@ app.get("/api/sessions/:sessionId/integration-kb-reference", async (request, res
              AND status <> 'COMPLETED' ORDER BY order_index LIMIT 1)
            AND (s.protocol_key = 'STAGE1_4'
              OR clock_timestamp() < target.started_at + s.group_activity_seconds * interval '1 second')
-         LIMIT 2`, [sessionId],
+         LIMIT 2`, [sessionId, mapType],
       );
       if (result.rows.length !== 1) {
-        return response.status(404).json({ error: "integration_kb_reference_unavailable" });
+        return response.status(404).json({ error: mapType === "KB" ? "integration_kb_reference_unavailable" : "integration_prior_reference_unavailable" });
       }
       return response.json(result.rows[0]);
     });
   } catch (error) {
     if (response.destroyed || response.headersSent) return;
     if (error instanceof ParticipantAccessError) return response.status(error.status).json({ error: error.code });
-    console.error("Failed to read integration KB reference", safeServerErrorCode(error));
-    return response.status(500).json({ error: "integration_kb_reference_fetch_failed" });
+    console.error("Failed to read integration map reference", safeServerErrorCode(error));
+    return response.status(500).json({ error: mapType === "KB" ? "integration_kb_reference_fetch_failed" : "integration_prior_reference_fetch_failed" });
   }
-});
+};
+app.get("/api/sessions/:sessionId/integration-kb-reference", integrationMapReference("KB"));
+app.get("/api/sessions/:sessionId/integration-prior-reference", integrationMapReference("PRIOR"));
 
 app.get("/api/sessions/:sessionId/self-study-maps", async (request, response) => {
   const { sessionId } = request.params;
