@@ -90,13 +90,15 @@ async function post(body: unknown, status: number) {
   return response.json() as Promise<unknown>;
 }
 
-function assertCounts(value: unknown, matched: boolean, concepts: number, relations: number) {
+function assertCounts(value: unknown, matched: boolean, concepts: number, relations: number, links: Record<string, boolean>) {
   assert.ok(value && typeof value === "object" && !Array.isArray(value));
   const result = value as Record<string, unknown>;
-  assert.deepEqual(Object.keys(result).sort(), ["concepts", "matched", "relations"]);
+  assert.deepEqual(Object.keys(result).sort(), ["concepts", "linkResults", "matched", "relations"]);
   assert.equal(result.matched, matched);
   assert.deepEqual(result.concepts, { matched: concepts, total: 3 });
   assert.deepEqual(result.relations, { matched: relations, total: 2 });
+  assert.deepEqual(result.linkResults,
+    Object.entries(links).map(([linkId, matched]) => ({ linkId, matched })));
   const serialized = JSON.stringify(value);
   assert.ok(!serialized.includes("55555555-"), "response contains no goal concept identifiers");
   assert.ok(!serialized.includes("99999999-"), "response contains no goal link identifiers");
@@ -119,7 +121,12 @@ try {
       },
     ],
   };
-  assertCounts(await post(partial, 200), false, 2, 1);
+  assertCounts(await post({ concepts: [], links: [] }, 200), false, 0, 0, {});
+  assertCounts(await post(partial, 200), false, 2, 1, { "practice-perform": true });
+  assert.deepEqual(await post({
+    ...partial,
+    links: [{ ...partial.links[0], targetConceptId: null }],
+  }, 400), { error: "invalid_tutorial_kit_practice" });
   for (const invalidId of [12, ["practice-id"]]) {
     for (const body of [
       { ...partial, concepts: [ ...partial.concepts, { kitConceptItemId: parts.carbonDioxide, id: invalidId } ] },
@@ -144,7 +151,7 @@ try {
       },
     ],
   };
-  assertCounts(await post(reversed, 200), false, 3, 1);
+  assertCounts(await post(reversed, 200), false, 3, 1, { "practice-perform": true, "practice-require": false });
   assertCounts(
     await post({
       ...reversed,
@@ -161,6 +168,7 @@ try {
     true,
     3,
     2,
+    { "practice-perform": true, "practice-require": true },
   );
 
   assert.deepEqual(

@@ -85,6 +85,24 @@ assert.equal(wrongDirection.matched, false);
 assert.deepEqual(wrongDirection.concepts, { matched: 3, total: 3 });
 assert.deepEqual(wrongDirection.relations, { matched: 1, total: 2 });
 
+const sameNames = compareKitBuild({
+  ...input,
+  goal: { ...goal, links: goal.links.map((link) => ({ ...link, label: "同名" })) },
+  built: {
+    ...input.built,
+    links: [
+      { ...perform, label: "同名" },
+      { ...requireLink, label: "同名", sourceConceptId: perform.sourceConceptId, targetConceptId: perform.targetConceptId },
+      { ...perform, id: "dangling", targetConceptId: "absent" },
+    ],
+  },
+});
+assert.deepEqual(sameNames.relations, { matched: 1, total: 2 });
+assert.deepEqual(sameNames.linkResults, [
+  { linkId: perform.id, matched: true },
+  { linkId: requireLink.id, matched: false },
+]);
+
 const wrongEndpoint = compareKitBuild({
   ...input,
   built: {

@@ -689,7 +689,6 @@ function readKitPracticeResult(value: unknown): KitPracticeResult | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const result = value as Record<string, unknown>;
   if (
-    Object.keys(result).length !== 3 ||
     !Object.hasOwn(result, "matched") ||
     !Object.hasOwn(result, "concepts") ||
     !Object.hasOwn(result, "relations") ||
@@ -714,6 +713,29 @@ function readKitPracticeResult(value: unknown): KitPracticeResult | null {
   if (!concepts || !relations) return null;
   if (result.matched && (concepts.matched !== 3 || relations.matched !== 2)) return null;
   return { matched: result.matched, concepts, relations };
+}
+
+function readPracticeLinkResults(payload: unknown, linkIds: readonly string[]) {
+  if (!payload || typeof payload !== "object" || !("linkResults" in payload) ||
+    !Array.isArray(payload.linkResults) || payload.linkResults.length !== linkIds.length) return null;
+  const expected = new Set(linkIds);
+  const results = new Map<string, boolean>();
+  for (const entry of payload.linkResults) {
+    if (!entry || typeof entry !== "object" || Object.keys(entry).length !== 2 ||
+      typeof entry.linkId !== "string" || typeof entry.matched !== "boolean" ||
+      !expected.delete(entry.linkId)) return null;
+    results.set(entry.linkId, entry.matched);
+  }
+  return results;
+}
+
+function kitPracticeStructure(progress: KitPracticeProgress) {
+  return JSON.stringify([
+    progress.placedConcepts.map(({ kitConceptItemId, concept }) =>
+      [kitConceptItemId, concept.id, concept.label]).sort(),
+    progress.placedLinks.map(({ kitLinkItemId, link }) =>
+      [kitLinkItemId, link.id, link.label, link.sourceConceptId, link.targetConceptId]).sort(),
+  ]);
 }
 
 function KitPracticeCanvas({
@@ -742,6 +764,10 @@ function KitPracticeCanvas({
   const [error, setError] = useState<string | null>(null);
   const [checkingVisit, setCheckingVisit] = useState<number | null>(null);
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
+  const [linkFeedback, setLinkFeedback] = useState<{
+    structure: string;
+    results: ReadonlyMap<string, boolean>;
+  } | null>(null);
   const checking = checkingVisit === visit;
   const requestId = useRef(0);
   const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch, correctedAfterMismatch } = progress;
@@ -758,6 +784,10 @@ function KitPracticeCanvas({
   const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
   const allPartsPlaced = placedConcepts.length === 3 && placedLinks.length === 2;
   const mapSignature = kitPracticeMapSignature(progress);
+  const structure = kitPracticeStructure(progress);
+  const linkResults = !checking && !storageBlocked && !reconnectionDraft && linkFeedback?.structure === structure
+    ? linkFeedback.results
+    : undefined;
   const result = !checking && !reconnectionDraft && progress.lastResult?.mapSignature === mapSignature
     ? progress.lastResult.result
     : null;
@@ -767,6 +797,8 @@ function KitPracticeCanvas({
 
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
     if (reconnectionDraft) return;
+    requestId.current += 1;
+    setCheckingVisit(null);
     setSelectedLinkId(null);
     setReconnectionDraft({
       id: link.id,
@@ -853,9 +885,10 @@ function KitPracticeCanvas({
   async function checkKit() {
     if (!active || checking || reconnectionDraft) return;
     const currentRequest = ++requestId.current;
-    const judgedMapSignature = mapSignature;
+    const judgedStructure = structure;
     setCheckingVisit(visit);
     setError(null);
+    setLinkFeedback(null);
     const body = {
       concepts: placedConcepts.map(({ kitConceptItemId, concept }) => ({
         kitConceptItemId,
@@ -878,7 +911,8 @@ function KitPracticeCanvas({
       if (!response.ok) throw new Error("判定を完了できませんでした。もう一度お試しください。");
       const next = readKitPracticeResult(payload);
       if (!next) throw new Error("判定結果を読み取れませんでした。もう一度お試しください。");
-      if (requestId.current !== currentRequest || !active || kitPracticeMapSignature(valueRef.current) !== judgedMapSignature) return;
+      if (requestId.current !== currentRequest || !active || kitPracticeStructure(valueRef.current) !== judgedStructure) return;
+      const details = readPracticeLinkResults(payload, body.links.map(({ id }) => id));
       let isCompleted = false;
       const saved = update((current) => {
         const isFullMismatch = allPartsPlaced && !next.matched &&
@@ -892,12 +926,13 @@ function KitPracticeCanvas({
           hasFullPlacementMismatch: current.hasFullPlacementMismatch || isFullMismatch,
           successfulRejudge: current.successfulRejudge || successfulRejudge,
           completedTasks: [...completed] as KitPracticeProgress["completedTasks"],
-          lastResult: { result: next, mapSignature: judgedMapSignature },
+          lastResult: { result: next, mapSignature: kitPracticeMapSignature(current) },
         };
         isCompleted = isPracticeStepComplete("KB", nextProgress);
         return nextProgress;
       });
       if (!saved) return;
+      if (details) setLinkFeedback({ structure: judgedStructure, results: details });
       if (isCompleted) onComplete("KB");
     } catch (requestError) {
       if (requestId.current !== currentRequest || !active) return;
@@ -914,6 +949,9 @@ function KitPracticeCanvas({
   }
 
   function invalidateResult() {
+    requestId.current += 1;
+    setCheckingVisit(null);
+    setLinkFeedback(null);
     setError(null);
   }
 
@@ -979,11 +1017,19 @@ function KitPracticeCanvas({
         )}
 
         <p className="map-editor-operation-hint">キットから部品をキャンバスにドラッグして配置します。</p>
+        {linkResults && linkResults.size > 0 && (
+          <p className="kit-practice-link-legend" aria-label="リンク判定の凡例">
+            <span className="is-match">✓ 一致（青）</span>
+            <span className="is-mismatch">! 不一致（赤）</span>
+            <span>紫の枠は選択中のリンクです。</span>
+          </p>
+        )}
         <div className={`map-editor-workspace${selectedLink ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
+              practiceLinkResults={linkResults}
               fitRef={canvasTools}
               showZoomControls
               concepts={concepts}
