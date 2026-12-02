@@ -9,7 +9,7 @@ import {
   type PracticeReconnectionDraft,
 } from "./MapPage";
 import IntegrationPractice from "./IntegrationPractice";
-import { clearPracticeCompleted, markPracticeCompleted } from "./practice-completion";
+import { markPracticeCompleted } from "./practice-completion";
 import { newClientId } from "./client-identity";
 import {
   createInitialIntegrationPracticeProgress,
@@ -39,7 +39,7 @@ const mapId = "practice";
 const id = () => `practice-${newClientId()}`;
 const practiceSteps: { mode: PracticeStep; label: string }[] = [
   { mode: "PRIOR", label: "Scratch-Buildの練習" },
-  { mode: "KB", label: "KBの練習" },
+  { mode: "KB", label: "Kit-Buildの練習" },
   { mode: "INTEGRATION", label: "統合マップの練習" },
 ];
 type SbPracticeTask = { key: SbPracticeProgress["completedTasks"][number]; label: string };
@@ -67,7 +67,6 @@ type TutorialPageProps = {
   practiceSessionId?: string;
   onExit?: () => void;
   onCancel?: () => void;
-  onProgressReset?: () => void;
 };
 
 export default function TutorialPage({
@@ -75,7 +74,6 @@ export default function TutorialPage({
   practiceSessionId,
   onExit,
   onCancel,
-  onProgressReset,
 }: TutorialPageProps) {
   const [ownerDigest] = useState(getPracticeOwnerDigest);
   const [initialProgress] = useState(() => ({
@@ -86,15 +84,11 @@ export default function TutorialPage({
   }));
   const [latestSbPractice, rememberSbPractice] = useState(initialProgress.sb.value);
   const [latestKbPractice, rememberKbPractice] = useState(initialProgress.kb.value);
-  const liveTasks = useRef<Partial<Record<PracticeStep, readonly string[]>>>({});
-  const rememberTasks = useCallback((step: PracticeStep, tasks: readonly string[]) => {
-    liveTasks.current[step] = tasks;
-  }, []);
-  const [retainedTasks, setRetainedTasks] = useState<Record<PracticeStep, string[]>>(() => ({
+  const retainedTasks: Record<PracticeStep, string[]> = {
     PRIOR: initialProgress.sb.retainedTasks ?? [],
     KB: initialProgress.kb.retainedTasks ?? [],
     INTEGRATION: initialProgress.integration.retainedTasks ?? [],
-  }));
+  };
   const initialCompleted = practiceSteps
     .filter((step) => isPracticeStepComplete(step.mode, initialProgress[step.mode === "PRIOR" ? "sb" : step.mode === "KB" ? "kb" : "integration"].value))
     .map((step) => step.mode);
@@ -111,11 +105,10 @@ export default function TutorialPage({
     return practiceSteps.slice(0, currentIndex + 1).map((step) => step.mode);
   });
   const [completedSteps, setCompletedSteps] = useState<PracticeStep[]>(initialCompleted);
-  const [resetVersions, setResetVersions] = useState<Record<PracticeStep, number>>({ PRIOR: 0, KB: 0, INTEGRATION: 0 });
   const [storageNotice, setStorageNotice] = useState<string | null>(() => {
     if (practiceSessionId && !ownerDigest) return "本人確認を確認できないため、練習の保存・復元を利用できません。画面を再確認してください。";
     const statuses = Object.values(initialProgress).map((record) => record.status);
-    if (statuses.includes("corrupt")) return "保存された練習データを読み取れません。正しく復元できないため、対象の練習をやり直してください。";
+    if (statuses.includes("corrupt")) return "保存された練習データを読み取れないため、練習を再開できません。保存データを確認してください。";
     if (statuses.includes("unavailable")) return "練習データを保存領域から読み取れません。保存領域を確認して再試行してください。";
     return null;
   });
@@ -165,40 +158,13 @@ export default function TutorialPage({
     else window.location.assign(returnHref);
   }
 
-  function resetCurrentPractice() {
-    if (!window.confirm("この練習のマップを初期化しますか？達成済みの課題は保持されます。")) return;
-    if (practiceSessionId && getPracticeOwnerDigest() !== ownerDigest) {
-      setStorageNotice("認証状態が変わったため、練習を初期化できません。利用状態を再確認してください。");
-      return;
-    }
-    const completionSessionId = practiceSessionId ?? /^\/sessions\/([a-f0-9-]{36})$/.exec(returnHref)?.[1];
-    if (completionSessionId && !clearPracticeCompleted(completionSessionId)) {
-      setStorageNotice("練習の開始条件を初期化できませんでした。保存領域を確認してください。");
-      return;
-    }
-    const history = [...new Set([...retainedTasks[mode], ...(liveTasks.current[mode] ?? [])])];
-    const initial = mode === "PRIOR" ? createInitialSbPracticeProgress()
-      : mode === "KB" ? createInitialKitPracticeProgress()
-      : createInitialIntegrationPracticeProgress(latestSbPractice);
-    if (!writePracticeRecord(practiceSessionId, mode, initial, ownerDigest, history)) {
-      setStorageNotice("この練習を初期化できませんでした。保存領域を確認してください。");
-      return;
-    }
-    setRetainedTasks((current) => ({ ...current, [mode]: history }));
-    setCompletedSteps((current) => current.filter((step) => step !== mode));
-    setResetVersions((current) => ({ ...current, [mode]: current[mode] + 1 }));
-    setStorageNotice(null);
-    setFinishError(null);
-    onProgressReset?.();
-  }
-
   return (
     <main className="page tutorial-page">
       <section className="session-card tutorial-card">
         <header className="tutorial-heading">
           <h1>操作の練習</h1>
           <p className="tutorial-practice-note">
-            SB → KB → 統合マップの順で、各段階のすべての操作を完了すると次へ進めます。完了した段階へはいつでも戻り、練習内容を続けて確認できます。
+            Scratch-Build → Kit-Build → 統合マップの順で、各段階のすべての操作を完了すると次へ進めます。完了した段階へはいつでも戻り、練習内容を続けて確認できます。
           </p>
           {storageNotice && <p role="alert">{storageNotice}</p>}
           {finishError && <p role="alert">{finishError}</p>}
@@ -246,9 +212,6 @@ export default function TutorialPage({
           >
             練習を終了
           </button>
-          <button type="button" className="session-secondary-button" onClick={resetCurrentPractice}>
-            この練習をやり直す
-          </button>
         </nav>
 
         <div className="tutorial-stage-progress" aria-label="練習の進行">
@@ -288,19 +251,18 @@ export default function TutorialPage({
               inert={mode !== step.mode}
             >
               {step.mode === "INTEGRATION" ? (
-                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION:${resetVersions.INTEGRATION}`} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} onTasks={rememberTasks} />
+                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
               ) : step.mode === "PRIOR" ? (
-                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR:${resetVersions.PRIOR}`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} onTasks={rememberTasks} />
+                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} />
               ) : (
                 <KitPracticeCanvas
-                  key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB:${resetVersions.KB}`}
+                  key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB`}
                   active={mode === "KB"}
                   visit={kitVisit}
                   sessionId={practiceSessionId}
                   onProgress={rememberKbPractice}
                   onComplete={completeStep}
                   retainedTasks={retainedTasks.KB}
-                  onTasks={rememberTasks}
                 />
               )}
             </div>
@@ -323,13 +285,11 @@ function SbPracticeCanvas({
   onComplete,
   onProgress,
   retainedTasks,
-  onTasks,
 }: {
   sessionId?: string;
   onComplete: (step: PracticeStep) => void;
   onProgress: (progress: SbPracticeProgress) => void;
   retainedTasks: readonly string[];
-  onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
 }) {
   const { value: progress, update, status, storageBlocked, retry } = usePracticeProgress(
     sessionId,
@@ -339,7 +299,6 @@ function SbPracticeCanvas({
   );
   const { concepts, links, linkCreation, completedTasks } = progress;
   const achievements = new Set([...completedTasks, ...retainedTasks]);
-  useLayoutEffect(() => onTasks("PRIOR", completedTasks), [onTasks, completedTasks]);
   const [drawer, setDrawer] = useState<SbPracticeDrawer>({ kind: "closed" });
   const [conceptLabel, setConceptLabel] = useState("");
   const [linkLabel, setLinkLabel] = useState("");
@@ -412,9 +371,9 @@ function SbPracticeCanvas({
   }
 
   const storageMessage = status === "corrupt"
-    ? "この練習の保存データが破損しているため、編集を止めています。『この練習をやり直す』で初期化してください。"
+    ? "この練習の保存データが破損しているため、編集を止めています。保存データを確認してください。"
     : status === "unavailable"
-      ? "練習の保存領域を確認できません。再試行するか、この練習だけを初期化してください。"
+      ? "練習の保存領域を確認できません。保存領域を確認して再試行してください。"
       : status === "write-error"
         ? "練習の変更を保存できませんでした。表示と達成状況は保存前のままです。保存領域を確認してもう一度操作してください。"
         : null;
@@ -519,7 +478,7 @@ function SbPracticeCanvas({
     <>
       <h2 id="tutorial-practice-heading">Scratch-Buildの練習</h2>
       <p className="tutorial-practice-description">
-        概念をドラッグで移動します。リンクをダブルクリックすると両端の接続を解除できます。接続先を変更するときは、端を概念へつなぎ直してください。矢印の先が関係先です。
+        概念をドラッグで移動します。リンクをダブルクリックすると両端の接続を解除できます。接続先を変更するときは、端を概念へつなぎ直してください。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
 
@@ -745,7 +704,6 @@ function KitPracticeCanvas({
   onProgress,
   onComplete,
   retainedTasks,
-  onTasks,
 }: {
   active: boolean;
   visit: number;
@@ -753,7 +711,6 @@ function KitPracticeCanvas({
   onProgress: (progress: KitPracticeProgress) => void;
   onComplete: (step: PracticeStep) => void;
   retainedTasks: readonly string[];
-  onTasks: (step: PracticeStep, tasks: readonly string[]) => void;
 }) {
   const { value: progress, valueRef, update, status, storageBlocked, retry } = usePracticeProgress(
     sessionId,
@@ -773,7 +730,6 @@ function KitPracticeCanvas({
   const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch, correctedAfterMismatch } = progress;
   const achievements = new Set([...completedTasks, ...retainedTasks]);
   useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
-  useLayoutEffect(() => onTasks("KB", completedTasks), [onTasks, completedTasks]);
   const concepts = placedConcepts.map(({ concept }) => concept);
   // ConceptCanvas uses the link array to distinguish new saved data from local moves.
   const links = useMemo(() => placedLinks.map(({ link }) => link), [placedLinks]);
@@ -875,9 +831,9 @@ function KitPracticeCanvas({
   }, [active, visit]);
 
   const storageMessage = status === "corrupt"
-    ? "この練習の保存データが破損しているため、編集を止めています。『この練習をやり直す』で初期化してください。"
+    ? "この練習の保存データが破損しているため、編集を止めています。保存データを確認してください。"
     : status === "unavailable"
-      ? "練習の保存領域を確認できません。再試行するか、この練習だけを初期化してください。"
+      ? "練習の保存領域を確認できません。保存領域を確認して再試行してください。"
       : status === "write-error"
         ? "練習の変更を保存できませんでした。表示と達成状況は保存前のままです。保存領域を確認してもう一度操作してください。"
         : null;
@@ -965,7 +921,7 @@ function KitPracticeCanvas({
 
   return (
     <>
-      <h2 id="tutorial-practice-heading">KBの練習</h2>
+      <h2 id="tutorial-practice-heading">Kit-Buildの練習</h2>
       <p className="tutorial-practice-description">
         光合成キットの部品を配置し、一致状況を確認します。不一致の結果を見てリンクの向きを修正し、もう一度判定してください。配置位置は判定に含まれません。
       </p>

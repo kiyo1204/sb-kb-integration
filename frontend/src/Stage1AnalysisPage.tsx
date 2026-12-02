@@ -272,7 +272,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
         <div className="stage1-analysis-heading">
           <p className="eyebrow">研究者用 / 参加者別記録</p>
           <h1>{data?.experiment ? "参加者別の保存マップ・履歴" : "再構成行動の分析"}</h1>
-          <p>フロー：{!data?"記録確認中":data.session.protocolKey==="SBKB_INTEGRATION_V1"?"SB/KB統合（アンケートなし）":data.session.protocolKey==="STAGE1_5"?"5活動（群なし・アンケート）":data.session.protocolKey==="STAGE1_6"?"6活動（群別・事前事後評価）":"4活動（旧形式）"}</p>
+          <p>フロー：{!data?"記録確認中":data.session.protocolKey==="SBKB_INTEGRATION_V1"?"Scratch-Build・Kit-Build統合（アンケートなし）":data.session.protocolKey==="STAGE1_5"?"5活動（群なし・アンケート）":data.session.protocolKey==="STAGE1_6"?"6活動（群別・事前事後評価）":"4活動（旧形式）"}</p>
           <p>セッション：{sessionId} 仮名ID：{data?.session.participantCode??"—"}</p>
           {data?.experiment && <p className="analysis-reading-note">実施管理から開いた参加者の保存記録です。マップの表示操作では研究データを変更しません。</p>}
         </div>

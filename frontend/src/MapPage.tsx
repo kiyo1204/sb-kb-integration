@@ -1612,7 +1612,7 @@ export default function MapPage({
         response.status === 404
           ? `マップまたは選択した${conceptTerm}が見つかりません。マップを再読み込みしてください。`
           : response.status === 422
-            ? `始点と矢印の先はこのマップ内の${conceptTerm}を選んでください。`
+            ? `このマップ内の${conceptTerm}を選んでください。`
             : typeof errorBody?.message === "string"
               ? uiText(errorBody.message)
               : "Linkを保存できませんでした。時間をおいて再度お試しください。";
@@ -4013,7 +4013,7 @@ function MapEditorShell({
                     {map.type === "KB"
                       ? "部品をマップへドラッグし、リンクの両端を概念へ接続します。"
                       : "概念とリンクを追加し、リンクの両端を概念へドラッグして接続します。"}{" "}
-                    矢印の先が関係先です。リンクをクリックすると編集・削除できます。
+                    リンクをクリックすると編集・削除できます。
                     {reconnectionAllowed && " 線またはラベルのダブルクリック、または選択欄の「接続を編集」で両端を接続し直せます。"}
                     {canEditConceptStructure && " 概念もクリックすると編集・削除できます（初期概念は保護されます）。"}
                   </>}
@@ -4568,7 +4568,7 @@ function MapPageFrame({
       <header className="map-page-heading">
         <p className="eyebrow">
           {isKBMap
-            ? participantJapaneseCopy ? "Kit-Buildの概念・リンクの再構成" : "KB Concept / Link再構成"
+            ? participantJapaneseCopy ? "Kit-Buildの概念・リンクの再構成" : "Kit-Build Concept / Link再構成"
             : "概念マップ"}
         </p>
         <h1>{isKBMap ? "Kit-Build マップ" : participantJapaneseCopy ? "概念マップ" : "Concept マップ"}</h1>
@@ -4919,9 +4919,6 @@ export function ConceptCanvas({
   const pendingConnectors = temporaryConnectors.filter(
     (connector) => !connector.sourceConceptId || !connector.targetConceptId,
   );
-  const showConnectionGuidance =
-    !readOnly && (connectionPreview !== null || pendingConnectors.length > 0);
-
   useEffect(
     () => () => {
     connectorDragCleanupRef.current?.();
@@ -6295,15 +6292,15 @@ export function ConceptCanvas({
     >
       {integrationKbReference && (
         <button type="button" disabled={!canShowKbReference} onClick={() => setShowKbReference((visible) => !visible)}>
-          {kbReferenceVisible ? "キット一覧に戻る" : ("sessionId" in integrationKbReference ? "Kit-Buildマップを参照" : "KBマップを参照")}
+          {kbReferenceVisible ? "キット一覧に戻る" : "Kit-Buildマップを参照"}
         </button>
       )}
       {integrationKbReference && kbReferenceVisible && (
         "sessionId" in integrationKbReference
           ? <SubmittedKbReference key={integrationKbReference.sessionId} sessionId={integrationKbReference.sessionId} />
           : integrationKbReference.snapshot
-            ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKB練習マップ" allowZoom />
-            : <p role="status">このタブに参照できるKB練習マップがありません。</p>
+            ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
+            : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>
       )}
       {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
         <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
@@ -6444,11 +6441,6 @@ export function ConceptCanvas({
       )}
       {(!readOnly || reserveReadOnlyConnectionArea) && (
         <div className="canvas-connection-area">
-          {!readOnly && showConnectionGuidance && (
-            <p className="canvas-direction-hint">
-              関係は「始点の概念 → リンク → 矢印の先の概念」の向きにつながります。
-            </p>
-          )}
           <div
             className="canvas-connection-guidance"
             role="status"
@@ -6458,9 +6450,7 @@ export function ConceptCanvas({
               <span aria-hidden="true">&nbsp;</span>
             ) : connectionPreview ? (
               <p>
-                「
-                {connectionPreview.endpoint === "source" ? "始点" : "矢印の先"}
-                」を接続する{conceptTerm}へドラッグしてください。
+                選択したリンクの端を接続する{conceptTerm}へドラッグしてください。
                 {connectionPreview.hoveredConceptId
                   ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? conceptTerm}。離すと接続します。`
                   : ""}{" "}
@@ -6469,19 +6459,19 @@ export function ConceptCanvas({
             ) : (
               pendingConnectors.map((connector) => (
                 <p key={connector.id}>
-                  「{connector.label}」：始点{" "}
+                  「{connector.label}」：端A{" "}
                   {connector.sourceConceptId
                     ? (conceptsById.get(connector.sourceConceptId)?.label ??
                       "接続済み")
                     : "未接続"}{" "}
-                  → 矢印の先{" "}
+                  → 端B{" "}
                   {connector.targetConceptId
                     ? (conceptsById.get(connector.targetConceptId)?.label ??
                       "接続済み")
                     : "未接続"}
                   。
                   {!connector.sourceConceptId || !connector.targetConceptId
-                    ? ` ${!connector.sourceConceptId && !connector.targetConceptId ? "始点と矢印の先" : !connector.sourceConceptId ? "始点" : "矢印の先"}のハンドルを対応する${conceptTerm}へドラッグしてください。`
+                    ? ` リンクの両端を対応する${conceptTerm}へドラッグしてください。`
                     : " 保存中です。"}
                 </p>
               ))
@@ -6818,14 +6808,14 @@ export function ConceptCanvas({
                         y={center.y + size.height / 2 + 14}
                         textAnchor="end"
                       >
-                        始点
+                        端A
                       </text>
                       <text
                         className="connector-endpoint-label"
                         x={center.x + size.width / 2}
                         y={center.y + size.height / 2 + 14}
                       >
-                        矢印の先
+                        端B
                       </text>
                     </g>
                   );
@@ -6842,14 +6832,14 @@ export function ConceptCanvas({
                       y={connector.position.y + size.height / 2 + 14}
                       textAnchor="end"
                     >
-                      始点
+                      端A
                     </text>
                     <text
                       className="connector-endpoint-label"
                       x={connector.position.x + size.width / 2}
                       y={connector.position.y + size.height / 2 + 14}
                     >
-                      矢印の先
+                      端B
                     </text>
                   </g>
                 );
@@ -7382,9 +7372,10 @@ export function ConceptCanvas({
             <h3>接続先変更</h3>
             <div className="link-reconnect-fields">
               <label htmlFor="link-reconnect-source">
-                始点
+                端A
                 <select
                   id="link-reconnect-source"
+                  aria-label="始点"
                   value={reconnectSourceConceptId}
                   disabled={
                     linkLabelSaving ||
@@ -7405,9 +7396,10 @@ export function ConceptCanvas({
                 </select>
               </label>
               <label htmlFor="link-reconnect-target">
-                矢印の先
+                端B
                 <select
                   id="link-reconnect-target"
+                  aria-label="矢印の先"
                   value={reconnectTargetConceptId}
                   disabled={
                     linkLabelSaving ||

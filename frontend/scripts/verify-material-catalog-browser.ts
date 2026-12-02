@@ -142,14 +142,14 @@ try {
     () => document.activeElement?.id === "material-video",
   );
   await page.locator("#material-video").fill("/test-only-browser.mp4");
-  await nav("SB 課題説明");
+  await nav("Scratch-Build 課題説明");
   await page.locator("#material-sb").fill("TEST ONLY SB課題説明");
-  await nav("KB 課題説明");
+  await nav("Kit-Build 課題説明");
   await page.locator("#material-kb").fill("TEST ONLY KB課題説明");
   await nav("統合 課題説明");
   await page.locator("#material-integration").fill("TEST ONLY 統合課題説明");
   await page.locator("#material-time").fill("601");
-  await nav("ゴールマップ・Kit");
+  await nav("ゴールマップ・キット");
   await page.locator("#material-kit").selectOption(fixture.kitDefinitionId);
   await nav("初期概念");
   await page
