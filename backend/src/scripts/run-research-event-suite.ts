@@ -164,8 +164,15 @@ try {
   await run("test:experiment-withdrawal-acceptance");
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:participant-access-browser", true);
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:r08-progress-display-browser", true);
-  if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:rehearsal-ui-browser", true);
-  if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:learner-layout-browser", true);
+  // CI runs these two synthetic-API checks in a separate required job.
+  // Local suite runs retain their existing coverage by default.
+  if (
+    process.env.RESEARCH_BROWSER_CHECKS === "1" &&
+    process.env.RESEARCH_SUITE_SKIP_SYNTHETIC_BROWSER !== "1"
+  ) {
+    await run("test:rehearsal-ui-browser", true);
+    await run("test:learner-layout-browser", true);
+  }
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:researcher-ui-layout-browser", true);
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:r05-analysis-ui-browser", true);
   await stop();
