@@ -131,7 +131,7 @@ try {
     await page.getByRole("button", { name: "接続を開始", exact: true }).click();
   }
   async function drag(selector: string, id: string) {
-    await page.getByRole("button", { name: "全体表示", exact: true }).click();
+    await page.locator(".concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
     const handle = page.locator(selector),
       target = page.locator(`[data-concept-id="${id}"]`);
     await handle.scrollIntoViewIfNeeded();
@@ -281,7 +281,7 @@ try {
     "created link retains its endpoints and label after reload",
   );
   async function moveReconnectLabel(deltaX: number, deltaY: number) {
-    await page.getByRole("button", { name: "全体表示", exact: true }).click();
+    await page.locator(".concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
     const connector = page.locator(saved + ".is-reconnecting"),
       label = connector.locator(".link-connector-label");
     const before = await connector.evaluate((el) => ({
