@@ -2892,8 +2892,8 @@ app.get("/api/maps/:mapId/kit-feedback", async (request, response) => {
   try {
     const principal = principalOf(response);
     const feedback = await withTransaction(async (client) => {
-      const map = await client.query<{ id: string; kitDefinitionId: string | null; stageId: string | null; sessionId: string | null; stageType: string | null; stageStatus: string | null; sessionStatus: string | null; protocolKey: string | null; currentStageId: string | null }>(
-        `SELECT m.id, m.kit_definition_id AS "kitDefinitionId", st.id AS "stageId", st.session_id AS "sessionId",
+      const map = await client.query<{ id: string; mapStatus: string; kitDefinitionId: string | null; stageId: string | null; sessionId: string | null; stageType: string | null; stageStatus: string | null; sessionStatus: string | null; protocolKey: string | null; currentStageId: string | null }>(
+        `SELECT m.id, m.status AS "mapStatus", m.kit_definition_id AS "kitDefinitionId", st.id AS "stageId", st.session_id AS "sessionId",
            st.stage_type AS "stageType", st.status AS "stageStatus", s.status AS "sessionStatus",
            s.protocol_key AS "protocolKey", current_stage.id AS "currentStageId"
          FROM maps m LEFT JOIN session_stages st ON st.id=m.session_stage_id
@@ -2916,7 +2916,15 @@ app.get("/api/maps/:mapId/kit-feedback", async (request, response) => {
         const log=safeContext?await insertResearchEventBestEffort(client,safeContext.sessionId,"LEARNER",{schemaVersion:6,eventType:"FEEDBACK_CHECK",targetType:"FEEDBACK",targetId:mapId,mapId,stageId:safeContext.stageId,outcome:"REJECTED",reasonCode:"VALIDATION",clientTimeQuality:"NOT_APPLICABLE",beforeQuality:"NOT_APPLICABLE",afterQuality:"NOT_APPLICABLE"}):{logSaved:false};
         return {kind:"kit_required" as const,logSaved:log.logSaved};
       }
-      const result = await readKitBuildFeedbackWithSignature(client, mapId);
+      const includeLinkResults = principal.role === "learner" &&
+        owner.protocolKey === "SBKB_INTEGRATION_V1" && owner.mapStatus === "DRAFT" &&
+        (await client.query(
+          `SELECT 1 FROM experiment_run_sessions p
+           JOIN experiment_run_catalog x ON x.run_id = p.run_id
+           WHERE p.session_id = $1 AND x.kb_link_feedback_mode = 'link_colors_v1'`,
+          [owner.sessionId],
+        )).rowCount === 1;
+      const result = await readKitBuildFeedbackWithSignature(client, mapId, includeLinkResults);
       if (!result) return { kind: "not_found" as const };
       let activityLogSaved: boolean | null = null;
       if (principal.role === "learner" && owner.sessionId && owner.stageId && owner.protocolKey &&

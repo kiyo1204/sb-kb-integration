@@ -70,15 +70,20 @@ function CreateRun() {
     [name, setName] = useState(""),
     [versionId, setVersionId] = useState(""),
     [planned, setPlanned] = useState("");
+  const [linkColors, setLinkColors] = useState(false);
+  const [linkColorsAvailable, setLinkColorsAvailable] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>()),
     submitted = useRef(false);
   useEffect(() => {
     let mounted = true;
-    request<{ versions: Completed[] }>("/material-versions")
+    request<{ versions: Completed[]; kbLinkColorsAvailable?: boolean }>("/material-versions")
       .then((d) => {
-        if (mounted) setMaterials(d.versions);
+        if (mounted) {
+          setMaterials(d.versions);
+          setLinkColorsAvailable(d.kbLinkColorsAvailable === true);
+        }
       })
       .catch(() => {
         if (mounted)
@@ -117,6 +122,7 @@ function CreateRun() {
         name: name.trim(),
         catalogVersionId: versionId,
         plannedParticipants: count,
+        ...(linkColors ? { kbLinkFeedbackMode: "link_colors_v1" } : {}),
       },
       signature = JSON.stringify(body);
     try {
@@ -220,6 +226,18 @@ function CreateRun() {
                 <p role="alert" className="session-error">
                   非負の整数を入力してください。保存形式は32bit整数（0〜2,147,483,647）です。参加者登録の上限ではありません。
                 </p>
+              )}
+              {linkColorsAvailable && (
+                <label htmlFor="run-link-feedback">
+                  <input
+                    id="run-link-feedback"
+                    type="checkbox"
+                    checked={linkColors}
+                    disabled={busy}
+                    onChange={(e) => setLinkColors(e.target.checked)}
+                  />
+                  Kit-Buildの一時提出後にリンク別の判定色を表示する（作成時に固定）
+                </label>
               )}
               <button
                 className="session-primary-button run-submit"

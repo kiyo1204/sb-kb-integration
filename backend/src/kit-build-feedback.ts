@@ -10,6 +10,7 @@ type KitBuildFeedback = {
   concepts: { matched: number; total: number };
   relations: { matched: number; total: number };
   message: string;
+  linkResults?: ReturnType<typeof compareKitBuild>["linkResults"];
 };
 
 export type KitBuildFeedbackWithSignature = KitBuildFeedback & {
@@ -19,6 +20,7 @@ export type KitBuildFeedbackWithSignature = KitBuildFeedback & {
 export async function readKitBuildFeedback(
   client: PoolClient,
   mapId: string,
+  includeLinkResults = false,
 ): Promise<KitBuildFeedback | null> {
   // Load both graphs and their assignments from one statement snapshot.
   const result = await client.query<KitBuildComparisonInput>(
@@ -87,6 +89,7 @@ export async function readKitBuildFeedback(
     relations,
     conceptsMatch,
     relationsMatch,
+    linkResults,
   } = compareKitBuild(input);
   const issues: string[] = [];
   if (!conceptsMatch) issues.push("概念部品の配置を見直してください。");
@@ -97,6 +100,7 @@ export async function readKitBuildFeedback(
     matched,
     concepts,
     relations,
+    ...(includeLinkResults && configurationComplete ? { linkResults } : {}),
     message: !configurationComplete
       ? "このKitはGoal Map全体を含んでいません。研究者に確認してください。"
       : matched
@@ -153,8 +157,9 @@ export async function readKitBuildMapSignature(
 export async function readKitBuildFeedbackWithSignature(
   client: PoolClient,
   mapId: string,
+  includeLinkResults = false,
 ): Promise<KitBuildFeedbackWithSignature | null> {
-  const feedback = await readKitBuildFeedback(client, mapId);
+  const feedback = await readKitBuildFeedback(client, mapId, includeLinkResults);
   if (!feedback) return null;
   const mapSignature = await readKitBuildMapSignature(client, mapId);
   return mapSignature === null ? null : { ...feedback, mapSignature };
