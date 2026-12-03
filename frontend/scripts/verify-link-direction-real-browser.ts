@@ -26,6 +26,9 @@ try {
     viewport: { width: 1440, height: 900 },
   });
   page.setDefaultTimeout(15000);
+  const editor = page.locator(".map-editor-canvas-column > .concept-canvas-section");
+  const editorCanvas = editor.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)");
+  const editorZoom = editor.locator(":scope > .concept-canvas-view-controls");
   await page.addInitScript(
     (t) => sessionStorage.setItem("stage1-access-token", t),
     code,
@@ -121,7 +124,7 @@ try {
       assert.equal(claim.ownership, "OWNED");
       assert.equal(claim.clientId, approvedClientId, "same-tab client must be reused");
     }
-    await page.locator(".concept-canvas").waitFor();
+    await editorCanvas.waitFor();
   }
   async function add() {
     await page.getByRole("button", { name: "＋ リンク", exact: true }).click();
@@ -131,9 +134,9 @@ try {
     await page.getByRole("button", { name: "接続を開始", exact: true }).click();
   }
   async function drag(selector: string, id: string) {
-    await page.locator(".concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
+    await editorZoom.getByRole("button", { name: "全体表示", exact: true }).click();
     const handle = page.locator(selector),
-      target = page.locator(`[data-concept-id="${id}"]`);
+      target = editorCanvas.locator(`[data-concept-id="${id}"]`);
     await handle.scrollIntoViewIfNeeded();
     const h = await handle.boundingBox();
     assert.ok(h);
@@ -281,7 +284,7 @@ try {
     "created link retains its endpoints and label after reload",
   );
   async function moveReconnectLabel(deltaX: number, deltaY: number) {
-    await page.locator(".concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
+    await editorZoom.getByRole("button", { name: "全体表示", exact: true }).click();
     const connector = page.locator(saved + ".is-reconnecting"),
       label = connector.locator(".link-connector-label");
     const before = await connector.evaluate((el) => ({
@@ -373,6 +376,10 @@ try {
   assert.equal(mutations.length, 2);
   const fullMap = await page.request.get(base + `/api/maps/${mapId}`, { headers: learnerHeaders });
   const originalMap = await fullMap.json();
+  if (originalMap.type === "INTEGRATION") {
+    await editor.locator(".integration-reference-maps .concept-canvas.is-read-only").first().waitFor();
+    await editorCanvas.waitFor();
+  }
   if (originalMap.type === "PRIOR" || originalMap.type === "INTEGRATION") {
     const original = originalMap.links.find((l: { id: string }) => l.id === link.id);
     await page.locator(saved + " .link-connector-label").dblclick();
