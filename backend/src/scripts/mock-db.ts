@@ -54,6 +54,7 @@ export function parse(args: string[]) {
       "verify-v3-stream",
       "verify-v3-lease",
       "verify-receipt-lookup",
+      "report-kb-skips",
       "safety",
       "suite",
       "scale",
@@ -409,13 +410,19 @@ export async function main(args: string[]) {
       await c.query(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
       );
-      console.log(
-        JSON.stringify(
-          { ...(await snapshot(c, manifest)), mode: "DRY_RUN" },
-          null,
-          2,
-        ),
-      );
+      if (action === "report-kb-skips") {
+        const result = await c.query(
+          `SELECT kb.session_id AS "sessionId", k.stage_id AS "stageId",
+                  k.skipped_at AS "skippedAt", k.actor_type AS "actorType",
+                  EXISTS (SELECT 1 FROM maps m WHERE m.session_stage_id=kb.id
+                          AND m.status='SUBMITTED') AS "kitBuildSubmitted"
+           FROM experiment_rehearsal_kb_skips k JOIN session_stages kb ON kb.id=k.stage_id
+           ORDER BY k.skipped_at, k.stage_id`,
+        );
+        console.log(JSON.stringify({ syntheticOnly: true, count: result.rowCount, skips: result.rows }, null, 2));
+      } else {
+        console.log(JSON.stringify({ ...(await snapshot(c, manifest)), mode: "DRY_RUN" }, null, 2));
+      }
       await c.query("ROLLBACK");
     }
   } catch (e) {

@@ -7533,7 +7533,7 @@ export function ConceptCanvas({
 function SubmittedMapReference({ sessionId, mapType }: { sessionId: string; mapType: "PRIOR" | "KB" }) {
   const name = mapType === "PRIOR" ? "Scratch-Build" : "Kit-Build";
   const route = mapType === "PRIOR" ? "integration-prior-reference" : "integration-kb-reference";
-  const [reference, setReference] = useState<HistoricalMapSnapshot | "unavailable" | "error" | null>(null);
+  const [reference, setReference] = useState<HistoricalMapSnapshot | "unavailable" | "skipped" | "error" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -7543,7 +7543,10 @@ function SubmittedMapReference({ sessionId, mapType }: { sessionId: string; mapT
           { signal: controller.signal },
         );
         if (response.status === 404) {
-          if (!controller.signal.aborted) setReference("unavailable");
+          const reason = await response.json().catch(() => null);
+          if (!controller.signal.aborted) setReference(
+            mapType === "KB" && reason?.error === "integration_kb_reference_skipped" ? "skipped" : "unavailable",
+          );
           return;
         }
         if (!response.ok) throw new Error("Map reference fetch failed");
@@ -7562,6 +7565,7 @@ function SubmittedMapReference({ sessionId, mapType }: { sessionId: string; mapT
   }, [sessionId, mapType, route]);
 
   if (reference === null) return <p role="status">{name}マップを読み込んでいます…</p>;
+  if (reference === "skipped") return <p role="status">Kit-Buildをスキップしたため、参照マップはありません。</p>;
   if (reference === "unavailable") return <p role="status">参照できる提出済み{name}マップがありません。</p>;
   if (reference === "error") return <p role="alert">{name}マップを取得できませんでした。接続を確認してください。</p>;
   return <ReadOnlyMapSnapshot snapshot={reference} title={`本人が提出した${name}マップ`} allowZoom />;

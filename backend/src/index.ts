@@ -4,7 +4,7 @@ import {registerExperimentResearchRoutes} from "./experiment-research.js";
 import {readKitBuildFeedbackWithSignature,readKitBuildMapSignature,type KitBuildFeedbackWithSignature} from "./kit-build-feedback.js";
 import {registerR05Routes} from "./r05-routes.js";
 import { ParticipantAccessError } from "./experiment-participant-access.js";
-import { initializeExperimentPreview, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
+import { initializeExperimentPreview, canRequestRehearsalKbSkip, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
 import { registerMaterialCatalogRoutes } from "./material-catalog-routes.js";
 import { registerExperimentRunRoutes } from "./experiment-run-routes.js";
 import { registerExperimentParticipantRoutes } from "./experiment-participant-routes.js";
@@ -2312,6 +2312,23 @@ app.get(
   },
 );
 
+const rehearsalKbSkipReady = `
+  SELECT 1 FROM session_stages kb
+    JOIN sessions s ON s.id=kb.session_id
+    JOIN experiment_run_sessions rs ON rs.session_id=s.id
+    JOIN experiment_runs r ON r.id=rs.run_id
+    JOIN experiment_material_versions v ON v.id=r.material_version_id AND v.kit_id=s.research_kit_definition_id
+  WHERE kb.id=$1 AND s.id=$2 AND s.protocol_key='SBKB_INTEGRATION_V1'
+    AND s.status='IN_PROGRESS' AND r.state='RUNNING' AND kb.stage_type='KB_MAP'
+    AND kb.status='PENDING' AND kb.started_at IS NULL
+    AND kb.id=(SELECT id FROM session_stages WHERE session_id=s.id AND status<>'COMPLETED' ORDER BY order_index LIMIT 1)
+    AND NOT EXISTS (SELECT 1 FROM maps WHERE session_stage_id=kb.id)
+    AND EXISTS (
+      SELECT 1 FROM session_stages sb JOIN maps m ON m.session_stage_id=sb.id
+      WHERE sb.session_id=s.id AND sb.stage_type='PRIOR_MAP' AND sb.status='COMPLETED'
+        AND m.type='PRIOR' AND m.status='SUBMITTED'
+    )`;
+
 app.get("/api/sessions/:sessionId/flow", async (request, response) => {
   const { sessionId } = request.params;
   if (!uuidPattern.test(sessionId)) {
@@ -2339,7 +2356,16 @@ app.get("/api/sessions/:sessionId/flow", async (request, response) => {
           nextStage: flow.nextStage && learnerStage(flow.nextStage, mapState.visibleMapId),
         }
       : flow;
-    return response.json({ ...visibleFlow, currentMapSubmitted: mapState.integrationSubmitted, currentIntegrationMapExists: mapState.integrationExists, currentMapAutoSubmittedAt: mapState.integrationAutoSubmittedAt, serverNow: clock.rows[0]!.now });
+    const actor = principalOf(response);
+    const skipCapability = actor.role === "learner" && actor.experiment &&
+      actor.sessionId === sessionId && flow.currentStage?.stageType === "KB_MAP" &&
+      canRequestRehearsalKbSkip(sessionId) &&
+      Boolean((await pool.query(rehearsalKbSkipReady, [flow.currentStage.id, sessionId])).rowCount);
+    const skipped = flow.session.protocolKey === "SBKB_INTEGRATION_V1" && Boolean((await pool.query(
+      `SELECT 1 FROM experiment_rehearsal_kb_skips k JOIN session_stages st ON st.id=k.stage_id WHERE st.session_id=$1`,
+      [sessionId],
+    )).rowCount);
+    return response.json({ ...visibleFlow, canSkipKitBuild: Boolean(skipCapability), kitBuildSkipped: skipped, currentMapSubmitted: mapState.integrationSubmitted, currentIntegrationMapExists: mapState.integrationExists, currentMapAutoSubmittedAt: mapState.integrationAutoSubmittedAt, serverNow: clock.rows[0]!.now });
   } catch (error) {
     if(error instanceof ParticipantAccessError)return response.status(error.status).json({error:error.code});
     console.error("Failed to fetch Session flow", safeServerErrorCode(error));
@@ -2379,10 +2405,12 @@ const integrationMapReference = (mapType: "PRIOR" | "KB") => async (request: Req
          JOIN session_stages kb_stage ON kb_stage.session_id = s.id
            AND kb_stage.stage_type::text = CASE WHEN $2::text = 'KB' THEN 'KB_MAP' ELSE 'PRIOR_MAP' END
            AND kb_stage.status = 'COMPLETED'
-         JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type::text = $2::text
+         LEFT JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type::text = $2::text
            AND kb.status = 'SUBMITTED'
            AND ($2::text = 'PRIOR' OR kb.kit_definition_id = integration.kit_definition_id)
+         LEFT JOIN experiment_rehearsal_kb_skips skip ON skip.stage_id=kb_stage.id AND $2::text='KB'
          WHERE s.id = $1::uuid AND s.status = 'IN_PROGRESS'
+           AND (kb.id IS NOT NULL OR skip.stage_id IS NOT NULL)
            AND (s.protocol_key IN ('STAGE1_4','STAGE1_5','SBKB_INTEGRATION_V1')
              OR (s.protocol_key = 'STAGE1_6' AND s.study_group = 'EXPERIMENTAL'))
            AND target.id = (SELECT id FROM session_stages WHERE session_id = s.id
@@ -2393,6 +2421,9 @@ const integrationMapReference = (mapType: "PRIOR" | "KB") => async (request: Req
       );
       if (result.rows.length !== 1) {
         return response.status(404).json({ error: mapType === "KB" ? "integration_kb_reference_unavailable" : "integration_prior_reference_unavailable" });
+      }
+      if (result.rows[0].mapId === null) {
+        return response.status(404).json({ error: "integration_kb_reference_skipped" });
       }
       return response.json(result.rows[0]);
     });
@@ -2499,6 +2530,51 @@ app.post("/api/sessions/:sessionId/start", async (request, response) => {
       error: "session_start_failed",
       message: "Sessionを開始できませんでした。",
     });
+  }
+});
+
+app.post("/api/session-stages/:stageId/skip-rehearsal-kb", async (request, response) => {
+  const { stageId } = request.params;
+  const actor = principalOf(response);
+  if (actor.role !== "learner" || !actor.experiment || !uuidPattern.test(stageId)) {
+    return response.status(404).json({ error: "not_found" });
+  }
+  const requestKey: unknown = request.body?.requestKey;
+  if (!request.body || Object.keys(request.body).length !== 1 ||
+      typeof requestKey !== "string" || !uuidPattern.test(requestKey)) {
+    return response.status(400).json({ error: "invalid_request" });
+  }
+  try {
+    const result = await withTransaction(async (client) => {
+      const stage = await lockSessionStageProgress(client, stageId);
+      if (!stage || stage.sessionId !== actor.sessionId || stage.stageType !== "KB_MAP") return "not_found";
+      // The transaction already holds the current-device and running-experiment locks.
+      const saved = await client.query(
+        "SELECT 1 FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [stage.id],
+      );
+      if (saved.rowCount) return "skipped";
+      if (!canRequestRehearsalKbSkip(stage.sessionId)) return "not_found";
+      if (!(await client.query(rehearsalKbSkipReady, [stage.id, stage.sessionId])).rowCount) return "conflict";
+
+      const inserted = await client.query(
+        `INSERT INTO experiment_rehearsal_kb_skips (stage_id, request_key)
+         VALUES ($1, $2) ON CONFLICT (request_key) DO NOTHING RETURNING stage_id`, [stage.id, requestKey],
+      );
+      if (inserted.rowCount !== 1) return "conflict";
+      const updated = await client.query(
+        `UPDATE session_stages st SET status='COMPLETED', started_at=k.skipped_at, completed_at=k.skipped_at
+         FROM experiment_rehearsal_kb_skips k WHERE st.id=$1 AND k.stage_id=st.id AND st.status='PENDING'`, [stage.id],
+      );
+      if (updated.rowCount !== 1) throw new Error("rehearsal_skip_progress_mismatch");
+      return "skipped";
+    });
+    if (result === "not_found") return response.status(404).json({ error: "not_found" });
+    if (result === "conflict") return response.status(409).json({ error: "rehearsal_skip_unavailable" });
+    return response.json({ kitBuildSkipped: true });
+  } catch (error) {
+    if (error instanceof ParticipantAccessError) return response.status(error.status).json({ error: error.code });
+    console.error("Failed to skip rehearsal Kit-Build", safeServerErrorCode(error));
+    return response.status(500).json({ error: "rehearsal_skip_failed" });
   }
 });
 
@@ -3178,21 +3254,25 @@ app.post(["/api/maps/:priorMapId/integration", "/api/session-stages/:stageId/int
   const stageId = typeof request.params.stageId === "string" ? request.params.stageId : null;
   let sessionStageId: string | null = null;
   let sourceKitId: string | null = null;
+  let skippedSourceKit = false;
 
   if (stageId) {
     if (!uuidPattern.test(stageId) || hasUnexpectedEmptyBody(request.body)) {
       return response.status(404).json({ error: "not_found" });
     }
     try {
-      const sources = await pool.query<{ priorId: string; kitId: string }>(
-        `SELECT prior.id AS "priorId", kb.kit_definition_id AS "kitId"
+      const sources = await pool.query<{ priorId: string; kitId: string; skipped: boolean }>(
+        `SELECT prior.id AS "priorId", coalesce(kb.kit_definition_id, s.research_kit_definition_id) AS "kitId",
+           skip.stage_id IS NOT NULL AS skipped
          FROM session_stages target
          JOIN sessions s ON s.id = target.session_id
          JOIN session_stages prior_stage ON prior_stage.session_id = s.id AND prior_stage.stage_type = 'PRIOR_MAP' AND prior_stage.status = 'COMPLETED'
          JOIN maps prior ON prior.session_stage_id = prior_stage.id AND prior.type = 'PRIOR' AND prior.status = 'SUBMITTED'
          JOIN session_stages kb_stage ON kb_stage.session_id = s.id AND kb_stage.stage_type = 'KB_MAP' AND kb_stage.status = 'COMPLETED'
-         JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type = 'KB' AND kb.status = 'SUBMITTED' AND kb.kit_definition_id IS NOT NULL
-         WHERE target.id = $1::uuid AND target.stage_type = 'INTEGRATION_MAP'
+         LEFT JOIN maps kb ON kb.session_stage_id = kb_stage.id AND kb.type = 'KB' AND kb.status = 'SUBMITTED' AND kb.kit_definition_id IS NOT NULL
+         LEFT JOIN experiment_rehearsal_kb_skips skip ON skip.stage_id=kb_stage.id
+         WHERE (kb.id IS NOT NULL OR (skip.stage_id IS NOT NULL AND s.research_kit_definition_id IS NOT NULL))
+           AND target.id = $1::uuid AND target.stage_type = 'INTEGRATION_MAP'
            AND target.status = 'IN_PROGRESS' AND s.status = 'IN_PROGRESS'
            AND (s.protocol_key IN ('STAGE1_4','STAGE1_5','SBKB_INTEGRATION_V1') OR (s.protocol_key = 'STAGE1_6' AND s.study_group = 'EXPERIMENTAL'))
            AND target.id = (SELECT id FROM session_stages WHERE session_id = s.id AND status <> 'COMPLETED' ORDER BY order_index LIMIT 1)`,
@@ -3202,6 +3282,7 @@ app.post(["/api/maps/:priorMapId/integration", "/api/session-stages/:stageId/int
       if (!source) return response.status(404).json({ error: "not_found" });
       priorMapId = source.priorId;
       sourceKitId = source.kitId;
+      skippedSourceKit = source.skipped;
       sessionStageId = stageId;
     } catch (error) {
       console.error("Failed to resolve Integration sources", safeServerErrorCode(error));
@@ -3348,6 +3429,13 @@ app.post(["/api/maps/:priorMapId/integration", "/api/session-stages/:stageId/int
           return { kind: "prior_map_not_submitted" };
         }
 
+        if (skippedSourceKit && !(await client.query(
+          `SELECT 1 FROM experiment_rehearsal_kb_skips k JOIN session_stages kb ON kb.id=k.stage_id
+           JOIN sessions s ON s.id=kb.session_id WHERE kb.session_id=$1 AND kb.stage_type='KB_MAP'
+             AND kb.status='COMPLETED' AND s.research_kit_definition_id=$2`,
+          [integrationStageSessionId, sourceKitId],
+        )).rowCount) return { kind: "session_mismatch" };
+
         if (assignedIntegrationMapId !== null) {
           const assignedMap = await client.query<IntegrationMapRow>(
             `
@@ -3438,8 +3526,8 @@ app.post(["/api/maps/:priorMapId/integration", "/api/session-stages/:stageId/int
 
         const mapResult = await client.query<IntegrationMapRow>(
           `
-            INSERT INTO maps (type, status, based_on_map_id, session_stage_id)
-            VALUES ('INTEGRATION', 'DRAFT', $1::uuid, $2::uuid)
+            INSERT INTO maps (type, status, based_on_map_id, session_stage_id, kit_definition_id)
+            VALUES ('INTEGRATION', 'DRAFT', $1::uuid, $2::uuid, $3::uuid)
             RETURNING
               id,
               type,
@@ -3448,7 +3536,7 @@ app.post(["/api/maps/:priorMapId/integration", "/api/session-stages/:stageId/int
               session_stage_id AS "sessionStageId",
               submitted_at AS "submittedAt"
           `,
-          [resolvedPriorMapId, sessionStageId],
+          [resolvedPriorMapId, sessionStageId, skippedSourceKit ? sourceKitId : null],
         );
         const integrationMap = mapResult.rows[0];
         if (!integrationMap) {
