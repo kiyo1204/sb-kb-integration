@@ -558,29 +558,49 @@ async function assertNoHorizontalOverflow(page: Page, name: string, width: numbe
 
 async function assertReferenceMapFits(region: Locator, label: string) {
   await region.getByText("100%", { exact: true }).waitFor();
-  const bounds = await region.evaluate((section) => {
+  const bounds = await region.evaluate(async (section) => {
     const viewport = section.querySelector<HTMLElement>(".concept-canvas-viewport");
     const canvas = viewport?.querySelector<HTMLElement>(".concept-canvas");
     if (!viewport || !canvas) return null;
-    const frame = viewport.getBoundingClientRect();
-    const content = [canvas, ...canvas.querySelectorAll<HTMLElement>(".concept-node, .link-connector-label")]
-      .map((element) => {
-        const rect = element.getBoundingClientRect();
-        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-      });
-    return {
-      frame: { left: frame.left, right: frame.right, top: frame.top, bottom: frame.bottom },
-      content,
+    const probe = {
+      measure() {
+        const frame = viewport.getBoundingClientRect();
+        const elements = canvas.querySelectorAll(".concept-node, .link-connector-label, .concept-edge-path");
+        const content = [canvas, ...elements].map((element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            element: element.getAttribute("class"),
+            width: rect.width,
+            height: rect.height,
+            left: frame.left - rect.left,
+            right: rect.right - frame.right,
+            top: frame.top - rect.top,
+            bottom: rect.bottom - frame.bottom,
+          };
+        });
+        const overflow = content.filter(({ left, right, top, bottom }) =>
+          Math.max(left, right, top, bottom) > 2,
+        );
+        return {
+          parts: elements.length,
+          overflow,
+          zoom: getComputedStyle(canvas).zoom,
+          frame: { width: frame.width, height: frame.height },
+        };
+      },
     };
+    // A viewport resize and the observer-driven fit can land in different frames.
+    let result = probe.measure();
+    const deadline = performance.now() + 1500;
+    while ((!result.parts || result.overflow.length) && performance.now() < deadline) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      result = probe.measure();
+    }
+    return result;
   });
-  assert.ok(bounds, `${label}: reference canvas is mounted`);
-  assert.ok(bounds.content.length > 1, `${label}: map nodes and labels are measured`);
-  for (const rect of bounds.content) {
-    assert.ok(rect.left >= bounds.frame.left - 2, `${label}: map content fits left edge`);
-    assert.ok(rect.right <= bounds.frame.right + 2, `${label}: map content fits right edge`);
-    assert.ok(rect.top >= bounds.frame.top - 2, `${label}: map content fits top edge`);
-    assert.ok(rect.bottom <= bounds.frame.bottom + 2, `${label}: map content fits bottom edge`);
-  }
+  assert.ok(bounds, label + ": reference canvas is mounted");
+  assert.ok(bounds.parts > 0, label + ": map content is measured");
+  assert.deepEqual(bounds.overflow, [], label + ": overflow at CSS zoom " + bounds.zoom + " in frame " + JSON.stringify(bounds.frame));
 }
 
 async function exerciseCanvasZoomControls(scope: Page | Locator) {
