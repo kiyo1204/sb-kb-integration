@@ -1,3 +1,4 @@
+import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId} from "./client-identity";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
@@ -414,6 +415,11 @@ type KitBuildFeedbackResult = {
   mapSignature: string;
 };
 
+type KitLinkColors = {
+  revision: number;
+  results: ReadonlyMap<string, boolean>;
+};
+
 type KitBuildFeedbackState = {
   result: KitBuildFeedbackResult;
   verifiedSignature: string | null;
@@ -572,6 +578,7 @@ export default function MapPage({
     useState(false);
   const [kitBuildFeedback, setKitBuildFeedback] =
     useState<KitBuildFeedbackState | null>(null);
+  const [kitLinkColors, setKitLinkColors] = useState<KitLinkColors | null>(null);
   const [kitFeedbackChecking, setKitFeedbackChecking] = useState(false);
   const [kitFeedbackDialog, setKitFeedbackDialog] =
     useState<KitFeedbackDialog | null>(null);
@@ -622,6 +629,18 @@ export default function MapPage({
     state.status === "success" && state.map.type === "KB"
       ? kitMapSignature(state.map)
       : null;
+  const [kitStructure, setKitStructure] = useState({
+    signature: kitFeedbackSignature,
+    revision: 0,
+  });
+  // Returning to a previous graph through Undo must not restore its old colors.
+  const kitStructureChanged = kitStructure.signature !== kitFeedbackSignature;
+  if (kitStructureChanged) {
+    setKitStructure({
+      signature: kitFeedbackSignature,
+      revision: kitStructure.revision + 1,
+    });
+  }
   const kitFeedbackFreshness: KitFeedbackFreshness =
     kitBuildFeedback &&
     (kitBuildFeedback.result.mapSignature !== kitFeedbackSignature ||
@@ -693,6 +712,7 @@ export default function MapPage({
     const requestId = ++kitFeedbackRequestRef.current;
     const context=captureObservationContext(state.map.sessionId??"",state.map.sessionProtocolKey==="SBKB_INTEGRATION_V1");
     const current=()=>requestId===kitFeedbackRequestRef.current&&isObservationContextCurrent(context);
+    setKitLinkColors(null);
     setKitFeedbackChecking(true);
     setKitFeedbackDialog({ status: "loading" });
     try {
@@ -731,6 +751,22 @@ export default function MapPage({
       ).catch(() => null);
       if (!current()) return;
       setKitBuildFeedback({ result, verifiedSignature, requestId });
+      if (
+        result.configurationComplete &&
+        result.mapSignature === kitFeedbackSignature &&
+        result.mapSignature === verifiedSignature
+      ) {
+        const conceptIds = new Set(state.map.concepts.map(({ id }) => id));
+        const linkIds = state.map.links
+          .filter(({ sourceConceptId, targetConceptId }) =>
+            conceptIds.has(sourceConceptId) && conceptIds.has(targetConceptId),
+          )
+          .map(({ id }) => id);
+        const results = readKitLinkResults(result, linkIds);
+        if (results) {
+          setKitLinkColors({ revision: kitStructure.revision, results });
+        }
+      }
       setKitFeedbackDialog({ status: "result", fromSubmission: false });
     } catch {
       if (current()) {
@@ -956,6 +992,7 @@ export default function MapPage({
     }
 
     const submissionFeedbackRequestId = ++kitFeedbackRequestRef.current;
+    setKitLinkColors(null);
     setKitFeedbackChecking(false);
     setSubmitting(true);
     setSubmitFeedback({ type: "saving", message: `${mapLabel}を提出中…` });
@@ -2669,6 +2706,17 @@ export default function MapPage({
         saveStatus={mapEditorSaveStatus}
         submitFeedback={submitFeedback}
         kitBuildFeedback={isKBMap ? kitBuildFeedback : null}
+        kitLinkResults={
+          isLearner && isKBMap &&
+          state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
+          state.map.sessionStageStatus === "IN_PROGRESS" &&
+          state.map.status === "DRAFT" &&
+          !kitStructureChanged &&
+          kitFeedbackFreshness === "current" &&
+          kitLinkColors?.revision === kitStructure.revision
+            ? kitLinkColors.results
+            : undefined
+        }
         kitFeedbackFreshness={kitFeedbackFreshness}
         kitFeedbackChecking={kitFeedbackChecking}
         kitFeedbackDialog={kitFeedbackDialog}
@@ -3098,6 +3146,7 @@ function MapEditorShell({
   saveStatus,
   submitFeedback,
   kitBuildFeedback,
+  kitLinkResults,
   kitFeedbackFreshness,
   kitFeedbackChecking,
   kitFeedbackDialog,
@@ -3143,6 +3192,7 @@ function MapEditorShell({
   submitFeedback:
     { type: "success" | "error" | "saving"; message: string } | undefined;
   kitBuildFeedback: KitBuildFeedbackState | null;
+  kitLinkResults?: ReadonlyMap<string, boolean>;
   kitFeedbackFreshness: KitFeedbackFreshness;
   kitFeedbackChecking: boolean;
   kitFeedbackDialog: KitFeedbackDialog | null;
@@ -3273,6 +3323,13 @@ function MapEditorShell({
     (sameSavedLink(map.links.find(l => l.id === reconnectionDraft?.id), reconnectionDraft.original) ||
       (reconnectionDraft.saving && sameSavedLink(map.links.find(l => l.id === reconnectionDraft.id), { ...reconnectionDraft.original, sourceConceptId: reconnectionDraft.sourceConceptId ?? "", targetConceptId: reconnectionDraft.targetConceptId ?? "" })))
     ? reconnectionDraft : null;
+  const visibleKitLinkResults =
+    !readOnly && !kitFeedbackDialog && !kitFeedbackChecking &&
+    !validReconnection && !linkCreation && !isSaving &&
+    saveStatus === "saved" && positionFeedback?.type !== "error" &&
+    kitLinkResults?.size
+      ? kitLinkResults
+      : undefined;
   const hasIncompleteSbLink = map.type === "PRIOR" && isLearner &&
     (linkCreation !== null || (validReconnection !== null &&
       (!validReconnection.sourceConceptId || !validReconnection.targetConceptId)));
@@ -3994,6 +4051,7 @@ function MapEditorShell({
           </p>
         )}
       {!experimentLayout && feedbackControls}
+      {visibleKitLinkResults && <KitLinkFeedbackLegend />}
 
       {typeof supplementalContent === "function"
         ? supplementalContent(validReconnection !== null, isSaving || drawer.kind !== "closed" || linkCreation !== null)
@@ -4089,6 +4147,7 @@ function MapEditorShell({
             onDragStart={() => undefined}
             onPositionSave={onPositionSave}
             onLinkPositionSave={onLinkPositionSave}
+            practiceLinkResults={visibleKitLinkResults}
             reconnectionDraft={validReconnection}
             onReconnectionStart={reconnectionAllowed ? beginReconnection : undefined}
             onReconnectionUpdate={updateReconnection}
@@ -4440,6 +4499,16 @@ export function KitBuildFeedbackCheckButton({
     >
       {loading ? loadingLabel : label}
     </button>
+  );
+}
+
+export function KitLinkFeedbackLegend() {
+  return (
+    <p className="kit-practice-link-legend" aria-label="リンク判定の凡例">
+      <span className="is-match">✓ 一致（青）</span>
+      <span className="is-mismatch">! 不一致（赤）</span>
+      <span>紫の枠は選択中のリンクです。</span>
+    </p>
   );
 }
 

@@ -1256,6 +1256,8 @@ learnerFlow: try {
     await matchedDialog.locator(".kit-feedback-result-heading").getAttribute("class"),
     "kit-feedback-result-heading is-matched",
   );
+  const coloredLinks = page.locator(".link-connector-label[aria-description^=判定]");
+  assert.equal(await coloredLinks.count(), 0, "colors are hidden while the dialog is open");
   await page.screenshot({ path: join(dir, "kb-match.png"), fullPage: true });
   await matchedDialog.getByRole("button", { name: "閉じる", exact: true }).click();
   await matchedDialog.waitFor({ state: "hidden" });
@@ -1272,6 +1274,81 @@ learnerFlow: try {
     path: join(dir, "kb-confirmed.png"),
     fullPage: true,
   });
+  if (process.env.EXPERIMENT_BROWSER_LINK_COLORS === "1") {
+    await coloredLinks.first().waitFor();
+    assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：一致");
+    await page.getByLabel("リンク判定の凡例").waitFor();
+    const colorLabel = coloredLinks.first();
+    await colorLabel.scrollIntoViewIfNeeded();
+    const position = await colorLabel.boundingBox();
+    assert.ok(position);
+    const savedPosition = page.waitForResponse((response) =>
+      /\/api\/links\/[^/]+\/position$/.test(new URL(response.url()).pathname) &&
+      response.request().method() === "PATCH",
+    );
+    await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(position.x + position.width / 2 + 24, position.y + position.height / 2 + 20, { steps: 6 });
+    await page.mouse.up();
+    assert.ok((await savedPosition).ok(), "position was saved");
+    await coloredLinks.first().waitFor();
+
+    const feedbackPattern = "**/api/maps/*/kit-feedback";
+    let delayedCheckCaptured!: () => void;
+    const captured = new Promise<void>((resolve) => { delayedCheckCaptured = resolve; });
+    let releaseFeedback!: () => void;
+    const released = new Promise<void>((resolve) => { releaseFeedback = resolve; });
+    await page.route(feedbackPattern, async (route) => {
+      const response = await route.fetch();
+      delayedCheckCaptured();
+      await released;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.getByRole("button", { name: "一時提出", exact: true }).click();
+    await captured;
+    const priorLink = await page.evaluate(async (sessionId) => {
+      const { apiFetch } = await import("/src/auth-client.ts");
+      const flow = await (await apiFetch(`/api/sessions/${sessionId}/flow`)).json();
+      const map = await (await apiFetch(`/api/maps/${flow.currentStage.mapId}`)).json();
+      const { id, sourceConceptId, targetConceptId } = map.links[0];
+      const response = await apiFetch(`/api/links/${id}/reconnect`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ sourceConceptId: targetConceptId, targetConceptId: sourceConceptId }),
+      });
+      if (!response.ok) throw new Error("test link reversal failed: " + response.status);
+      return { id, sourceConceptId, targetConceptId };
+    }, sid).finally(releaseFeedback);
+    await matchedDialog.getByText("一致", { exact: true }).waitFor();
+    await matchedDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+    await matchedDialog.waitFor({ state: "hidden" });
+    assert.equal(await coloredLinks.count(), 0, "feedback obtained before the saved structural edit is stale");
+
+    await page.reload();
+    await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
+    await page.getByRole("button", { name: "一時提出", exact: true }).click();
+    await mismatchCloseButton.click();
+    assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：不一致");
+    await page.evaluate(async ({ id, sourceConceptId, targetConceptId }) => {
+      const { apiFetch } = await import("/src/auth-client.ts");
+      const response = await apiFetch(`/api/links/${id}/reconnect`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ sourceConceptId, targetConceptId }),
+      });
+      if (!response.ok) throw new Error("test link repair failed: " + response.status);
+    }, priorLink);
+    await page.reload();
+    await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
+    assert.equal(await coloredLinks.count(), 0, "colors are not restored on reload");
+    await page.getByRole("button", { name: "一時提出", exact: true }).click();
+    await matchedDialog.getByText("一致", { exact: true }).waitFor();
+    await matchedDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+    await coloredLinks.first().waitFor();
+    console.log("Kit-Build browser link colors: dialog, position, stale response, mismatch, reload and recheck PASS");
+  } else {
+    assert.equal(await coloredLinks.count(), 0, "summary-only feedback does not color links");
+  }
   const kbConceptIds = await page.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
   );
@@ -1334,6 +1411,9 @@ learnerFlow: try {
   console.log(
     "Experiment learner browser: PASS (real waiting/claim/conflict/start, transport faults separately, P01–P08, offline submit guard, palette mouse/Undo, neutral flow, no survey/feedback during integration)",
   );
+} catch (error) {
+  console.error("Experiment learner browser failed:", error);
+  throw error;
 } finally {
   for (const release of practiceGates) release();
   await Promise.allSettled([...practiceRouteTasks]);

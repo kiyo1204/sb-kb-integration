@@ -1,9 +1,11 @@
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
+import { readKitLinkResults } from "./kit-link-results";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ConceptCanvas,
   KitBuildFeedbackCheckButton,
   KitBuildFeedbackResultDisplay,
+  KitLinkFeedbackLegend,
   type MapLink,
   type PracticeReconnectionConnector,
   type PracticeReconnectionDraft,
@@ -674,20 +676,6 @@ function readKitPracticeResult(value: unknown): KitPracticeResult | null {
   return { matched: result.matched, concepts, relations };
 }
 
-function readPracticeLinkResults(payload: unknown, linkIds: readonly string[]) {
-  if (!payload || typeof payload !== "object" || !("linkResults" in payload) ||
-    !Array.isArray(payload.linkResults) || payload.linkResults.length !== linkIds.length) return null;
-  const expected = new Set(linkIds);
-  const results = new Map<string, boolean>();
-  for (const entry of payload.linkResults) {
-    if (!entry || typeof entry !== "object" || Object.keys(entry).length !== 2 ||
-      typeof entry.linkId !== "string" || typeof entry.matched !== "boolean" ||
-      !expected.delete(entry.linkId)) return null;
-    results.set(entry.linkId, entry.matched);
-  }
-  return results;
-}
-
 function kitPracticeStructure(progress: KitPracticeProgress) {
   return JSON.stringify([
     progress.placedConcepts.map(({ kitConceptItemId, concept }) =>
@@ -868,7 +856,7 @@ function KitPracticeCanvas({
       const next = readKitPracticeResult(payload);
       if (!next) throw new Error("判定結果を読み取れませんでした。もう一度お試しください。");
       if (requestId.current !== currentRequest || !active || kitPracticeStructure(valueRef.current) !== judgedStructure) return;
-      const details = readPracticeLinkResults(payload, body.links.map(({ id }) => id));
+      const details = readKitLinkResults(payload, body.links.map(({ id }) => id));
       let isCompleted = false;
       const saved = update((current) => {
         const isFullMismatch = allPartsPlaced && !next.matched &&
@@ -973,13 +961,7 @@ function KitPracticeCanvas({
         )}
 
         <p className="map-editor-operation-hint">キットから部品をキャンバスにドラッグして配置します。</p>
-        {linkResults && linkResults.size > 0 && (
-          <p className="kit-practice-link-legend" aria-label="リンク判定の凡例">
-            <span className="is-match">✓ 一致（青）</span>
-            <span className="is-mismatch">! 不一致（赤）</span>
-            <span>紫の枠は選択中のリンクです。</span>
-          </p>
-        )}
+        {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
         <div className={`map-editor-workspace${selectedLink ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
