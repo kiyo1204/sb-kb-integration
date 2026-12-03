@@ -4848,8 +4848,10 @@ export function ConceptCanvas({
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [canvasZoom,setCanvasZoom]=useState(1);
+  const [snapshotFitScale, setSnapshotFitScale] = useState(1);
   const arrowMarkerId = `concept-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [canvasViewportWidth, setCanvasViewportWidth] = useState(960);
+  const [canvasViewportHeight, setCanvasViewportHeight] = useState(560);
   const nodeElementsRef = useRef(new Map<string, HTMLElement>());
   const [nodeSizes, setNodeSizes] = useState(new Map<string, NodeSize>());
   const connectorElementsRef = useRef(new Map<string, HTMLElement>());
@@ -4932,9 +4934,13 @@ export function ConceptCanvas({
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.target === canvasViewportRef.current) {
-          const width = Math.max(960, Math.ceil(entry.contentRect.width));
+          const width = Math.ceil(entry.contentRect.width);
+          const height = Math.ceil(entry.contentRect.height);
           setCanvasViewportWidth((previous) =>
             previous === width ? previous : width,
+          );
+          setCanvasViewportHeight((previous) =>
+            previous === height ? previous : height,
           );
         }
       }
@@ -5015,8 +5021,9 @@ export function ConceptCanvas({
     }),
     ...temporaryConnectors.map((connector) => connector.position.x + 140),
     ...Array.from(
-      linkConnectorPositions.values(),
-      (position) => position.x + 140,
+      linkConnectorPositions,
+      ([id, position]) =>
+        position.x + Math.max(140, (connectorSizes.get(id)?.width ?? 190) / 2 + 32),
     ),
   );
 
@@ -5037,6 +5044,27 @@ export function ConceptCanvas({
       (position) => position.y + 100,
     ),
   );
+
+  useLayoutEffect(() => {
+    if (!readOnly || snapshotZoom === undefined) {
+      return;
+    }
+    const viewport = canvasViewportRef.current;
+    const width = viewport?.clientWidth ?? canvasViewportWidth;
+    const height = viewport?.clientHeight ?? canvasViewportHeight;
+    if (width <= 0 || height <= 0) return;
+    const fitScale = Math.min(1, width / canvasWidth, height / canvasHeight);
+    setSnapshotFitScale((current) =>
+      Math.abs(current - fitScale) < 0.001 ? current : fitScale,
+    );
+  }, [
+    canvasHeight,
+    canvasWidth,
+    canvasViewportHeight,
+    canvasViewportWidth,
+    readOnly,
+    snapshotZoom,
+  ]);
 
   const supportsKitPalette = mapType === "KB" || mapType === "INTEGRATION";
   const normalizedKitPartQuery = kitPartQuery.trim().toLowerCase();
@@ -6537,7 +6565,9 @@ export function ConceptCanvas({
           style={{
             width: `${canvasWidth}px`,
             height: `${canvasHeight}px`,
-            zoom: readOnly && snapshotZoom !== undefined ? snapshotZoom : canvasZoom,
+            zoom: readOnly && snapshotZoom !== undefined
+              ? snapshotFitScale * snapshotZoom
+              : canvasZoom,
           }}
           ref={canvasRef}
           onDragOver={handleCanvasDragOver}
@@ -7622,7 +7652,7 @@ export function ReadOnlyMapSnapshot({
           >
             −
           </button>
-        <span aria-live="polite">{Math.round(zoom * 100)}%</span>
+          <span aria-live="polite">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
             className="session-secondary-button"
@@ -7635,6 +7665,13 @@ export function ReadOnlyMapSnapshot({
             aria-label={`${title}を拡大`}
           >
             ＋
+          </button>
+          <button
+            type="button"
+            className="session-secondary-button"
+            onClick={() => setZoom(1)}
+          >
+            全体表示
           </button>
         </div>
       )}

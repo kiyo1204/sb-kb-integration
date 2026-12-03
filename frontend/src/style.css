@@ -3719,8 +3719,10 @@ button.link-connector-label:active {
 .map-history-preview h4 {
   margin: 0 0 10px;
 }
-.map-history-preview .concept-canvas-viewport {
+.map-history-preview.map-study-preview .concept-canvas-viewport {
+  height: min(560px, 50vh);
   max-height: 560px;
+  overflow: auto;
 }
 .map-history-preview .concept-canvas {
   width: max(960px, 100%);

@@ -556,6 +556,33 @@ async function assertNoHorizontalOverflow(page: Page, name: string, width: numbe
   );
 }
 
+async function assertReferenceMapFits(region: Locator, label: string) {
+  await region.getByText("100%", { exact: true }).waitFor();
+  const bounds = await region.evaluate((section) => {
+    const viewport = section.querySelector<HTMLElement>(".concept-canvas-viewport");
+    const canvas = viewport?.querySelector<HTMLElement>(".concept-canvas");
+    if (!viewport || !canvas) return null;
+    const frame = viewport.getBoundingClientRect();
+    const content = [canvas, ...canvas.querySelectorAll<HTMLElement>(".concept-node, .link-connector-label")]
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+    return {
+      frame: { left: frame.left, right: frame.right, top: frame.top, bottom: frame.bottom },
+      content,
+    };
+  });
+  assert.ok(bounds, `${label}: reference canvas is mounted`);
+  assert.ok(bounds.content.length > 1, `${label}: map nodes and labels are measured`);
+  for (const rect of bounds.content) {
+    assert.ok(rect.left >= bounds.frame.left - 2, `${label}: map content fits left edge`);
+    assert.ok(rect.right <= bounds.frame.right + 2, `${label}: map content fits right edge`);
+    assert.ok(rect.top >= bounds.frame.top - 2, `${label}: map content fits top edge`);
+    assert.ok(rect.bottom <= bounds.frame.bottom + 2, `${label}: map content fits bottom edge`);
+  }
+}
+
 async function exerciseCanvasZoomControls(scope: Page | Locator) {
   const controls = scope.locator(".concept-canvas-view-controls");
   assert.equal(await controls.count(), 1, "learner Canvas exposes one zoom control group");
@@ -1991,16 +2018,32 @@ try {
     const practiceReference = activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" });
     const sbReference = activeTutorialPanel.getByRole("region", { name: "本人のScratch-Build練習マップ" });
     await sbReference.waitFor();
+    await assertReferenceMapFits(sbReference, "practice Scratch-Build reference at 100%");
     assert.deepEqual(await readNodes(sbReference.locator(".concept-node")), sbSnapshot);
     const referenceSbLink = sbReference.locator(`.link-connector[data-connector-id="${sbLinkId}"]`);
     await referenceSbLink.waitFor({ state: "attached" });
     assert.equal(await referenceSbLink.locator(".link-connector-label").innerText(), "合成リンク");
     await practiceReference.waitFor();
+    await assertReferenceMapFits(practiceReference, "practice Kit-Build reference at 100%");
     const leftReference = await sbReference.boundingBox();
     const rightReference = await practiceReference.boundingBox();
     assert.ok(leftReference && rightReference);
     assert.ok(leftReference.x + leftReference.width <= rightReference.x);
     assert.ok(Math.abs(leftReference.y - rightReference.y) < 2);
+    await tutorialPage.setViewportSize({ width: 390, height: 844 });
+    await assertReferenceMapFits(sbReference, "stacked practice Scratch-Build reference at 100%");
+    await assertReferenceMapFits(practiceReference, "stacked practice Kit-Build reference at 100%");
+    const stackedSbReference = await sbReference.boundingBox();
+    const stackedKbReference = await practiceReference.boundingBox();
+    assert.ok(stackedSbReference && stackedKbReference);
+    assert.ok(stackedSbReference.y + stackedSbReference.height <= stackedKbReference.y);
+    await tutorialPage.setViewportSize({ width, height });
+    const referenceZoom = practiceReference.locator(".map-study-controls");
+    await referenceZoom.getByRole("button", { name: "本人のKit-Build練習マップを拡大" }).click();
+    await referenceZoom.getByText("110%", { exact: true }).waitFor();
+    await referenceZoom.getByRole("button", { name: "全体表示", exact: true }).click();
+    await referenceZoom.getByText("100%", { exact: true }).waitFor();
+    await assertReferenceMapFits(practiceReference, "practice Kit-Build reference after fit reset");
     const practiceRequiredLink = practiceReference.locator(`.link-connector[data-connector-id="${requiredLinkId}"]`);
     await practiceRequiredLink.waitFor();
     assert.deepEqual(await readKitLinkPosition(practiceRequiredLink), kitPositionAfterReconnect);
