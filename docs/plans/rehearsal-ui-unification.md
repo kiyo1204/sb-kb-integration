@@ -632,8 +632,21 @@ KBの任意追加、固定部品の名称変更・固定概念の削除、統合
 
 #### 操作時の設定と記録の確認
 
-- preview APIの起動環境で `STAGE1_REHEARSAL_KB_SKIP_SESSIONS` に、研究者が確認したセッションUUIDをカンマ区切りで設定する。公開ラベルやアクセスコードは指定しない。空欄で起動し直すと新規受付を停止する。停止後も、スキップ履歴・統合の再開・研究用出力の除外は専用テーブルを参照する。
-- 移行は `1791270000000_add_rehearsal_kb_skips.js`。運用環境への適用は別承認。模擬環境の検証記録は、既存の `NODE_ENV=development`、`STAGE1_MOCK_DATA=ONLY_SYNTHETIC` と専用manifestの条件で `npm run db:mock --prefix backend -- report-kb-skips --name <専用模擬DB名>` を実行する。記録の件数、セッション・活動UUID、時刻、実行者区分、Kit-Build提出の有無を読み取り専用で表示する。
+- 対象指定はサーバー起動時の `STAGE1_REHEARSAL_KB_SKIP_SESSIONS` で行い、研究者向け画面にスキップ許可を切り替えるUIはない。UUID以外（参加者ラベル、利用コード、ブラウザー側フラグ）は使わない。
+1. READMEの「隔離DBと実APIの検証」の既存手順で、新規の専用模擬DBを `create` → `migrate` → `seed` → `check` の順に準備する。既存Compose DB・実DB・既存研究データは使わない。DB作成・確認コマンドの前に `DATABASE_URL` が未設定であること、模擬DBのmanifest・loopback bind・ONLY_SYNTHETIC marker が一致することを確認する。
+2. 同じ隔離DBでAPIを `NODE_ENV=development`、`STAGE1_MOCK_DATA=ONLY_SYNTHETIC`、`STAGE1_EXPERIMENT_LEARNER_ENABLED=0`、`STAGE1_EXPERIMENT_LEARNER_PREVIEW=1`、許可リスト空の状態で `npm run db:mock --prefix backend -- serve --name <専用模擬DB名>` から起動する。研究者用コードも模擬環境だけの一時値を使う。preview APIはループバック上のDB名・DB内marker・nonceを起動時に検証し、通常のenabled運用には接続しない。この許可リストを通常Composeの`.env`や実環境へ設定しない。
+3. 研究者は検証用の実施で参加者Sessionを作成する。参加者一覧の対象行にある「保存Map・履歴・研究用出力」リンクの `/research/stage1/<Session UUID>/analysis` 部分からUUIDを取り、実施名・仮名ラベルと照合する。これはセッション識別子であり、参加者の利用コードではない。対象UUIDだけを許可するため、APIを停止してから環境値に設定し、同じ隔離DBでAPIを再起動する。形式不正UUIDやpreview以外のモードでUUIDを設定すると起動時に拒否される。
+4. 参加者はそのSessionの通常の利用コードで認証し、通常どおりScratch-Buildを開始・作成・提出する。次のKit-Buildが未開始で、Kit-Buildマップもない場合に限り、進行画面に「Kit-Buildをスキップ」が現れる。本人が確認ダイアログで確定すると、サーバーが本人・同一Session・現在の端末・実施中・Stage順・Scratch-Build提出・未開始KBを再検査し、スキップ記録とKB Stage進捗を1トランザクションで保存する。確認できた後は統合マップへ進み、通常の開始・締切・保存・提出を使う。右の参照欄は「スキップ済みのためKB参照なし」と示し、左のScratch-Build参照とキット一覧への切替は利用できる。KBの提出マップ・判定結果・通常完了イベントは生成しない。Stageの開始・完了時刻は同じスキップ時刻になるが、作業時間として扱わない。スキップSession全体は研究用出力から除外する。
+5. 新規受付を止めるときはAPIだけを停止し、`STAGE1_REHEARSAL_KB_SKIP_SESSIONS` を未設定または空にして、`PREVIEW=1` と `ENABLED=0` を維持したまま同じ隔離DBでAPIを再起動する。空リストの再起動後、新しい未スキップSessionにはボタンを表示せず、POSTも拒否する。preview自体を無効にすると参加者フロー全体も停止するため、スキップ受付停止とは分ける。
+6. 受付停止後、確定済みSessionは同じ有効な参加者認証・端末登録の規則で再開する。flowは許可リストではなく専用スキップ記録とStage進捗からKBスキップ状態を復元し、統合未開始なら統合を開始、開始済みなら保存済み統合マップを再開する。許可リストを再追加せず、記録・マップ・操作ログを削除／巻戻ししない。
+7. 合成データのスキップ記録は、通常の研究用出力ではなく専用の読み取り専用確認で照合する。対象模擬DB以外へ接続しないため、コマンドの前に `DATABASE_URL` を外し、`NODE_ENV=development` と `STAGE1_MOCK_DATA=ONLY_SYNTHETIC` を設定したうえで次を実行する。
+
+```powershell
+npm run db:mock --prefix backend -- report-kb-skips --name $mockName
+```
+
+出力の `syntheticOnly`、件数、Session UUID、KB Stage UUID、時刻、実行者区分、KB提出有無を確認する。このサブコマンドはmanifestと専用コンテナーを照合した後、repeatable-read/read-onlyトランザクションで読み取る。正式にスキップしたSession全体は研究用の個別・実施単位・イベント出力から除外されるが、マップと操作ログはDBに保持される。実施環境のmigration適用・配信切替は別承認であり、この手順には含めない。
+- migrationは `1791270000000_add_rehearsal_kb_skips.js`。終了後の停止・模擬DB片付けもREADMEと隔離DB手順に従い、manifest・container ID・用途を再照合する。`docker compose down -v` や研究環境DBのresetは行わない。
 
 #### 検証結果
 
