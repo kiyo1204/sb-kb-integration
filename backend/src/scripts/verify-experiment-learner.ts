@@ -1,3 +1,5 @@
+import { extractionQuery } from "../event-export-query.js";
+import { parseFilters } from "../event-export-contract.js";
 import {checkMapReadEndOrdering} from "./experiment-map-read-checks.js";
 import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -32,30 +34,44 @@ const port = (listener.address() as { port: number }).port;
 await new Promise<void>((r) => listener.close(() => r()));
 const readGateDir=await mkdtemp(join(tmpdir(),"sbkb-end-read-"));
 const enabledVerification = process.env.VERIFY_EXPERIMENT_ENABLED === "1";
-const base = "http://127.0.0.1:" + port,
-  server = spawn(process.execPath, ["--import",pathToFileURL(resolve("src/scripts/experiment-map-read-response-gate.js")).href,"dist/index.js"], {
+const base = "http://127.0.0.1:" + port;
+function spawnApi(skipSessions: string[] = []) {
+  return spawn(process.execPath, ["--import",pathToFileURL(resolve("src/scripts/experiment-map-read-response-gate.js")).href,"dist/index.js"], {
     env: {
       ...process.env,
       PORT: String(port),
       EXPERIMENT_READ_TEST_GATE_DIR: readGateDir,
       STAGE1_EXPERIMENT_LEARNER_PREVIEW: enabledVerification ? "0" : "1",
       STAGE1_EXPERIMENT_LEARNER_ENABLED: enabledVerification ? "1" : "0",
+      STAGE1_REHEARSAL_KB_SKIP_SESSIONS: skipSessions.join(","),
     },
     stdio: "ignore",
     windowsHide: true,
   });
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let ready = false;
-for (let i = 0; i < 150; i++) {
-  try {
-    if ((await fetch(base + "/api/health")).ok) {
-      ready = true;
-      break;
+let server = spawnApi();
+async function waitForApi() {
+  for (let i = 0; i < 150 && server.exitCode === null; i++) {
+    try {
+      if ((await fetch(base + "/api/health")).ok) return;
+    } catch {
+      // API process is starting.
     }
-  } catch {
-    /* API process is starting. */
+    await sleep(100);
   }
-  await sleep(100);
+  assert.fail("mock preview API ready");
+}
+async function stopApi() {
+  if (server.exitCode !== null || server.signalCode !== null) return;
+  const exited = once(server, "exit");
+  server.kill();
+  await exited;
+}
+async function restartApi(skipSessions: string[] = []) {
+  await stopApi();
+  server = spawnApi(skipSessions);
+  await waitForApi();
 }
 let auth = researcher,
   extra: Record<string, string> = {};
@@ -64,7 +80,7 @@ async function call(
   path: string,
   method = "GET",
   body?: unknown,
-  status = 200,
+  status: number | readonly number[] = 200,
   key: string = randomUUID(),
   token = auth,
 ) {
@@ -79,10 +95,9 @@ async function call(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await r.json().catch(() => null);
-  assert.equal(
-    r.status,
-    status,
-    method + " " + path + " " + (data?.error ?? ""),
+  const expected = typeof status === "number" ? [status] : status;
+  assert.ok(expected.includes(r.status),
+    `${method} ${path} returned ${r.status}, expected ${expected.join("/")}: ${data?.error ?? ""}`,
   );
   return { data, response: r };
 }
@@ -114,8 +129,137 @@ async function undo(id: string, action = "UNDO") {
     idempotencyKey: randomUUID(),
   });
 }
-try {
-  assert.ok(ready, "mock preview API ready");
+async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
+  async function fixtureRun(label: string) {
+    return (await research(root, "POST", {
+      name: "TEST ONLY " + label, catalogVersionId: materialVersionId, plannedParticipants: 0,
+    }, 201)).data.id as string;
+  }
+  async function fixtureParticipant(runId: string, label: string) {
+    return (await research(`${root}/${runId}/participants`, "POST", {
+      participantLabel: "TEST ONLY " + label,
+    }, 201)).data as { sessionId: string; issuedCode: string };
+  }
+  const skipRun = await fixtureRun("skip API");
+  const skipped = await fixtureParticipant(skipRun, "skipped");
+  const started = await fixtureParticipant(skipRun, "Kit-Build started");
+  const ordinary = await fixtureParticipant(skipRun, "not allowlisted");
+  const skipBrowserRun = process.env.RESEARCH_BROWSER_CHECKS === "1" ? await fixtureRun("skip browser") : null;
+  const skipBrowser = skipBrowserRun ? await fixtureParticipant(skipBrowserRun, "skip browser") : null;
+
+  await restartApi([skipped.sessionId, started.sessionId, ...(skipBrowser ? [skipBrowser.sessionId] : [])]);
+  await research(`${root}/${skipRun}/start`, "POST", {});
+  async function prepareScratch(participant: typeof skipped) {
+    await claim(participant.issuedCode);
+    const path = `/sessions/${participant.sessionId}/flow`;
+    const before = (await call(path)).data;
+    const stage = (type: string) => before.stages.find((entry: { stageType: string }) => entry.stageType === type).id as string;
+    await call(`/sessions/${participant.sessionId}/start`, "POST", {});
+    await call(`/session-stages/${stage("LESSON")}/start`, "POST", {});
+    await call(`/session-stages/${stage("LESSON")}/complete`, "POST", {});
+    await call(`/session-stages/${stage("PRIOR_MAP")}/start`, "POST", {});
+    const sb = (await call(`/session-stages/${stage("PRIOR_MAP")}/prior-map`, "POST", {}, 201)).data.id as string;
+    await call(`/maps/${sb}/submit`, "POST", {});
+    return { path, sb, kb: stage("KB_MAP"), integration: stage("INTEGRATION_MAP") };
+  }
+  const normal = await prepareScratch(ordinary);
+  assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
+  await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
+  const alreadyStarted = await prepareScratch(started);
+  await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
+  assert.equal((await call(alreadyStarted.path)).data.canSkipKitBuild, false);
+  await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
+  await call(`/session-stages/${alreadyStarted.kb}/complete`, "POST", {}, 409);
+  const target = await prepareScratch(skipped);
+  assert.equal((await call(target.path)).data.canSkipKitBuild, true);
+  await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
+  await assert.rejects(pool.query(
+    "INSERT INTO experiment_rehearsal_kb_skips (stage_id, request_key) VALUES ($1,$2)", [target.kb, randomUUID()],
+  ), /rehearsal_skip_progress_mismatch/);
+  await assert.rejects(pool.query(
+    "UPDATE session_stages SET status='COMPLETED', started_at=now(), completed_at=now() WHERE id=$1", [target.kb],
+  ), /experiment_stage_transition_invalid/);
+  const skip = `/session-stages/${target.kb}/skip-rehearsal-kb`;
+  const key = randomUUID();
+  await Promise.all([
+    call(skip, "POST", { requestKey: key }),
+    call(skip, "POST", { requestKey: key }),
+    call(skip, "POST", { requestKey: randomUUID() }),
+  ]);
+  if (skipBrowser) {
+    const child = spawn(process.execPath, [process.env.npm_execpath!, "run", "test:experiment-learner-browser"], {
+      cwd: "../frontend",
+      env: { ...process.env, API_BASE_URL: base, VERIFY_REHEARSAL_KB_SKIP_BROWSER: "1",
+        EXPERIMENT_BROWSER_TOKEN: skipBrowser.issuedCode, EXPERIMENT_BROWSER_SESSION: skipBrowser.sessionId,
+        EXPERIMENT_BROWSER_RUN: skipBrowserRun!,
+        EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString() },
+      stdio: "inherit", windowsHide: true,
+    });
+    assert.equal((await once(child, "exit"))[0], 0, "rehearsal skip browser");
+  }
+
+  await restartApi();
+  const resumed = (await call(target.path)).data;
+  assert.equal(resumed.kitBuildSkipped, true);
+  assert.equal(resumed.currentStage.id, target.integration);
+  await call(skip, "POST", { requestKey: key });
+  await call(`/session-stages/${target.integration}/start`, "POST", {});
+  const integrationPath = `/session-stages/${target.integration}/integration-map`;
+  const repeated = await Promise.all([
+    call(integrationPath, "POST", undefined, [200, 201]),
+    call(integrationPath, "POST", undefined, [200, 201]),
+  ]);
+  assert.equal(repeated.filter(({ response }) => response.status === 201).length, 1);
+  const created = repeated[0].data;
+  assert.ok(repeated.every(({ data }) => data.id === created.id));
+  assert.equal((await call(`/maps/${created.id}`)).data.kitDefinitionId, kitId);
+  const reference = `/sessions/${skipped.sessionId}/integration-`;
+  assert.equal((await call(reference + "prior-reference")).data.mapId, target.sb);
+  assert.equal((await call(reference + "kb-reference", "GET", undefined, 404)).data.error, "integration_kb_reference_skipped");
+  await call(`/maps/${created.id}/concepts`, "POST", {
+    label: "TEST ONLY after skip", positionX: 150, positionY: 150,
+  }, 201);
+  await call(`/maps/${created.id}/submit`, "POST", {});
+  await call(`/session-stages/${target.integration}/complete`, "POST", {});
+  assert.equal((await call(target.path)).data.session.status, "COMPLETED");
+  const counts = (await pool.query(
+    `SELECT
+       (SELECT count(*)::int FROM experiment_rehearsal_kb_skips WHERE stage_id=$1) AS skips,
+       (SELECT count(*)::int FROM maps WHERE session_stage_id=$1) AS kb_maps,
+       (SELECT count(*)::int FROM maps WHERE session_stage_id=$2 AND status='SUBMITTED') AS integrations,
+       (SELECT count(*)::int FROM research_events WHERE stage_id=$1) AS kb_events,
+       (SELECT count(*)::int FROM research_events WHERE session_id=$3) AS retained_events`,
+    [target.kb, target.integration, skipped.sessionId],
+  )).rows[0];
+  assert.deepEqual({ ...counts, retained_events: counts.retained_events > 0 },
+    { skips: 1, kb_maps: 0, integrations: 1, kb_events: 0, retained_events: true });
+  await research(`/research/sessions/${skipped.sessionId}/export`, "GET", undefined, 404);
+  const output = (await research(`${root}/${skipRun}/research.json`)).data;
+  assert.equal(output.sessions.length, 2);
+  assert.ok(output.sessions.every((entry: { session: { id: string } }) => entry.session.id !== skipped.sessionId));
+  const headers = { Authorization: "Bearer " + researcher };
+  const csv = await fetch(base + `/api${root}/${skipRun}/research.csv`, { headers });
+  assert.equal(csv.status, 200);
+  const csvText = await csv.text();
+  assert.ok(csvText.includes(ordinary.sessionId));
+  assert.ok(!csvText.includes(skipped.sessionId) && !csvText.includes(created.id));
+  const xlsx = await fetch(base + `/api${root}/${skipRun}/research.xlsx`, { headers });
+  assert.equal(xlsx.status, 200);
+  await assertPracticeLabelsAbsentFromWorkbook(Buffer.from(await xlsx.arrayBuffer()),
+    [skipped.sessionId, target.sb, created.id, "TEST ONLY after skip"]);
+  const filters = parseFilters({ sessionIds: [ordinary.sessionId, skipped.sessionId] });
+  assert.ok(filters);
+  const exportedEvents = await pool.query(extractionQuery(filters));
+  assert.ok(exportedEvents.rows.length > 0);
+  assert.ok(exportedEvents.rows.every((event) => event.session_id === ordinary.sessionId));
+  const record = (await pool.query(
+    "SELECT stage_id, skipped_at, actor_type FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [target.kb],
+  )).rows[0];
+  console.log(JSON.stringify({ check: "rehearsal-kb-skip", syntheticOnly: true, record, ...counts }));
+}
+
+learnerVerification: try {
+  await waitForApi();
   process.env.STAGE1_EXPERIMENT_LEARNER_PREVIEW = enabledVerification ? "0" : "1";
   process.env.STAGE1_EXPERIMENT_LEARNER_ENABLED = enabledVerification ? "1" : "0";
   await initializeExperimentPreview(pool);
@@ -231,6 +375,11 @@ try {
       expectedRevision: s.editRevision,
     })
   ).data;
+  if (process.env.VERIFY_REHEARSAL_KB_SKIP_ONLY === "1") {
+    assert.equal(enabledVerification, false, "skip checks require preview");
+    await verifyRehearsalKbSkip(mat.id, goal.kitDefinitionId);
+    break learnerVerification;
+  }
   if (enabledVerification)
     await checkExperimentWithdrawalRaces({
       pool, base, token: researcher, materialVersionId: mat.id,
@@ -951,6 +1100,10 @@ try {
 
   }
   await checkExperimentEnd(pool,base,run.id);
+
+  if (!enabledVerification && process.env.EXPERIMENT_RESEARCH_CHECKS !== "1") {
+    await verifyRehearsalKbSkip(mat.id, goal.kitDefinitionId);
+  }
   await writeFile(
     verificationReportPath("invariants").replace(
       /invariants\.json$/,
@@ -977,7 +1130,7 @@ try {
   );
   console.log(`Experiment learner API flow: PASS (synthetic DB, ${enabledVerification ? "enabled" : "preview"})`);
 } finally {
-  server.kill(); await once(server, "exit").catch(() => undefined);
+  await stopApi();
   await pool.end();
   await rm(readGateDir,{recursive:true,force:true});
 }

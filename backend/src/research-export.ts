@@ -149,7 +149,11 @@ export async function buildSessionRawExport(
             lesson_video_url AS "lessonVideoUrl",
             research_kit_definition_id AS "researchKitDefinitionId",
             study_group AS "studyGroup", group_activity_seconds AS "groupActivitySeconds"
-     FROM sessions WHERE id = $1::uuid`,
+     FROM sessions WHERE id = $1::uuid
+       AND NOT EXISTS (
+         SELECT 1 FROM session_stages kb JOIN experiment_rehearsal_kb_skips skip ON skip.stage_id=kb.id
+         WHERE kb.session_id=sessions.id
+       )`,
     [sessionId],
   );
   const session = sessionResult.rows[0];

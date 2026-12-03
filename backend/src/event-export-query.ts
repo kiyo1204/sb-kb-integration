@@ -15,7 +15,9 @@ import {
 
 export function extractionQuery(filters: ExportFilters) {
   const values: unknown[] = [],
-    where: string[] = [];
+    where: string[] = [
+      "NOT EXISTS (SELECT 1 FROM session_stages kb JOIN experiment_rehearsal_kb_skips skip ON skip.stage_id=kb.id WHERE kb.session_id=source.session_id)",
+    ];
   const list = (column: string, value: string[], cast = "text[]") => {
     if (value.length) {
       values.push(value);

@@ -12,6 +12,11 @@ import { isUuid } from "./delivery-reliability.js";
 // Capability does not replace per-run, credential or device authorization.
 export type ExperimentLearnerMode = "disabled" | "preview" | "enabled";
 let mode: ExperimentLearnerMode = "disabled";
+let rehearsalSkipSessions = new Set<string>();
+
+export function canRequestRehearsalKbSkip(sessionId: string) {
+  return mode === "preview" && rehearsalSkipSessions.has(sessionId.toLowerCase());
+}
 export const experimentLearnerMode = () => mode;
 export const experimentLearnerEnabled = () => mode !== "disabled";
 // Compatibility for existing isolated verification callers.
@@ -32,6 +37,12 @@ export const experimentAvailabilityMessage = () => mode === "preview"
 export async function initializeExperimentPreview(pool: Pool) {
   mode = "disabled";
   const requested = configuredExperimentLearnerMode(process.env);
+  const configuredSkips = process.env.STAGE1_REHEARSAL_KB_SKIP_SESSIONS?.trim();
+  const skipSessions = configuredSkips ? configuredSkips.split(",").map((id) => id.trim().toLowerCase()) : [];
+  if (skipSessions.some((id) => !isUuid(id)) || (skipSessions.length && requested !== "preview")) {
+    throw new Error("rehearsal_kb_skip_requires_preview_and_session_ids");
+  }
+  rehearsalSkipSessions = new Set(skipSessions);
   if (requested === "disabled") return;
   if (requested === "preview") {
     let url: URL;

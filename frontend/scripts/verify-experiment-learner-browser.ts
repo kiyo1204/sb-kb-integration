@@ -33,7 +33,7 @@ function tracePractice(testCase: string, phase: string, kind: string) {
   if (practiceTrace.length >= 40) return;
   practiceTrace.push({ case: testCase, phase, kind });
 }
-try {
+learnerFlow: try {
   const page = await browser.newPage({
     viewport: { width: 1366, height: 1200 },
   });
@@ -882,6 +882,26 @@ try {
   await page.context().setOffline(false);
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
+  const skip = page.getByRole("button", { name: "Kit-Buildをスキップ", exact: true });
+  if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
+    await skip.click();
+    await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
+    assert.equal(await skip.count(), 0);
+    await page.getByRole("button", { name: "開始する", exact: true }).click();
+    await page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" })
+      .locator(".concept-node").first().waitFor();
+    await page.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "キット一覧に戻る", exact: true }).click();
+    await page.locator(".kit-palette").waitFor();
+    await page.getByRole("button", { name: "最終提出", exact: true }).click();
+    await page.getByRole("button", { name: "次へ", exact: true }).click();
+    await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
+    console.log("Rehearsal Kit-Build skip browser: PASS (reload, references, palette, integration submission)");
+    break learnerFlow;
+  }
+  assert.equal(await skip.count(), 0);
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
     .getByRole("heading", { name: "Kit-Build", exact: true })
