@@ -4848,6 +4848,7 @@ export function ConceptCanvas({
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [canvasZoom,setCanvasZoom]=useState(1);
+  const usesSnapshotFit = readOnly && snapshotZoom !== undefined;
   const arrowMarkerId = `concept-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [canvasViewportWidth, setCanvasViewportWidth] = useState(960);
   const nodeElementsRef = useRef(new Map<string, HTMLElement>());
@@ -4932,7 +4933,7 @@ export function ConceptCanvas({
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.target === canvasViewportRef.current) {
-          const width = Math.max(960, Math.ceil(entry.contentRect.width));
+          const width = Math.ceil(entry.contentRect.width);
           setCanvasViewportWidth((previous) =>
             previous === width ? previous : width,
           );
@@ -5015,8 +5016,9 @@ export function ConceptCanvas({
     }),
     ...temporaryConnectors.map((connector) => connector.position.x + 140),
     ...Array.from(
-      linkConnectorPositions.values(),
-      (position) => position.x + 140,
+      linkConnectorPositions,
+      ([id, position]) =>
+        position.x + Math.max(140, (connectorSizes.get(id)?.width ?? 190) / 2 + 32),
     ),
   );
 
@@ -5037,6 +5039,67 @@ export function ConceptCanvas({
       (position) => position.y + 100,
     ),
   );
+
+  useLayoutEffect(() => {
+    const viewport = canvasViewportRef.current;
+    const canvas = canvasRef.current;
+    if (!readOnly || snapshotZoom === undefined || !viewport || !canvas) return;
+    const relativeZoom = snapshotZoom;
+
+    const fitReference = () => {
+      const frame = viewport.getBoundingClientRect();
+      const border = getComputedStyle(viewport);
+      // Zooming in may add scrollbars. The 100% baseline uses the full inner frame.
+      const width =
+        frame.width - parseFloat(border.borderLeftWidth) - parseFloat(border.borderRightWidth);
+      const height =
+        frame.height - parseFloat(border.borderTopWidth) - parseFloat(border.borderBottomWidth);
+      const canvasBounds = canvas.getBoundingClientRect();
+      if (width <= 0 || height <= 0 || canvasBounds.width <= 0) return;
+
+      // Labels without saved positions still contribute their rendered bounds.
+      const renderedScale = canvasBounds.width / canvasWidth;
+      let left = 0;
+      let top = 0;
+      let right = canvasWidth;
+      let bottom = canvasHeight;
+      for (const element of canvas.querySelectorAll(
+        ".concept-node, .link-connector, .concept-edge-path",
+      )) {
+        const bounds = element.getBoundingClientRect();
+        left = Math.min(left, (bounds.left - canvasBounds.left) / renderedScale);
+        top = Math.min(top, (bounds.top - canvasBounds.top) / renderedScale);
+        right = Math.max(right, (bounds.right - canvasBounds.left) / renderedScale);
+        bottom = Math.max(bottom, (bounds.bottom - canvasBounds.top) / renderedScale);
+      }
+      // Allow for fractional rounding and the edges of strokes and arrowheads.
+      const inset = 4;
+      const scale = Math.min(
+        1,
+        width / (right - left + 2 * inset),
+        height / (bottom - top + 2 * inset),
+      );
+      canvas.style.setProperty("--reference-fit-x", (inset - left) + "px");
+      canvas.style.setProperty("--reference-fit-y", (inset - top) + "px");
+      canvas.style.setProperty("--reference-fit-zoom", String(scale * relativeZoom));
+      if (relativeZoom === 1) viewport.scrollTo(0, 0);
+    };
+    fitReference();
+    // Apply the new scale before paint when the reference columns reflow.
+    const observer = new ResizeObserver(fitReference);
+    observer.observe(viewport, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [
+    canvasHeight,
+    canvasWidth,
+    concepts,
+    connectorSizes,
+    links,
+    nodeSizes,
+    positionState,
+    readOnly,
+    snapshotZoom,
+  ]);
 
   const supportsKitPalette = mapType === "KB" || mapType === "INTEGRATION";
   const normalizedKitPartQuery = kitPartQuery.trim().toLowerCase();
@@ -6537,7 +6600,9 @@ export function ConceptCanvas({
           style={{
             width: `${canvasWidth}px`,
             height: `${canvasHeight}px`,
-            zoom: readOnly && snapshotZoom !== undefined ? snapshotZoom : canvasZoom,
+            left: usesSnapshotFit ? "var(--reference-fit-x, 0px)" : undefined,
+            top: usesSnapshotFit ? "var(--reference-fit-y, 0px)" : undefined,
+            zoom: usesSnapshotFit ? "var(--reference-fit-zoom, 1)" : canvasZoom,
           }}
           ref={canvasRef}
           onDragOver={handleCanvasDragOver}
@@ -7622,7 +7687,7 @@ export function ReadOnlyMapSnapshot({
           >
             −
           </button>
-        <span aria-live="polite">{Math.round(zoom * 100)}%</span>
+          <span aria-live="polite">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
             className="session-secondary-button"
@@ -7635,6 +7700,13 @@ export function ReadOnlyMapSnapshot({
             aria-label={`${title}を拡大`}
           >
             ＋
+          </button>
+          <button
+            type="button"
+            className="session-secondary-button"
+            onClick={() => setZoom(1)}
+          >
+            全体表示
           </button>
         </div>
       )}

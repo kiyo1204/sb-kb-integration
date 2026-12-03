@@ -29,6 +29,52 @@ const deliveryRouteTasks = new Set<Promise<void>>();
 const practiceTrace: { case: string; phase: string; kind: string }[] = [];
 const practiceGates = new Set<() => void>();
 const practiceRouteTasks = new Set<Promise<void>>();
+async function assertReferenceMapFits(region: import("playwright").Locator, label: string) {
+  await region.getByText("100%", { exact: true }).waitFor();
+  const bounds = await region.evaluate(async (section) => {
+    const viewport = section.querySelector<HTMLElement>(".concept-canvas-viewport");
+    const canvas = viewport?.querySelector<HTMLElement>(".concept-canvas");
+    if (!viewport || !canvas) return null;
+    const probe = {
+      measure() {
+        const frame = viewport.getBoundingClientRect();
+        const elements = canvas.querySelectorAll(".concept-node, .link-connector-label, .concept-edge-path");
+        const content = [canvas, ...elements].map((element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            element: element.getAttribute("class"),
+            width: rect.width,
+            height: rect.height,
+            left: frame.left - rect.left,
+            right: rect.right - frame.right,
+            top: frame.top - rect.top,
+            bottom: rect.bottom - frame.bottom,
+          };
+        });
+        const overflow = content.filter(({ left, right, top, bottom }) =>
+          Math.max(left, right, top, bottom) > 2,
+        );
+        return {
+          parts: elements.length,
+          overflow,
+          zoom: getComputedStyle(canvas).zoom,
+          frame: { width: frame.width, height: frame.height },
+        };
+      },
+    };
+    // A viewport resize and the observer-driven fit can land in different frames.
+    let result = probe.measure();
+    const deadline = performance.now() + 1500;
+    while ((!result.parts || result.overflow.length) && performance.now() < deadline) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      result = probe.measure();
+    }
+    return result;
+  });
+  assert.ok(bounds, label + ": reference canvas is mounted");
+  assert.ok(bounds.parts > 0, label + ": map content is measured");
+  assert.deepEqual(bounds.overflow, [], label + ": overflow at CSS zoom " + bounds.zoom + " in frame " + JSON.stringify(bounds.frame));
+}
 function tracePractice(testCase: string, phase: string, kind: string) {
   if (practiceTrace.length >= 40) return;
   practiceTrace.push({ case: testCase, phase, kind });
@@ -1246,11 +1292,27 @@ learnerFlow: try {
   const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
   await sbReference.locator(".concept-node").first().waitFor();
   await kbReference.locator(".concept-node").first().waitFor();
+  await assertReferenceMapFits(sbReference, "production Scratch-Build reference at 100%");
+  await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
   const leftReference = await sbReference.boundingBox();
   const rightReference = await kbReference.boundingBox();
   assert.ok(leftReference && rightReference);
   assert.ok(leftReference.x + leftReference.width <= rightReference.x);
   assert.ok(Math.abs(leftReference.y - rightReference.y) < 2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertReferenceMapFits(sbReference, "stacked production Scratch-Build reference at 100%");
+  await assertReferenceMapFits(kbReference, "stacked production Kit-Build reference at 100%");
+  const stackedSbReference = await sbReference.boundingBox();
+  const stackedKbReference = await kbReference.boundingBox();
+  assert.ok(stackedSbReference && stackedKbReference);
+  assert.ok(stackedSbReference.y + stackedSbReference.height <= stackedKbReference.y);
+  await page.setViewportSize({ width: 1366, height: 1200 });
+  const referenceZoom = kbReference.locator(".map-study-controls");
+  await referenceZoom.getByRole("button", { name: "本人が提出したKit-Buildマップを拡大" }).click();
+  await referenceZoom.getByText("110%", { exact: true }).waitFor();
+  await referenceZoom.getByRole("button", { name: "全体表示", exact: true }).click();
+  await referenceZoom.getByText("100%", { exact: true }).waitFor();
+  await assertReferenceMapFits(kbReference, "production Kit-Build reference after fit reset");
   assert.deepEqual(await kbReference.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
   ), kbConceptIds);
