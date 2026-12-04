@@ -6603,12 +6603,12 @@ export function ConceptCanvas({
             ) : (
               pendingConnectors.map((connector) => (
                 <p key={connector.id}>
-                  「{connector.label}」：端A{" "}
+                  「{connector.label}」：
                   {connector.sourceConceptId
                     ? (conceptsById.get(connector.sourceConceptId)?.label ??
                       "接続済み")
                     : "未接続"}{" "}
-                  → 端B{" "}
+                  →{" "}
                   {connector.targetConceptId
                     ? (conceptsById.get(connector.targetConceptId)?.label ??
                       "接続済み")
@@ -6933,63 +6933,6 @@ export function ConceptCanvas({
                 aria-hidden="true"
               />
             )}
-            {!readOnly &&
-              connectionPreview?.kind === "saved" &&
-              edges
-                .filter((edge) => edge.id === connectionPreview.id)
-                .map((edge) => {
-              const geometry = geometryForEdge(edge);
-              if (!geometry) return null;
-                  const center = linkConnectorPositions.get(edge.id) ?? {
-                    x: geometry.labelX,
-                    y: geometry.labelY,
-                  };
-              const size = connectorSizes.get(edge.id);
-              if (!size) return null;
-                  return (
-                    <g key={`${edge.id}-endpoint-labels`} aria-hidden="true">
-                      <text
-                        className="connector-endpoint-label"
-                        x={center.x - size.width / 2}
-                        y={center.y + size.height / 2 + 14}
-                        textAnchor="end"
-                      >
-                        端A
-                      </text>
-                      <text
-                        className="connector-endpoint-label"
-                        x={center.x + size.width / 2}
-                        y={center.y + size.height / 2 + 14}
-                      >
-                        端B
-                      </text>
-                    </g>
-                  );
-            })}
-            {!readOnly &&
-              pendingConnectors.map((connector) => {
-              const size = connectorSizes.get(connector.id);
-              if (!size) return null;
-                return (
-                  <g key={`${connector.id}-endpoint-labels`} aria-hidden="true">
-                    <text
-                      className="connector-endpoint-label"
-                      x={connector.position.x - size.width / 2}
-                      y={connector.position.y + size.height / 2 + 14}
-                      textAnchor="end"
-                    >
-                      端A
-                    </text>
-                    <text
-                      className="connector-endpoint-label"
-                      x={connector.position.x + size.width / 2}
-                      y={connector.position.y + size.height / 2 + 14}
-                    >
-                      端B
-                    </text>
-                  </g>
-                );
-            })}
           </svg>
           {edges.map((edge) => {
             const geometry = geometryForEdge(edge);
@@ -7518,7 +7461,6 @@ export function ConceptCanvas({
             <h3>接続先変更</h3>
             <div className="link-reconnect-fields">
               <label htmlFor="link-reconnect-source">
-                端A
                 <select
                   id="link-reconnect-source"
                   aria-label="始点"
@@ -7542,7 +7484,6 @@ export function ConceptCanvas({
                 </select>
               </label>
               <label htmlFor="link-reconnect-target">
-                端B
                 <select
                   id="link-reconnect-target"
                   aria-label="矢印の先"

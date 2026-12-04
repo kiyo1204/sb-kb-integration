@@ -1440,6 +1440,7 @@ try {
     const sbReconnect = activeTutorialPanel.locator(`.link-connector.is-reconnecting[data-connector-id="${sbLinkId}"]`);
     await sbReconnect.waitFor({ state: "visible" });
     assert.equal(await sbReconnect.locator(".connection-handle-guide:visible").count(), 0, "disconnected SB endpoint guides are hidden while round handles remain available");
+    assert.equal(await activeTutorialPanel.getByText(/端[AB]/).filter({ visible: true }).count(), 0, "endpoint names are not shown during reconnection");
     assert.equal(await sbReconnect.locator(".link-connector-handle").count(), 2, "both SB endpoint handles remain available");
     assert.equal(await activeTutorialPanel.locator(".map-editor-drawer").count(), 0, "double-click does not leave the label editor open");
     assert.equal(await sbReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects the SB link source");
@@ -1818,6 +1819,7 @@ try {
     const requiredReconnect = activeTutorialPanel.locator(`.link-connector.is-reconnecting[data-connector-id="${requiredLinkId}"]`);
     await requiredReconnect.waitFor({ state: "visible" });
     assert.equal(await requiredReconnect.locator(".connection-handle-guide:visible").count(), 0, "disconnected Kit endpoint guides are hidden while round handles remain available");
+    assert.equal(await activeTutorialPanel.getByText(/端[AB]/).filter({ visible: true }).count(), 0, "endpoint names are not shown during reconnection");
     assert.equal(await requiredReconnect.locator(".link-connector-handle").count(), 2, "both Kit endpoint handles remain available");
     assert.equal(await judgedLinks.count(), 0, "no grading colors during a reconnection draft");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects a saved Kit link source");

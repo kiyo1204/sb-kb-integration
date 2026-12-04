@@ -149,6 +149,11 @@ try {
   assert.equal(sbBeforeLink.state.concepts.length, 3);
   const [linkSource, linkTarget, alternateSource] =
     sbBeforeLink.state.concepts;
+  assert.equal(
+    await page.getByText(/端[AB]/, { exact: true }).filter({ visible: true }).count(),
+    0,
+    "R05 endpoint labels are not displayed",
+  );
   await page.getByLabel("始点", { exact: true }).selectOption(linkSource.id);
   await page.getByLabel("終点", { exact: true }).selectOption(linkTarget.id);
   await page
@@ -313,6 +318,11 @@ try {
       (c: { provenance: { sourceConceptId: string }[] }) =>
         c.provenance.some((p) => p.sourceConceptId === l.targetConceptId),
     );
+  assert.equal(
+    await page.getByText(/端[AB]/, { exact: true }).filter({ visible: true }).count(),
+    0,
+    "R05 endpoint labels are not displayed",
+  );
   await page.getByLabel("始点", { exact: true }).selectOption(source.id);
   await page.getByLabel("終点", { exact: true }).selectOption(target.id);
   await page.getByLabel("Kit関係部品", { exact: true }).selectOption(l.id);
