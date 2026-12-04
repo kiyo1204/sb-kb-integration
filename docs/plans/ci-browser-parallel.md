@@ -18,3 +18,9 @@
 - Chromiumで実API・DBなしの単独起動に成功。API転送先は応答しない 127.0.0.1:1、接続先を渡す環境変数は解除した。練習は299.4秒、レイアウトは245.5秒で、両方とも終了コード0。Windows上の経過時間であり、Actions上の速度比較には使わない。
 - YAMLの読み込み、トリガー一致、模擬DBジョブの全ステップ一致、移動した2本を除くスイート起動処理の一致を検証した。集約ステップは成功・失敗・キャンセル・スキップの全16組み合わせを検証し、両方成功の場合だけ終了コード0だった。
 - GitHubの観測済みチェックは GitHub Actions の isolated-research-events。main のブランチ概要は protected=false、リポジトリのルールセット一覧は空。必須チェック設定への直接アクセスは403だったため、設定の確定と変更後のActions実測は未実施。
+
+## 起動条件の重複削減
+
+- 自動push実行は main に限定し、PRは main 宛ての opened、synchronize、reopened、edited（ベース変更）で試験マージ全回帰を行う。workflow_dispatch は従来どおり全回帰を実行する。
+- YAMLの起動条件、各イベントの発火、合成ブラウザー2本、模擬DBスイート、片付け、isolated-research-events の集約条件を確認する。Actionsでは同一条件のPRについて変更前後の run 作成から集約完了までの時間と全ジョブ実行時間を比較する。
+- 戻す場合は push の codex/** と feature/stage1-research-prototype を再度対象に戻し、PRイベント指定を取り除く。PRチェックとmainのpushチェックの成功を確認してから適用する。
