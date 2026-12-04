@@ -1664,12 +1664,6 @@ textarea:focus {
   --map-error: #b91c1c;
 }
 
-.is-map-editor-canvas.is-kb-canvas {
-  --map-selected: #75409c;
-  --map-selected-background: #f5eef9;
-  --map-selected-ring: rgb(117 64 156 / 25%);
-}
-
 .is-map-editor-canvas .concept-canvas-viewport {
   border-color: #94a3b8;
   background-color: var(--map-canvas-bg);
@@ -1732,7 +1726,7 @@ textarea:focus {
 
 .kit-practice-feedback.is-match,
 .kit-practice-link-legend .is-match {
-  --practice-link-color: #1d4ed8;
+  --practice-link-color: #15803d;
   color: var(--practice-link-color);
 }
 

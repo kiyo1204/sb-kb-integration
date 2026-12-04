@@ -865,7 +865,7 @@ try {
     await editConnectionButton.waitFor({ state: "visible" });
     assert.equal(await editConnectionButton.count(), 1);
     assert.equal(await page.locator(root + ".is-selected").evaluate((element) =>
-      getComputedStyle(element).borderTopColor), "rgb(117, 64, 156)");
+      getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
 
 
     map.kitDefinitionId = null;
