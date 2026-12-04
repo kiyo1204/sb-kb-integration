@@ -8,13 +8,14 @@ on:
 permissions:
   contents: read
 jobs:
-  isolated-research-events:
+  mock-db-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       NODE_ENV: development
       STAGE1_MOCK_DATA: ONLY_SYNTHETIC
       RESEARCH_BROWSER_CHECKS: '1'
+      RESEARCH_SUITE_SKIP_SYNTHETIC_BROWSER: '1'
       BROWSER_CHANNEL: chromium
       RESEARCH_CHECK_REPORT_PREFIX: ci-current
     steps:
@@ -74,3 +75,43 @@ jobs:
           if(c.Id!==m.containerId||c.Config.Labels['stage1.purpose']!=='isolated-mock-reset'||c.Config.Labels['stage1.nonce']!==m.nonce)throw new Error('mock cleanup identity mismatch');
           execFileSync('docker',['rm','--force','--volumes',m.containerId],{stdio:'inherit'});
           NODE
+
+  synthetic-browser-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: development
+      BROWSER_CHANNEL: chromium
+      # Any request missed by the route fixtures fails locally.
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Rehearsal UI (synthetic API)
+        run: npm run test:rehearsal-ui-browser --prefix frontend
+      - name: Learner layout (synthetic API)
+        run: npm run test:learner-layout-browser --prefix frontend
+
+  isolated-research-events:
+    # Preserve the existing check context. Always run the gate so a skipped,
+    # cancelled or failed dependency cannot be reported as a successful check.
+    needs: [mock-db-regressions, synthetic-browser-regressions]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require success from both regression jobs
+        env:
+          MOCK_DB_RESULT: ${{ needs.mock-db-regressions.result }}
+          SYNTHETIC_BROWSER_RESULT: ${{ needs.synthetic-browser-regressions.result }}
+        run: |
+          printf 'Mock DB: %s\nSynthetic browser: %s\n' "$MOCK_DB_RESULT" "$SYNTHETIC_BROWSER_RESULT"
+          test "$MOCK_DB_RESULT" = success && test "$SYNTHETIC_BROWSER_RESULT" = success
