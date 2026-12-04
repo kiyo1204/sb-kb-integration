@@ -1117,6 +1117,31 @@ learnerVerification: try {
     const endingBrowser=spawn(process.execPath,[cli,"run","test:experiment-end-browser"],{cwd:"../frontend",env:{...process.env,API_BASE_URL:base,EXPERIMENT_BROWSER_TOKEN:endParticipant.issuedCode,EXPERIMENT_BROWSER_SESSION:endParticipant.sessionId,EXPERIMENT_BROWSER_RUN:browserRun.id,EXPERIMENT_BROWSER_B_TOKEN:bParticipant.issuedCode,EXPERIMENT_BROWSER_B_RUN:bRun.id},stdio:"inherit",windowsHide:true});
     assert.equal((await once(endingBrowser,"exit"))[0],0,"end browser");
 
+    const summaryRun = (await research(root, "POST", {
+      name: "TEST ONLY summary feedback browser",
+      kbLinkFeedbackMode: "summary_only",
+      catalogVersionId: mat.id,
+      plannedParticipants: 1,
+    }, 201)).data;
+    const summaryParticipant = (await research(`${root}/${summaryRun.id}/participants`, "POST", {
+      participantLabel: "TEST ONLY summary feedback",
+    }, 201)).data;
+    const summaryBrowser = spawn(process.execPath, [cli, "run", "test:experiment-learner-browser"], {
+      cwd: "../frontend",
+      env: {
+        ...process.env,
+        API_BASE_URL: base,
+        EXPERIMENT_BROWSER_TOKEN: summaryParticipant.issuedCode,
+        EXPERIMENT_BROWSER_SESSION: summaryParticipant.sessionId,
+        EXPERIMENT_BROWSER_RUN: summaryRun.id,
+        EXPERIMENT_BROWSER_LINK_COLORS: "0",
+        EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString(),
+      },
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    assert.equal((await once(summaryBrowser, "exit"))[0], 0, "summary-only learner browser");
+
   }
   await checkExperimentEnd(pool,base,run.id);
 

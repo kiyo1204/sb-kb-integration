@@ -4505,9 +4505,9 @@ export function KitBuildFeedbackCheckButton({
 export function KitLinkFeedbackLegend() {
   return (
     <p className="kit-practice-link-legend" aria-label="リンク判定の凡例">
-      <span className="is-match">✓ 一致（青）</span>
+      <span className="is-match">✓ 一致（緑）</span>
       <span className="is-mismatch">! 不一致（赤）</span>
-      <span>紫の枠は選択中のリンクです。</span>
+      <span>青い枠は選択中のリンクです。</span>
     </p>
   );
 }

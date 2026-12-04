@@ -1274,10 +1274,30 @@ learnerFlow: try {
     path: join(dir, "kb-confirmed.png"),
     fullPage: true,
   });
+  const assertSelectedKitLink = async (status?: "match" | "mismatch") => {
+    const label = status ? coloredLinks.first() : page.locator(".is-kb-canvas .link-connector-label").first();
+    await label.click();
+    const connector = label.locator("..");
+    assert.equal(await connector.evaluate((element) =>
+      getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
+    if (status) {
+      const [color, content] = await label.locator(`.kit-practice-feedback.is-${status}`).evaluate((element) => {
+        const style = getComputedStyle(element, "::before");
+        return [style.color, style.content];
+      });
+      assert.equal(color, status === "match" ? "rgb(21, 128, 61)" : "rgb(185, 28, 28)");
+      assert.ok(content.includes(status === "match" ? "✓" : "!"));
+    }
+    await page.getByRole("button", { name: "編集欄を閉じる" }).click();
+  };
   if (process.env.EXPERIMENT_BROWSER_LINK_COLORS === "1") {
     await coloredLinks.first().waitFor();
     assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：一致");
-    await page.getByLabel("リンク判定の凡例").waitFor();
+    const legend = page.getByLabel("リンク判定の凡例");
+    await legend.getByText("✓ 一致（緑）").waitFor();
+    await legend.getByText("! 不一致（赤）").waitFor();
+    await legend.getByText("青い枠は選択中のリンクです。").waitFor();
+    await assertSelectedKitLink("match");
     const colorLabel = coloredLinks.first();
     await colorLabel.scrollIntoViewIfNeeded();
     const position = await colorLabel.boundingBox();
@@ -1329,6 +1349,7 @@ learnerFlow: try {
     await page.getByRole("button", { name: "一時提出", exact: true }).click();
     await mismatchCloseButton.click();
     assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：不一致");
+    await assertSelectedKitLink("mismatch");
     await page.evaluate(async ({ id, sourceConceptId, targetConceptId }) => {
       const { apiFetch } = await import("/src/auth-client.ts");
       const response = await apiFetch(`/api/links/${id}/reconnect`, {
@@ -1348,6 +1369,8 @@ learnerFlow: try {
     console.log("Kit-Build browser link colors: dialog, position, stale response, mismatch, reload and recheck PASS");
   } else {
     assert.equal(await coloredLinks.count(), 0, "summary-only feedback does not color links");
+    assert.equal(await page.getByLabel("リンク判定の凡例").count(), 0);
+    await assertSelectedKitLink();
   }
   const kbConceptIds = await page.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),

@@ -1605,7 +1605,7 @@ try {
     const kbDrawer = activeTutorialPanel.locator(".map-editor-workspace > .map-editor-drawer");
     await kbDrawer.getByRole("button", { name: "接続を編集" }).waitFor();
     assert.equal(await activeTutorialPanel.locator(".link-connector.is-selected").evaluate((element) =>
-      getComputedStyle(element).borderTopColor), "rgb(117, 64, 156)");
+      getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
     await kbDrawer.getByRole("button", { name: "編集欄を閉じる" }).click();
     if (inlineP02) {
       const returnToGuide = async () => {
@@ -1734,7 +1734,7 @@ try {
     const judgedLinks = activeTutorialPanel.locator("[data-practice-link-result]");
     async function assertRequiredLinkColor(status: "match" | "mismatch") {
       const label = status === "match" ? "一致" : "不一致";
-      const rgb = status === "match" ? "rgb(29, 78, 216)" : "rgb(185, 28, 28)";
+      const rgb = status === "match" ? "rgb(21, 128, 61)" : "rgb(185, 28, 28)";
       assert.equal(await requiredHitTarget.getAttribute("aria-description"), `判定：${label}`);
       const expected = {
         status,
@@ -1752,10 +1752,22 @@ try {
         };
       });
       assert.deepEqual(actual, expected);
+      const symbol = requiredEdge.locator(`.kit-practice-feedback.is-${status}`);
+      const [color, content] = await symbol.evaluate((element) => {
+        const style = getComputedStyle(element, "::before");
+        return [style.color, style.content];
+      });
+      assert.equal(color, rgb, "the judgment symbol keeps its color under selection");
+      assert.ok(content.includes(status === "match" ? "✓" : "!"));
     }
-    await activeTutorialPanel.getByText("✓ 一致（青）").waitFor();
+    await activeTutorialPanel.getByText("✓ 一致（緑）").waitFor();
+    await activeTutorialPanel.getByText("青い枠は選択中のリンクです。").waitFor();
     assert.equal(await judgedLinks.count(), 2);
+    await requiredHitTarget.press("Enter");
+    assert.equal(await requiredEdge.evaluate((element) =>
+      getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
     await assertRequiredLinkColor("match");
+    await kbDrawer.getByRole("button", { name: "編集欄を閉じる" }).click();
     await assertDirection(requiredLinkId, "光合成", "必要とする", "二酸化炭素");
     const placedKitLabel = requiredEdge.locator(".link-connector-label");
     await placedKitLabel.hover();
@@ -1923,7 +1935,7 @@ try {
     assert.equal(await judgedLinks.locator(".concept-edge-hit-target[aria-description='判定：一致']").count(), 1);
     await assertRequiredLinkColor("mismatch");
     await requiredHitTarget.press("Enter");
-    assert.equal(await requiredEdge.evaluate((element) => getComputedStyle(element).borderTopColor), "rgb(117, 64, 156)");
+    assert.equal(await requiredEdge.evaluate((element) => getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
     await assertRequiredLinkColor("mismatch");
     await kbDrawer.getByRole("button", { name: "編集欄を閉じる" }).click();
     assert.equal(
