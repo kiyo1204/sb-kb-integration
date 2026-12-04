@@ -6888,7 +6888,7 @@ export function ConceptCanvas({
                       connectionPreview.endpoint === "source"
                     ) && (
                       <path
-                        className="connection-preview-path"
+                        className="connection-preview-path connection-handle-guide"
                         d={`M ${connector.position.x - halfWidth - 46} ${connector.position.y} L ${connector.position.x - halfWidth - 8} ${connector.position.y}`}
                         markerEnd={directionPending ? undefined : `url(#${arrowMarkerId}-normal)`}
                         aria-hidden="true"
@@ -6901,7 +6901,7 @@ export function ConceptCanvas({
                       connectionPreview.endpoint === "target"
                     ) && (
                       <path
-                        className="connection-preview-path"
+                        className="connection-preview-path connection-handle-guide"
                         d={`M ${connector.position.x + halfWidth + 8} ${connector.position.y} L ${connector.position.x + halfWidth + 46} ${connector.position.y}`}
                         markerEnd={directionPending ? undefined : `url(#${arrowMarkerId}-normal)`}
                         aria-hidden="true"

@@ -1764,6 +1764,10 @@ span.kit-practice-feedback.is-mismatch::before {
   stroke-dasharray: 7 5;
 }
 
+.is-map-editor-canvas .connection-handle-guide {
+  display: none;
+}
+
 .is-map-editor-canvas .link-connector.is-temporary,
 .is-map-editor-canvas .link-connector.is-reconnecting {
   border: 2px dashed var(--map-draft);
