@@ -59,33 +59,27 @@ function syntheticKitPracticeResult(body: unknown) {
     sourceConceptId?: string;
     targetConceptId?: string;
   }>;
-  const conceptCount = concepts.length;
-  if (conceptCount === 2 && links.length === 1) {
-    return {
-      matched: false,
-      concepts: { matched: 2, total: 3 },
-      relations: { matched: 1, total: 2 },
-      linkResults: links.map(({ id }) => ({ linkId: id, matched: true })),
-    };
-  }
-  if (conceptCount !== 3 || links.length !== 2) return null;
-  const idByPart = new Map(
-    concepts.map(({ kitConceptItemId, id }) => [kitConceptItemId, id]),
-  );
-  const requireLink = links.find(
-    (link) => link.kitLinkItemId === tutorialKitLinkItems.require,
-  );
-  const correctDirection =
-    requireLink?.sourceConceptId === idByPart.get(tutorialKitConceptItems.photosynthesis) &&
-    requireLink?.targetConceptId === idByPart.get(tutorialKitConceptItems.carbonDioxide);
+  const idByPart = new Map(concepts.map(({ kitConceptItemId, id }) => [kitConceptItemId, id]));
+  const expected = [
+    { part: tutorialKitLinkItems.perform, source: tutorialKitConceptItems.plant,
+      target: tutorialKitConceptItems.photosynthesis, from: "植物", to: "光合成" },
+    { part: tutorialKitLinkItems.require, source: tutorialKitConceptItems.photosynthesis,
+      target: tutorialKitConceptItems.carbonDioxide, from: "光合成", to: "二酸化炭素" },
+  ];
+  const linkMatches = expected.map(({ part, source, target }) => {
+    const link = links.find(({ kitLinkItemId }) => kitLinkItemId === part);
+    return !!link && !!idByPart.get(source) && !!idByPart.get(target) &&
+      link.sourceConceptId === idByPart.get(source) && link.targetConceptId === idByPart.get(target);
+  });
   return {
-    matched: correctDirection,
-    concepts: { matched: 3, total: 3 },
-    relations: { matched: correctDirection ? 2 : 1, total: 2 },
+    matched: concepts.length === 3 && linkMatches.every(Boolean),
+    concepts: { matched: concepts.length, total: 3 },
+    relations: { matched: linkMatches.filter(Boolean).length, total: 2 },
     linkResults: links.map(({ id, kitLinkItemId }) => ({
       linkId: id,
-      matched: kitLinkItemId !== tutorialKitLinkItems.require || correctDirection,
+      matched: linkMatches[expected.findIndex(({ part }) => part === kitLinkItemId)],
     })),
+    missingPairs: expected.flatMap(({ from, to }, index) => linkMatches[index] ? [] : [{ from, to }]),
   };
 }
 
@@ -1577,6 +1571,10 @@ try {
     const performTemporaryLink = activeTutorialPanel.locator(".link-connector.is-temporary");
     await performTemporaryLink.waitFor({ state: "visible" });
     await performTemporaryLink.locator(".is-target").dragTo(activeTutorialPanel.locator(".concept-node").nth(1));
+    const initialDraftCheck = checkResponse();
+    await checkButton.click();
+    assert.deepEqual((await (await initialDraftCheck).json()).relations, { matched: 0, total: 2 });
+    await activeTutorialPanel.getByText("行う：片側接続", { exact: true }).waitFor();
     await performTemporaryLink.getByRole("button", { name: "行うをキャンセル" }).click();
     await performTemporaryLink.waitFor({ state: "detached" });
     await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 290, y: 205 });
@@ -1836,17 +1834,29 @@ try {
     assert.equal(await judgedLinks.count(), 0, "no grading colors during a reconnection draft");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects a saved Kit link source");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "double-click disconnects a saved Kit link target");
-    async function assertCheckBlocked() {
-      assert.equal(await checkButton.isDisabled(), true, "an unfinished reconnection blocks judgment");
-      const requests = tutorialPracticeBodies.length;
-      await checkButton.dispatchEvent("click");
-      assert.equal(tutorialPracticeBodies.length, requests, "no judgment request while reconnecting");
+    const hints = activeTutorialPanel.getByRole("region", { name: "接続のヒント" });
+    async function checkDraftState(state: "未接続" | "片側接続") {
+      const checked = checkResponse();
+      const progressBefore = await activeTutorialPanel.locator(".tutorial-task-progress").innerText();
+      await checkButton.click();
+      const result = await (await checked).json();
+      assert.deepEqual(result.relations, { matched: 1, total: 2 });
+      assert.ok(!(tutorialPracticeBodies.at(-1) as { links: Array<{ id: string }> }).links.some((link: { id: string }) => link.id === requiredLinkId));
+      await hints.getByText(`必要とする：${state}`, { exact: true }).waitFor();
+      await hints.getByText("不足する関係：光合成 → 二酸化炭素", { exact: true }).waitFor();
+      assert.equal(await requiredReconnect.locator(".kit-practice-feedback").count(), 0);
+      assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress").innerText(), progressBefore);
     }
     const checksBeforeReconnect = tutorialPracticeBodies.length;
-    await assertCheckBlocked();
+    await checkDraftState("未接続");
+    await activeTutorialPanel.getByRole("button", { name: "フィードバックを消す" }).click();
+    await hints.waitFor({ state: "detached" });
+    assert.equal(await judgedLinks.count(), 0);
+    assert.equal(await activeTutorialPanel.locator(".kit-feedback-result-heading").count(), 0);
+    await requiredReconnect.waitFor({ state: "visible" });
     await requiredReconnect.getByRole("button", { name: "必要とするの接続編集を取消" }).click();
     await requiredReconnect.waitFor({ state: "detached" });
-    assert.equal(tutorialPracticeBodies.length, checksBeforeReconnect);
+    assert.equal(tutorialPracticeBodies.length, checksBeforeReconnect + 1);
     const canceledCheck = checkResponse();
     await checkButton.click();
     assert.equal((await (await canceledCheck).json()).matched, true);
@@ -1863,16 +1873,18 @@ try {
       await json(route, original);
     }, { times: 1 });
     await activeTutorialPanel.locator(".kit-feedback-result-heading").filter({ hasText: /^一致$/ }).waitFor();
-    const heldJudgment = checkResponse();
+    const heldJudgment = tutorialPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === practiceCheckPath && response.request().method() === "POST" &&
+      response.request().postDataJSON().links.some((link: { id: string }) => link.id === requiredLinkId),
+    );
     await checkButton.click();
     await judgmentSeen;
     await requiredEdge.locator(".link-connector-label").dblclick();
     await requiredReconnect.waitFor({ state: "visible" });
-    // No second check can start until the current edit is confirmed or canceled.
-    await assertCheckBlocked();
+
     await requiredReconnect.locator(".link-connector-handle.is-source").dragTo(carbonDioxideNode);
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 1, "a partially reconnected Kit link keeps its first endpoint");
-    await assertCheckBlocked();
+    await checkDraftState("片側接続");
     await requiredReconnect.locator(".link-connector-label").dblclick();
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "repeating the action disconnects an already restored Kit end");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "repeating the action clears both Kit ends");
@@ -2022,7 +2034,7 @@ try {
       kbZoom = await exerciseCanvasZoomControls(activeTutorialPanel);
     }
     assert.equal(await kbZoom.percentage.innerText(), "150%", "KB correction succeeds after zoom and scroll");
-    assert.equal(tutorialPracticeBodies.length, inlineP02 ? 7 : 6, "KB uses only the fixed practice check endpoint, including the held check");
+    assert.equal(tutorialPracticeBodies.length, inlineP02 ? 10 : 9, "KB uses only the fixed practice check endpoint, including the held check");
     for (const body of tutorialPracticeBodies) {
       assert.deepEqual(Object.keys(body as object).sort(), ["concepts", "links"]);
       const value = body as { concepts: Array<Record<string, unknown>>; links: Array<Record<string, unknown>> };

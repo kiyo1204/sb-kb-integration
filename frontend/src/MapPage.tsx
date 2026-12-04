@@ -4693,7 +4693,7 @@ export function ConceptCanvas({
   onMapConceptSelect,
   onMapLinkSelect,
   reconnectionDraft = null,
-  practiceReconnectionDraft = null,
+  practiceReconnectionDraft = null, onPracticeKitDraftsChange,
   enablePracticeReconnection = false,
   onReconnectionStart,
   onReconnectionUpdate,
@@ -4770,6 +4770,7 @@ export function ConceptCanvas({
   onMapLinkSelect?: (link: MapLink) => void;
   reconnectionDraft?: ReconnectionDraft | null;
   practiceReconnectionDraft?: PracticeReconnectionDraft | null;
+  onPracticeKitDraftsChange?: (drafts: readonly PracticeReconnectionConnector[]) => void;
   enablePracticeReconnection?: boolean;
   onReconnectionStart?: (link: MapLink, position: Point) => void;
   onReconnectionUpdate?: (connector: PracticeReconnectionConnector) => void | Promise<void>;
@@ -4984,6 +4985,9 @@ export function ConceptCanvas({
   const creationConnectors = mapTemporaryConnector
     ? [...kitTemporaryConnectors, mapTemporaryConnector]
     : kitTemporaryConnectors;
+  useEffect(() => {
+    onPracticeKitDraftsChange?.(kitTemporaryConnectors);
+  }, [kitTemporaryConnectors, onPracticeKitDraftsChange]);
   const activeReconnectionDraft = reconnectionDraft ?? practiceReconnectionDraft;
   const temporaryConnectors = activeReconnectionDraft ? [...creationConnectors, activeReconnectionDraft] : creationConnectors;
   const pendingConnectors = temporaryConnectors.filter(
