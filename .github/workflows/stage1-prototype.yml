@@ -1,9 +1,10 @@
 name: Research event integrity checks
 on:
   push:
-    branches: [main, 'codex/**', feature/stage1-research-prototype]
+    branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 permissions:
   contents: read
