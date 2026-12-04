@@ -212,7 +212,18 @@ export function evaluatePhotosynthesisKitPractice(body: unknown) {
       })),
     },
   });
+  const matchedLinkIds = new Set(result.linkResults.filter(({ matched }) => matched).map(({ linkId }) => linkId));
+  const matchedItems = new Set(placements.linkPlacements
+    .filter(({ id }) => matchedLinkIds.has(id))
+    .map(({ kitLinkItemId }) => kitLinkItemId));
+  const missingPairs = photosynthesisKit.links
+    .filter(({ kitItemId }) => !matchedItems.has(kitItemId))
+    .map(({ sourceConceptId, targetConceptId }) => ({
+      from: photosynthesisKit.concepts.find(({ id }) => id === sourceConceptId)!.label,
+      to: photosynthesisKit.concepts.find(({ id }) => id === targetConceptId)!.label,
+    }));
   return {
+    missingPairs,
     matched: result.matched,
     concepts: result.concepts,
     relations: result.relations,

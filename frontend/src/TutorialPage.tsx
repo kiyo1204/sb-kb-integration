@@ -711,8 +711,13 @@ function KitPracticeCanvas({
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
   const [linkFeedback, setLinkFeedback] = useState<{
     structure: string;
-    results: ReadonlyMap<string, boolean>;
+    results: ReadonlyMap<string, boolean> | null;
+    missingPairs: Array<{ from: string; to: string }>;
+    draft: string;
+    result: ReturnType<typeof readKitPracticeResult>;
   } | null>(null);
+  const [feedbackHidden, setFeedbackHidden] = useState(false);
+  const [kitDrafts, setKitDrafts] = useState<readonly PracticeReconnectionConnector[]>([]);
   const checking = checkingVisit === visit;
   const requestId = useRef(0);
   const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch, correctedAfterMismatch } = progress;
@@ -729,12 +734,16 @@ function KitPracticeCanvas({
   const allPartsPlaced = placedConcepts.length === 3 && placedLinks.length === 2;
   const mapSignature = kitPracticeMapSignature(progress);
   const structure = kitPracticeStructure(progress);
-  const linkResults = !checking && !storageBlocked && !reconnectionDraft && linkFeedback?.structure === structure
-    ? linkFeedback.results
-    : undefined;
-  const result = !checking && !reconnectionDraft && progress.lastResult?.mapSignature === mapSignature
-    ? progress.lastResult.result
-    : null;
+  const draftKey = JSON.stringify([...kitDrafts, ...(reconnectionDraft ? [reconnectionDraft] : [])]
+    .map(({ id, sourceConceptId, targetConceptId }) => [id, sourceConceptId, targetConceptId]));
+  const visibleFeedback = !checking && !storageBlocked && !feedbackHidden &&
+    linkFeedback?.structure === structure && linkFeedback.draft === draftKey ? linkFeedback : null;
+  const linkResults = visibleFeedback?.results ?? undefined;
+  const result = visibleFeedback?.result ?? (
+    !feedbackHidden && !checking && !reconnectionDraft && progress.lastResult?.mapSignature === mapSignature
+      ? progress.lastResult.result
+      : null
+  );
   const completedCount = photosynthesisPracticeTasks.filter((task) =>
     achievements.has(task.key),
   ).length;
@@ -792,6 +801,7 @@ function KitPracticeCanvas({
   async function handleReconnectionUpdate(connector: PracticeReconnectionConnector) {
     const current = reconnectionDraft;
     if (!current || current.id !== connector.id || current.saving) return;
+    if (current.sourceConceptId !== connector.sourceConceptId || current.targetConceptId !== connector.targetConceptId) invalidateResult();
     const next = { ...current, ...connector };
     if (!next.sourceConceptId || !next.targetConceptId) {
       setReconnectionDraft(next);
@@ -827,9 +837,10 @@ function KitPracticeCanvas({
         : null;
 
   async function checkKit() {
-    if (!active || checking || reconnectionDraft) return;
+    if (!active || checking || storageBlocked || reconnectionDraft?.saving) return;
     const currentRequest = ++requestId.current;
     const judgedStructure = structure;
+    setFeedbackHidden(false);
     setCheckingVisit(visit);
     setError(null);
     setLinkFeedback(null);
@@ -838,7 +849,7 @@ function KitPracticeCanvas({
         kitConceptItemId,
         id: concept.id,
       })),
-      links: placedLinks.map(({ kitLinkItemId, link }) => ({
+      links: placedLinks.filter(({ link }) => link.id !== reconnectionDraft?.id).map(({ kitLinkItemId, link }) => ({
         kitLinkItemId,
         id: link.id,
         sourceConceptId: link.sourceConceptId,
@@ -857,6 +868,14 @@ function KitPracticeCanvas({
       if (!next) throw new Error("判定結果を読み取れませんでした。もう一度お試しください。");
       if (requestId.current !== currentRequest || !active || kitPracticeStructure(valueRef.current) !== judgedStructure) return;
       const details = readKitLinkResults(payload, body.links.map(({ id }) => id));
+      const hints: unknown = (payload as { missingPairs?: unknown }).missingPairs;
+      const missingPairs = Array.isArray(hints) ? hints.filter((pair): pair is { from: string; to: string } =>
+        pair != null && typeof pair.from === "string" && typeof pair.to === "string") : [];
+      const feedback = { structure: judgedStructure, results: details ?? null, missingPairs, draft: draftKey, result: next };
+      if (reconnectionDraft || kitDrafts.length > 0) {
+        setLinkFeedback(feedback);
+        return;
+      }
       let isCompleted = false;
       const saved = update((current) => {
         const isFullMismatch = allPartsPlaced && !next.matched &&
@@ -876,7 +895,7 @@ function KitPracticeCanvas({
         return nextProgress;
       });
       if (!saved) return;
-      if (details) setLinkFeedback({ structure: judgedStructure, results: details });
+      setLinkFeedback({ ...feedback, result: null });
       if (isCompleted) onComplete("KB");
     } catch (requestError) {
       if (requestId.current !== currentRequest || !active) return;
@@ -920,13 +939,16 @@ function KitPracticeCanvas({
           <section className="kit-feedback-actions" aria-label="キットの一致確認">
             <p>配置した部品の一致状況を確認できます。判定はこの練習用キットに対して行います。</p>
             <KitBuildFeedbackCheckButton
-              disabled={checking || storageBlocked || reconnectionDraft !== null}
+              disabled={checking || storageBlocked || Boolean(reconnectionDraft?.saving)}
               loading={checking}
               label="一時提出"
               loadingLabel="一時提出"
               onClick={() => void checkKit()}
             />
-            {reconnectionDraft && <p>リンクの再接続を完了するか、取り消すと判定できます。</p>}
+            {(result || visibleFeedback) && <button type="button" onClick={() => {
+              invalidateResult();
+              setFeedbackHidden(true);
+            }}>フィードバックを消す</button>}
           </section>
         </div>
         <section className="tutorial-task-progress" aria-label="操作練習の課題">
@@ -962,12 +984,28 @@ function KitPracticeCanvas({
 
         <p className="map-editor-operation-hint">キットから部品をキャンバスにドラッグして配置します。</p>
         {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
+        {visibleFeedback && (
+          <section aria-label="接続のヒント" aria-live="polite">
+            {photosynthesisKitLinks.map((part) => {
+              const placement = placedLinks.find(({ kitLinkItemId }) => kitLinkItemId === part.kitLinkItemId);
+              const draft = reconnectionDraft && placement?.link.id === reconnectionDraft.id
+                ? reconnectionDraft
+                : kitDrafts.find(({ kitLinkItemId }) => kitLinkItemId === part.kitLinkItemId);
+              if (placement && !draft) return null;
+              return <p key={part.kitLinkItemId}>{part.label}：{draft?.sourceConceptId || draft?.targetConceptId ? "片側接続" : "未接続"}</p>;
+            })}
+            {visibleFeedback.missingPairs.map(({ from, to }, index) =>
+              <p key={index}>不足する関係：{from} → {to}</p>
+            )}
+          </section>
+        )}
         <div className={`map-editor-workspace${selectedLink ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
               practiceLinkResults={linkResults}
+              onPracticeKitDraftsChange={setKitDrafts}
               fitRef={canvasTools}
               showZoomControls
               concepts={concepts}
@@ -1100,7 +1138,7 @@ function KitPracticeCanvas({
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
               onReconnectionUpdate={handleReconnectionUpdate}
-              onReconnectionCancel={() => setReconnectionDraft(null)}
+              onReconnectionCancel={() => { invalidateResult(); setReconnectionDraft(null); }}
             />
           </div>
           {selectedLink && (

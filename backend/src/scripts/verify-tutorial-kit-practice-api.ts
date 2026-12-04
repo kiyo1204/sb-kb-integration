@@ -93,12 +93,16 @@ async function post(body: unknown, status: number) {
 function assertCounts(value: unknown, matched: boolean, concepts: number, relations: number, links: Record<string, boolean>) {
   assert.ok(value && typeof value === "object" && !Array.isArray(value));
   const result = value as Record<string, unknown>;
-  assert.deepEqual(Object.keys(result).sort(), ["concepts", "linkResults", "matched", "relations"]);
+  assert.deepEqual(Object.keys(result).sort(), ["concepts", "linkResults", "matched", "missingPairs", "relations"]);
   assert.equal(result.matched, matched);
   assert.deepEqual(result.concepts, { matched: concepts, total: 3 });
   assert.deepEqual(result.relations, { matched: relations, total: 2 });
   assert.deepEqual(result.linkResults,
     Object.entries(links).map(([linkId, matched]) => ({ linkId, matched })));
+  assert.deepEqual(result.missingPairs, [
+    ...(!links["practice-perform"] ? [{ from: "植物", to: "光合成" }] : []),
+    ...(!links["practice-require"] ? [{ from: "光合成", to: "二酸化炭素" }] : []),
+  ]);
   const serialized = JSON.stringify(value);
   assert.ok(!serialized.includes("55555555-"), "response contains no goal concept identifiers");
   assert.ok(!serialized.includes("99999999-"), "response contains no goal link identifiers");
@@ -152,6 +156,8 @@ try {
     ],
   };
   assertCounts(await post(reversed, 200), false, 3, 1, { "practice-perform": true, "practice-require": false });
+  // The browser omits the link under reconnection, with zero or one end attached.
+  assertCounts(await post({ ...reversed, links: partial.links }, 200), false, 3, 1, { "practice-perform": true });
   assertCounts(
     await post({
       ...reversed,
