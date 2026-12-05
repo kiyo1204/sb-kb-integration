@@ -152,7 +152,7 @@ export default function IntegrationPractice({
     const current = reconnectionDraft;
     if (!current || current.id !== connector.id || current.saving) return;
     const next = { ...current, ...connector };
-    if (!next.sourceConceptId || !next.targetConceptId) {
+    if (next.error || !next.sourceConceptId || !next.targetConceptId) {
       setReconnectionDraft(next);
       return;
     }
@@ -253,6 +253,11 @@ export default function IntegrationPractice({
     if (!merged && !isExercisePair(ids)) {
       throw new Error("Scratch-Build由来とKit-Build由来の同名概念を選択してください。");
     }
+
+    if (valueRef.current.links?.some((link) =>
+      link.sourceConceptId !== link.targetConceptId &&
+      ids.includes(link.sourceConceptId) && ids.includes(link.targetConceptId)
+    )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
 
     const now = new Date().toISOString();
     const mergedConcept: IntegrationPracticeConcept = {

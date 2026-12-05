@@ -944,27 +944,56 @@ async function run(){
     const mergeLink=await api<{id:string}>(`/maps/${integration.id}/links`,201,"POST",{
       label:"Merge対象の関係",sourceConceptId:mergeFirst.id,targetConceptId:mergeSecond.id,
     });
-    const merged=await api<{concept:{id:string};incidentLinks:Array<{id:string}>}>(
-      `/maps/${integration.id}/concepts/merge`,201,"POST",{
-        conceptIds:[mergeFirst.id,mergeSecond.id],label:"Merge結果",
+    const integrationPath=`/maps/${integration.id}`;
+    const mergeRequest={conceptIds:[mergeFirst.id,mergeSecond.id],label:"Merge結果"};
+    const mapBeforeRefusal=await api<MapData>(integrationPath,200);
+    const getSuccessfulHistory=async ()=>(await pool.query<{id:string}>(
+      "SELECT event_id AS id FROM research_events WHERE map_id=$1 AND outcome='SUCCESS' ORDER BY sequence_number",
+      [integration.id],
+    )).rows;
+    const historyBeforeRefusal=await getSuccessfulHistory();
+    const refusedMerge=await api<{error:string}>(
+      `${integrationPath}/concepts/merge`,422,"POST",mergeRequest);
+    assert.equal(refusedMerge.error,"merge_would_create_self_loop");
+    assert.deepEqual(await api<MapData>(integrationPath,200),mapBeforeRefusal);
+    assert.deepEqual(await getSuccessfulHistory(),historyBeforeRefusal);
+
+    const mergeExternal=await api<{id:string}>(`${integrationPath}/concepts`,201,"POST",{
+      label:"Merge対象外",positionX:1450,positionY:350,
+    });
+    const getMergeLinkProvenance=async ()=>(await pool.query<{id:string}>(
+      "SELECT id FROM link_provenance WHERE target_link_id=$1::uuid ORDER BY id",
+      [mergeLink.id],
+    )).rows;
+    const mergeLinkProvenance=await getMergeLinkProvenance();
+    const reconnectedMergeLink=await api<MapData["links"][number]>(
+      `/links/${mergeLink.id}/reconnect`,200,"PATCH",{
+        sourceConceptId:mergeFirst.id,targetConceptId:mergeExternal.id,
       });
+    assert.equal(reconnectedMergeLink.id,mergeLink.id);
+    assert.equal(reconnectedMergeLink.sourceConceptId,mergeFirst.id);
+    assert.equal(reconnectedMergeLink.targetConceptId,mergeExternal.id);
+    const merged=await api<{concept:{id:string};incidentLinks:Array<{id:string}>}>(
+      `${integrationPath}/concepts/merge`,201,"POST",mergeRequest);
     assert.equal(merged.incidentLinks[0]?.id,mergeLink.id);
     const mergeResultProvenance=await pool.query<{id:string}>(
       `SELECT id FROM concept_provenance WHERE target_concept_id=$1::uuid ORDER BY id`,
       [merged.concept.id]);
-    const mergeLinkProvenance=await pool.query<{id:string}>(
-      `SELECT id FROM link_provenance WHERE target_link_id=$1::uuid ORDER BY id`,
-      [mergeLink.id]);
+    function assertMergeLinkEndpoints(state:Pick<MapData,"links">,sourceId:string){
+      const link=state.links.find(item=>item.id===mergeLink.id);
+      assert.ok(link,"The original Link ID is preserved.");
+      assert.equal(link.sourceConceptId,sourceId);
+      assert.equal(link.targetConceptId,mergeExternal.id);
+    }
+    assertMergeLinkEndpoints(await api<MapData>(integrationPath,200),merged.concept.id);
+    assert.deepEqual(await getMergeLinkProvenance(),mergeLinkProvenance);
     await runUndoRedo(integration.id,"UNDO");
     let afterMergeUndo=await api<MapData>(`/maps/${integration.id}`,200);
     assert.ok(afterMergeUndo.concepts.some(item=>item.id===mergeFirst.id));
     assert.ok(afterMergeUndo.concepts.some(item=>item.id===mergeSecond.id));
     assert.equal(afterMergeUndo.concepts.some(item=>item.id===merged.concept.id),false);
-    assert.deepEqual(
-      [afterMergeUndo.links.find(item=>item.id===mergeLink.id)?.sourceConceptId,
-       afterMergeUndo.links.find(item=>item.id===mergeLink.id)?.targetConceptId],
-      [mergeFirst.id,mergeSecond.id],
-    );
+    assertMergeLinkEndpoints(afterMergeUndo,mergeFirst.id);
+    assert.deepEqual(await getMergeLinkProvenance(),mergeLinkProvenance);
     assert.equal((await pool.query<{count:number}>(
       `SELECT count(*)::int AS count FROM concept_provenance WHERE target_concept_id=$1::uuid`,
       [merged.concept.id])).rows[0]?.count,0);
@@ -974,9 +1003,8 @@ async function run(){
     assert.deepEqual(await pool.query<{id:string}>(
       `SELECT id FROM concept_provenance WHERE target_concept_id=$1::uuid ORDER BY id`,
       [merged.concept.id]),mergeResultProvenance);
-    assert.deepEqual(await pool.query<{id:string}>(
-      `SELECT id FROM link_provenance WHERE target_link_id=$1::uuid ORDER BY id`,
-      [mergeLink.id]),mergeLinkProvenance);
+    assertMergeLinkEndpoints(afterMergeUndo,merged.concept.id);
+    assert.deepEqual(await getMergeLinkProvenance(),mergeLinkProvenance);
     await api(`/maps/${integration.id}/submit`,200,"POST");
     const flow=await api<{session:{status:string};currentStage:null}>(
       `/sessions/${created.id}/flow`,200);
@@ -1085,10 +1113,15 @@ async function run(){
     assert.ok(exportedOperations.some(op=>op.operationType==="MAP_SUBMIT"));
     assert.ok(exportData.maps.every(m=>m.operationLogs.every((op,index)=>Number(op.sequenceNumber)===index+1)));
     const integratedHistory=exportData.maps.find(m=>m.researchRole==="integration_map")!;
-    const finalHistory=await api<{status:string;afterState:{mapId:string}}>(
+    const finalHistory=await api<{status:string;afterState:ReplayState}>(
       `/research/stage1/sessions/${created.id}/maps/${integration.id}/history?sequenceNumber=${integratedHistory.operationLogs.length}`,200);
     assert.equal(finalHistory.status,"REPLAYABLE");
     assert.equal(finalHistory.afterState.mapId,integration.id);
+    assertMergeLinkEndpoints(finalHistory.afterState,merged.concept.id);
+    assert.deepEqual(
+      finalHistory.afterState.links.find(item=>item.id===mergeLink.id)?.provenance.map(({id})=>id).sort(),
+      mergeLinkProvenance.map(({id})=>id),
+    );
     const mergeCancellationSequence=integratedHistory.operationLogs.findIndex(operation=>
       operation.eventType==="MERGE_CONCEPT"&&operation.outcome==="CANCELLED")+1;
     assert.ok(mergeCancellationSequence>0);

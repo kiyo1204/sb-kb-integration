@@ -78,7 +78,7 @@ try {
       ).rows[0];
       if (type === "PRIOR_MAP") {
         const ids: string[] = [];
-        for (let i = 0; i < 3; i++)
+        for (let i = 0; i < 4; i++)
           ids.push(
             (
               await pool.query(
@@ -87,10 +87,11 @@ try {
               )
             ).rows[0].id,
           );
-        for (let i = 0; i < 2; i++)
+        // Both links touch the fourth concept, which stays outside both merges.
+        for (const [source, target] of [[ids[0], ids[3]], [ids[3], ids[2]]])
           await pool.query(
             "INSERT INTO links(map_id,label,source_concept_id,target_concept_id) VALUES($1,'TEST-ONLY source link',$2,$3)",
-            [map.id, ids[i], ids[i + 1]],
+            [map.id, source, target],
           );
       }
     }
@@ -107,7 +108,13 @@ try {
         [integration.id],
       )
     ).rows[0].snapshot;
-    const [a, b, c] = initial.concepts;
+    const [a, b, c] = [0, 1, 2].map((index) => {
+      const concept = initial.concepts.find(
+        (entry: { label: string }) => entry.label === "TEST-ONLY source " + index,
+      );
+      assert.ok(concept);
+      return concept;
+    });
     const m = await call(
       `/maps/${integration.id}/concepts/merge`,
       "POST",
@@ -141,7 +148,7 @@ try {
     assert.equal(f.completion.status, "AVAILABLE");
     assert.deepEqual(
       [f.start.activeConcepts, f.start.hiddenMergeSources, f.start.links],
-      [3, 0, 2],
+      [4, 0, 2],
     );
     assert.deepEqual(
       [
@@ -149,7 +156,7 @@ try {
         f.completion.hiddenMergeSources,
         f.completion.links,
       ],
-      release ? [2, 2, 2] : [1, 4, 2],
+      release ? [3, 2, 2] : [2, 4, 2],
     );
     const db = (
       await pool.query(
@@ -171,7 +178,7 @@ try {
     );
   }
   console.log(
-    "Isolated real APIs: nested Merge submission 1 active/4 hidden, one-level release submission 2 active/2 hidden; snapshot/DB/features and deltas agree: PASS",
+    "Isolated real APIs: nested Merge submission 2 active/4 hidden, one-level release submission 3 active/2 hidden; snapshot/DB/features and deltas agree: PASS",
   );
 } finally {
   await pool.end();

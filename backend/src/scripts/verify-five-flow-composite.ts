@@ -658,7 +658,11 @@ try {
   const late = await request(`/maps/${id}/links`, 201, "POST", {
     label: "TEST-ONLY later",
     sourceConceptId: mid,
-    targetConceptId: rc.id,
+    targetConceptId: initial.concepts[0]!.id,
+  });
+  await request(`/links/${late.id}/position`, 200, "PATCH", {
+    labelPositionX: 625,
+    labelPositionY: 735,
   });
   const outerBefore = graph(await checkpoint(s.id, id));
   const outer = await request(`/maps/${id}/concepts/merge`, 201, "POST", {

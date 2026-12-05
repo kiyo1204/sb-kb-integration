@@ -635,6 +635,9 @@ learnerVerification: try {
       ).data.id,
       a.id,
     );
+    await call(`/maps/${sb.id}/links`, "POST", {
+      sourceConceptId: a.id, targetConceptId: a.id.toUpperCase(), label: "TEST ONLY rejected",
+    }, 422);
     await undo(sb.id);
     await undo(sb.id, "REDO");
     if (manual) {
@@ -777,6 +780,10 @@ learnerVerification: try {
         [goal.kitDefinitionId],
       )
     ).rows[0];
+    await call(`/maps/${kb.id}/kit-links/${part.id}`, "POST", {
+      sourceConceptId: nodes.get(part.source),
+      targetConceptId: nodes.get(part.source),
+    }, 422);
     const l = (
       await call(
         `/maps/${kb.id}/kit-links/${part.id}`,
@@ -788,6 +795,39 @@ learnerVerification: try {
         201,
       )
     ).data;
+    await call(`/links/${l.id}/reconnect`, "PATCH", {
+      sourceConceptId: nodes.get(part.source),
+      targetConceptId: nodes.get(part.source),
+    }, 422);
+    const returnId = nodes.get(part.source);
+    await call(`/concepts/${returnId}`, "DELETE", { returnToPalette: true }, 409);
+    await call(`/links/${l.id}`, "DELETE", {});
+    assert.equal((await call(`/maps/${kb.id}`)).data.kitLinks.filter(
+      (item: { kitLinkItemId: string; used: boolean }) => item.kitLinkItemId === part.id && !item.used,
+    ).length, 1);
+    await call(`/concepts/${returnId}`, "DELETE", { returnToPalette: true });
+    const returnedPart = parts.find((item) => item.source === part.source);
+    assert.ok(returnedPart);
+    const afterReturn = (await call(`/maps/${kb.id}`)).data;
+    assert.equal(afterReturn.kitConcepts.filter(
+      (item: { kitConceptItemId: string; imported: boolean }) => item.kitConceptItemId === returnedPart.id && !item.imported,
+    ).length, 1);
+    assert.equal((await call(`/maps/${kb.id}/kit-feedback`)).data.matched, false);
+    await undo(kb.id);
+    assert.ok((await call(`/maps/${kb.id}`)).data.concepts.some(
+      (concept: { id: string }) => concept.id === returnId,
+    ));
+    await undo(kb.id, "REDO");
+    assert.ok(!(await call(`/maps/${kb.id}`)).data.concepts.some(
+      (concept: { id: string }) => concept.id === returnId,
+    ));
+    const replacement = (await call(`/maps/${kb.id}/kit-concepts/${returnedPart.id}/import`, "POST", {}, 201)).data;
+    nodes.set(part.source, replacement.id);
+    const replacementLink = (await call(`/maps/${kb.id}/kit-links/${part.id}`, "POST", {
+      sourceConceptId: replacement.id,
+      targetConceptId: nodes.get(part.target),
+    }, 201)).data;
+    l.id = replacementLink.id;
     const good = (await call(`/maps/${kb.id}/kit-feedback`)).data;
     assert.equal(good.matched, true);
     assert.deepEqual(good.linkResults, linkColors ? [{ linkId: l.id, matched: true }] : undefined);
@@ -873,6 +913,17 @@ learnerVerification: try {
         (c: { mergedIntoConceptId: string | null }) => !c.mergedIntoConceptId,
       )
       .map((c: { id: string }) => c.id);
+    const conceptIds = ids.slice(0, 2);
+    const bridge = (await call(`/maps/${int.id}/links`, "POST", {
+      sourceConceptId: conceptIds[0], targetConceptId: conceptIds[1], label: "TEST ONLY bridge",
+    }, 201)).data;
+    const beforeMerge = (await call(`/maps/${int.id}`)).data;
+    await call(`/maps/${int.id}/concepts/merge`, "POST", { conceptIds, label: "blocked" }, 422);
+    const afterMerge = (await call(`/maps/${int.id}`)).data;
+    assert.deepEqual(afterMerge.concepts, beforeMerge.concepts);
+    assert.deepEqual(afterMerge.links, beforeMerge.links);
+    await undo(int.id);
+    assert.ok(!(await call(`/maps/${int.id}`)).data.links.some((link: { id: string }) => link.id === bridge.id));
     const merged = (
       await call(
         `/maps/${int.id}/concepts/merge`,

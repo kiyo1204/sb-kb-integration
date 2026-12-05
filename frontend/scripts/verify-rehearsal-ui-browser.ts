@@ -1454,6 +1454,10 @@ try {
     assert.equal(await sbReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-clicking a partially reconnected link disconnects its first end again");
     assert.equal(await sbReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "double-clicking a partially reconnected link leaves both ends disconnected");
     await sbReconnect.locator(".link-connector-handle.is-target").dragTo(activeTutorialPanel.locator(".concept-node").nth(1));
+    await sbReconnect.locator(".link-connector-handle.is-source").dragTo(activeTutorialPanel.locator(".concept-node").nth(1));
+    await sbReconnect.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
+    assert.equal(await sbReconnect.locator(".is-target.is-connected").count(), 1);
+    assert.equal(await sbReconnect.locator(".is-source.is-connected").count(), 0);
     await sbReconnect.locator(".link-connector-handle.is-source").dragTo(activeTutorialPanel.locator(".concept-node").first());
     await sbReconnect.waitFor({ state: "detached" });
     const sbRestoredLink = activeTutorialPanel.locator(`.link-connector:not(.is-temporary):not(.is-reconnecting)[data-connector-id="${sbLinkId}"]`);
@@ -1582,6 +1586,26 @@ try {
     await performTemporaryLink.waitFor({ state: "detached" });
     assert.equal(await activeTutorialPanel.locator(".concept-node").count(), 2, "palette placement adds both selected concepts");
     assert.equal(await activeTutorialPanel.locator(".link-connector:not(.is-temporary)").count(), 1, "palette placement adds the selected relation");
+
+    await activeTutorialPanel.locator(".concept-node").nth(1).press("Enter");
+    const conceptReturn = activeTutorialPanel.getByRole("complementary", { name: "概念の操作" });
+    await conceptReturn.getByRole("button", { name: "パレットに戻す" }).click();
+    await conceptReturn.getByRole("alert").filter({ hasText: "先にパレットに戻してください" }).waitFor();
+    await activeTutorialPanel.locator(".concept-edge-hit-target").press("Enter");
+    await activeTutorialPanel.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+    await activeTutorialPanel.locator(".link-connector:not(.is-temporary)").waitFor({ state: "detached" });
+    assert.equal(await activeTutorialPanel.locator('.kit-palette-part.is-link:not(:disabled) [title="行う"]').count(), 1);
+    const returnedConcept = activeTutorialPanel.locator(".concept-node").nth(1);
+    const returnedLabel = await returnedConcept.locator("h3").innerText();
+    await returnedConcept.press("Enter");
+    await conceptReturn.getByRole("button", { name: "パレットに戻す" }).click();
+    await returnedConcept.waitFor({ state: "detached" });
+    assert.equal(await activeTutorialPanel.locator(".kit-palette-part:not(:disabled)").filter({ hasText: returnedLabel }).count(), 1);
+    await dispatchSyntheticKitPartDrop(tutorialPage, "concept", returnedLabel, { x: 420, y: 180 });
+    await returnedConcept.waitFor();
+    await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 290, y: 205 });
+    await connectTemporary(0, 1);
+    await performTemporaryLink.waitFor({ state: "detached" });
 
     if (inlineP02) {
       const initialCheck = checkResponse();
@@ -1884,6 +1908,10 @@ try {
 
     await requiredReconnect.locator(".link-connector-handle.is-source").dragTo(carbonDioxideNode);
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 1, "a partially reconnected Kit link keeps its first endpoint");
+    await requiredReconnect.locator(".link-connector-handle.is-target").dragTo(carbonDioxideNode);
+    await requiredReconnect.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
+    assert.equal(await requiredReconnect.locator(".is-source.is-connected").count(), 1);
+    assert.equal(await requiredReconnect.locator(".is-target.is-connected").count(), 0);
     await checkDraftState("片側接続");
     await requiredReconnect.locator(".link-connector-label").dblclick();
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "repeating the action disconnects an already restored Kit end");
@@ -1974,14 +2002,11 @@ try {
       "retry keeps the incorrect-direction result",
     );
 
-    await requiredEdge.locator(".link-connector-handle.is-source").scrollIntoViewIfNeeded();
-    await photosynthesisNode.scrollIntoViewIfNeeded();
-    await requiredEdge
-      .locator(".link-connector-handle.is-source")
-      .dragTo(photosynthesisNode, conceptDropPoint);
-    await requiredEdge
-      .locator(".link-connector-handle.is-target")
-      .dragTo(carbonDioxideNode, conceptDropPoint);
+    await requiredEdge.locator(".link-connector-label").dblclick();
+    await requiredReconnect.waitFor({ state: "visible" });
+    await requiredReconnect.locator(".is-source").dragTo(photosynthesisNode, conceptDropPoint);
+    await requiredReconnect.locator(".is-target").dragTo(carbonDioxideNode, conceptDropPoint);
+    await requiredReconnect.waitFor({ state: "detached" });
     assert.equal(
       await activeTutorialPanel.locator(".tutorial-task-progress [role='status']").innerText(),
       "3 / 4 件達成",
@@ -2152,6 +2177,10 @@ try {
       await tutorialPage.mouse.up();
       assert.notDeepEqual(await draftLabel.boundingBox(), beforeDrag, "the detached link body can move");
       await draft.locator(".is-target").dragTo(copiedNodes.nth(1));
+      await draft.locator(".is-source").dragTo(copiedNodes.nth(1));
+      await draft.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
+      assert.equal(await draft.locator(".is-target.is-connected").count(), 1);
+      assert.equal(await draft.locator(".is-source.is-connected").count(), 0);
       await draft.locator(".is-source").dragTo(copiedNodes.nth(0));
       await draft.waitFor({ state: "detached" });
       await copiedLabel.click();
@@ -2264,7 +2293,37 @@ try {
     let integrationRecoverySeed: string | null = null;
     if (inlineP02) {
       const integrationKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:INTEGRATION`;
-      integrationRecoverySeed = await tutorialPage.evaluate((key) => sessionStorage.getItem(key), integrationKey);
+      const readProgress = () => tutorialPage.evaluate((key) => sessionStorage.getItem(key), integrationKey);
+      const bridgeLabel = "マージ前に見直すリンク";
+      await activeTutorialPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
+      await activeTutorialPanel.getByLabel("リンクラベル").fill(bridgeLabel);
+      await activeTutorialPanel.getByRole("button", { name: "接続を開始" }).click();
+      const bridgeDraft = activeTutorialPanel.locator(".link-connector.is-temporary");
+      await bridgeDraft.locator(".is-source").dragTo(practiceSbNode, { targetPosition: { x: 16, y: 16 } });
+      await bridgeDraft.locator(".is-target").dragTo(importedPhotosynthesis, { targetPosition: { x: 16, y: 16 } });
+      await bridgeDraft.waitFor({ state: "detached" });
+      const bridge = activeTutorialPanel.locator(".link-connector-label").getByText(bridgeLabel, { exact: true });
+      await bridge.waitFor();
+      const beforeRefusal = await readProgress();
+      assert.ok(beforeRefusal?.includes(bridgeLabel));
+      const progressText = await activeTutorialPanel.locator(".tutorial-task-progress").innerText();
+      const conceptCount = await activeTutorialPanel.locator(".concept-node").count();
+      const linkCount = await activeTutorialPanel.locator(".link-connector").count();
+      tutorialPage.once("dialog", dialog => dialog.accept());
+      await practiceMergeButton.click();
+      await practiceMergePanel.getByText("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。", { exact: true }).waitFor();
+      assert.equal(await readProgress(), beforeRefusal, "rejected merge leaves the persisted progress and graph unchanged");
+      await practiceSbNode.waitFor();
+      await importedPhotosynthesis.waitFor();
+      await bridge.waitFor();
+      assert.equal(await activeTutorialPanel.locator(".concept-node").count(), conceptCount);
+      assert.equal(await activeTutorialPanel.locator(".link-connector").count(), linkCount);
+      assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress").innerText(), progressText);
+
+      await activeTutorialPanel.locator(`.concept-edge-hit-target[aria-label*="${bridgeLabel}"]`).press("Enter");
+      await activeTutorialPanel.locator(".map-editor-drawer").getByRole("button", { name: "Linkを削除", exact: true }).click();
+      await bridge.waitFor({ state: "detached" });
+      integrationRecoverySeed = await readProgress();
       assert.ok(integrationRecoverySeed, "the pre-merge integration map is saved before its concepts are removed");
     }
     const firstMergeNames = await Promise.all(["概念A", "概念B"].map((name) =>

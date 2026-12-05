@@ -1247,6 +1247,29 @@ learnerFlow: try {
       .getByRole("button", { name: "最終提出", exact: true })
       .isDisabled(),
   );
+  const kbCanvas = page.locator(".is-kb-canvas");
+  const kbLink = kbCanvas.locator(".link-connector-label").first();
+  await kbLink.dblclick();
+  const reconnect = kbCanvas.locator(".link-connector.is-reconnecting");
+  await reconnect.waitFor();
+  const reconnectNode = kbCanvas.locator(".concept-node").first();
+  await reconnect.locator(".is-source").dragTo(reconnectNode, { targetPosition: { x: 16, y: 16 } });
+  await reconnect.locator(".is-target").dragTo(reconnectNode, { targetPosition: { x: 16, y: 16 } });
+  await page.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
+  assert.equal(await reconnect.locator(".is-source.is-connected").count(), 1);
+  await page.getByRole("button", { name: "接続編集を取消", exact: true }).click();
+  await reconnect.waitFor({ state: "detached" });
+
+  await kbCanvas.locator(".concept-node").first().press("Enter");
+  await page.getByRole("button", { name: "パレットに戻す" }).click();
+  await page.getByRole("alert").filter({ hasText: "先にパレットに戻してください" }).waitFor();
+  await page.getByRole("button", { name: "編集欄を閉じる" }).click();
+  await kbLink.click();
+  await page.getByRole("button", { name: "パレットに戻す" }).click();
+  await kbLink.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".kit-palette-part.is-link:not(:disabled)").count(), 1);
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await kbLink.waitFor();
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
