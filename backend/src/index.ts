@@ -4615,6 +4615,7 @@ app.post("/api/maps/:mapId/concepts/merge", async (request, response) => {
     | { kind: "concept_not_found" }
     | { kind: "concept_map_mismatch" }
     | { kind: "concept_already_merged" }
+    | { kind: "self_loop" }
     | { kind: "invalid_position" };
 
   try {
@@ -4696,6 +4697,12 @@ app.post("/api/maps/:mapId/concepts/merge", async (request, response) => {
         `,
         [mapId, selectedConceptIds],
       );
+      if (incidentLinksResult.rows.some((link) =>
+        link.sourceConceptId !== link.targetConceptId &&
+        selectedConceptIds.includes(link.sourceConceptId) &&
+        selectedConceptIds.includes(link.targetConceptId)
+      )) return { kind: "self_loop" };
+
       const beforeLinks = await attachLinkProvenance(
         client,
         incidentLinksResult.rows.map(toLinkSnapshot),
@@ -4866,6 +4873,9 @@ app.post("/api/maps/:mapId/concepts/merge", async (request, response) => {
         message: "2つのConceptは同じIntegration Mapに所属する必要があります。",
       });
     }
+    if (outcome.kind === "self_loop") {
+      return response.status(422).json({ error: "merge_would_create_self_loop", message: "マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。" });
+    }
     if (outcome.kind === "concept_already_merged") {
       return response.status(409).json({
         error: "concept_already_merged",
@@ -4922,6 +4932,9 @@ app.post("/api/maps/:mapId/links", async (request, response) => {
       message:
         "sourceConceptIdとtargetConceptIdには有効なUUIDを指定してください。",
     });
+  }
+  if (sourceConceptId.toLowerCase() === targetConceptId.toLowerCase()) {
+    return response.status(422).json({ error: "self_loop", message: "同じ概念には両端を接続できません。別の概念を選んでください。" });
   }
 
   if (label === null || label.trim().length === 0) {
@@ -5105,6 +5118,9 @@ app.post(
         message:
           "sourceConceptIdとtargetConceptIdには有効なUUIDを指定してください。",
       });
+    }
+    if (sourceConceptId.toLowerCase() === targetConceptId.toLowerCase()) {
+      return response.status(422).json({ error: "self_loop", message: "同じ概念には両端を接続できません。別の概念を選んでください。" });
     }
 
     const timestamp = validateClientTimestamp(payload.clientTimestamp);
@@ -5390,6 +5406,9 @@ app.post(
         message:
           "sourceConceptIdとtargetConceptIdには有効なUUIDを指定してください。",
       });
+    }
+    if (sourceConceptId.toLowerCase() === targetConceptId.toLowerCase()) {
+      return response.status(422).json({ error: "self_loop", message: "同じ概念には両端を接続できません。別の概念を選んでください。" });
     }
 
     const timestamp = validateClientTimestamp(payload.clientTimestamp);
@@ -5780,6 +5799,9 @@ app.patch("/api/links/:linkId/reconnect", async (request, response) => {
       message:
         "sourceConceptIdとtargetConceptIdには有効なUUIDを指定してください。",
     });
+  }
+  if (sourceConceptId.toLowerCase() === targetConceptId.toLowerCase()) {
+    return response.status(422).json({ error: "self_loop", message: "同じ概念には両端を接続できません。別の概念を選んでください。" });
   }
 
   const expected = payload.expectedConnection;
@@ -6315,12 +6337,35 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
     const deletedConcept = await withTransaction(async (client) => {
       const map = await lockMapForConcept(client, conceptId);
       if (!map) return null;
-      ensureConceptStructureEditable(map);
+      const returningKitPart = map.mapType === "KB" &&
+        (body as Record<string, unknown>).returnToPalette === true;
+      if (returningKitPart) {
+        if (principalOf(response).role !== "learner") {
+          throw new KBMapPolicyError("kb_concept_return_blocked", "参加者本人だけが部品を戻せます。");
+        }
+        ensureMapIsEditable(map);
+      }
+      else ensureConceptStructureEditable(map);
       const mapId = map.mapId;
 
       const current = await getConceptForUpdate(client, conceptId, mapId);
       if (!current) return null;
       ensureConceptActive(current);
+      if (returningKitPart) {
+        const part = await client.query<{ connected: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM links WHERE map_id = $2
+                AND (source_concept_id = $1 OR target_concept_id = $1)) AS connected
+           FROM maps m
+           JOIN kit_concept_items item ON item.kit_definition_id = m.kit_definition_id
+           JOIN concept_provenance p ON p.source_concept_id = item.source_concept_id
+           WHERE m.id = $2 AND p.target_concept_id = $1 AND p.relation_type = 'CLONED_FROM'`,
+          [conceptId, mapId],
+        );
+        if (!part.rows[0] || part.rows[0].connected) {
+          throw new KBMapPolicyError("kb_concept_return_blocked",
+            part.rows[0] ? "この概念に接続しているリンクを先にパレットに戻してください。" : "キット由来の概念だけをパレットに戻せます。");
+        }
+      }
 
       const mergeChildren = await client.query<{ isReferenced: boolean }>(
         `
@@ -6359,7 +6404,7 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
            WHERE stage.id = $1::uuid`,
           [map.sessionStageId],
         );
-        if (owner.rows[0]?.protocolKey === STAGE1_PROTOCOL_KEY) {
+        if (returningKitPart || owner.rows[0]?.protocolKey === STAGE1_PROTOCOL_KEY) {
           const incident = await client.query<LinkSnapshot>(
             `SELECT id, map_id AS "mapId",
                     source_concept_id AS "sourceConceptId",

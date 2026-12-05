@@ -140,7 +140,7 @@ try {
   await call(`/session-stages/${stage("LESSON")}/complete`, {});
   await call(`/session-stages/${stage("PRIOR_MAP")}/start`, {});
   const sb = await call(`/session-stages/${stage("PRIOR_MAP")}/prior-map`, {});
-  async function verifyBrowser(targetMapId: string, ids: string[]) {
+  async function verifyBrowser(targetMapId: string, ids: string[], legacyLoopId = "") {
     const child = spawn(
       process.execPath,
       [
@@ -155,6 +155,7 @@ try {
           DIRECTION_SESSION: p.sessionId,
           DIRECTION_RUN: run.id,
           DIRECTION_MAP: targetMapId,
+          DIRECTION_LEGACY_LOOP: legacyLoopId,
           DIRECTION_CONCEPTS: JSON.stringify(ids),
           DIRECTION_CODE: p.issuedCode,
         },
@@ -164,6 +165,22 @@ try {
     );
     assert.equal((await once(child, "exit"))[0], 0, "real browser assertions");
   }
+  // Inject a historically valid self-loop before any editor mutations.
+  const legacyLoopId = randomUUID();
+  const initialConcept = (await pool.query<{ id: string }>(
+    "SELECT id FROM concepts WHERE map_id=$1 ORDER BY id LIMIT 1", [sb.id],
+  )).rows[0];
+  assert.ok(initialConcept, "the prior map contains a seeded concept");
+  const legacyLoop = { id: legacyLoopId, mapId: sb.id, sourceConceptId: initialConcept.id,
+    targetConceptId: initialConcept.id, label: "MOCK historical self-loop", provenance: [] };
+  await pool.query(
+    "INSERT INTO links(id,map_id,source_concept_id,target_concept_id,label) VALUES($1,$2,$3,$3,$4)",
+    [legacyLoopId, sb.id, initialConcept.id, legacyLoop.label],
+  );
+  assert.equal((await pool.query(
+    "UPDATE map_initial_snapshots SET snapshot=jsonb_set(snapshot,'{links}',(snapshot->'links') || $2::jsonb) WHERE map_id=$1",
+    [sb.id, JSON.stringify([legacyLoop])],
+  )).rowCount, 1);
   const sbIds: string[] = [];
   for (let i = 0; i < 3; i++) {
     const c = await call("/maps/" + sb.id + "/concepts", {
@@ -173,7 +190,7 @@ try {
     });
     sbIds.push(c.id);
   }
-  await verifyBrowser(sb.id, sbIds);
+  await verifyBrowser(sb.id, sbIds, legacyLoopId);
   // Browser reloads use the existing researcher-approved screen switch.
   // Return ownership to this fixture client before continuing Stage setup.
   auth = researcher;
@@ -223,7 +240,10 @@ try {
     await pool.query("SELECT count(*)::int AS count FROM research_events WHERE map_id=$1 AND target_id=$2 AND event_type='MOVE_LINK' AND outcome='SUCCESS'", [sb.id, sbLinks[0].id])
   ).rows[0].count;
   assert.equal(sbPositionHistory, 2, "initial link position and successful reconnect movement each record MOVE_LINK; the rejected follow-up position does not");
-  const sbHistory = (await pool.query("SELECT event_type,target_id FROM research_events WHERE map_id=$1 AND outcome='SUCCESS' AND event_type IN ('ADD_LINK','DELETE_LINK','RECONNECT_LINK') ORDER BY sequence_number",[sb.id])).rows;
+  const allSbLinkHistory = (await pool.query("SELECT event_type,target_id FROM research_events WHERE map_id=$1 AND outcome='SUCCESS' AND event_type IN ('ADD_LINK','DELETE_LINK','RECONNECT_LINK') ORDER BY sequence_number",[sb.id])).rows;
+  assert.deepEqual(allSbLinkHistory.filter(e => e.target_id === legacyLoopId).map(e => e.event_type),
+    ["RECONNECT_LINK", "DELETE_LINK"], "legacy repair and fixture removal are persisted");
+  const sbHistory = allSbLinkHistory.filter(e => e.target_id !== legacyLoopId);
   assert.equal(sbHistory.filter(e=>e.event_type==='ADD_LINK').length,1);
   assert.equal(sbHistory.filter(e=>e.event_type==='DELETE_LINK').length,0);
   assert.equal(sbHistory.filter(e=>e.event_type==='RECONNECT_LINK').length,5);

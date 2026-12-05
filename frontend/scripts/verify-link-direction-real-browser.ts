@@ -173,9 +173,51 @@ try {
       positionPatchStatuses.push(r.status());
   });
   await enter();
+  const legacyLoopId = process.env.DIRECTION_LEGACY_LOOP;
+  if (legacyLoopId) {
+    const selector = `[data-connector-id="${legacyLoopId}"]`;
+    const legacy = page.locator(selector);
+    const historical = (await snapshot()).find((row: { id: string }) => row.id === legacyLoopId);
+    assert.ok(historical);
+    assert.equal(historical.source, historical.target);
+    await legacy.locator(".link-connector-label").dblclick();
+    await legacy.and(page.locator(".is-reconnecting")).waitFor();
+    await drag(selector + " .is-source", historical.source);
+    await page.mouse.up();
+    const savedRepair = page.waitForResponse(r => r.request().method() === "PATCH" &&
+      new URL(r.url()).pathname === `/api/links/${legacyLoopId}/reconnect`);
+    await drag(selector + " .is-target", a);
+    await page.mouse.up();
+    assert.equal((await savedRepair).status(), 200);
+    await legacy.and(page.locator(":not(.is-reconnecting)")).waitFor();
+    await enter();
+    await legacy.waitFor();
+    assert.deepEqual((await snapshot()).find((row: { id: string }) => row.id === legacyLoopId),
+      { ...historical, target: a }, "same link ID and source survive reload with the repaired target");
+    console.log("PASS legacy self-loop repair on the original link after reload");
+
+    await legacy.locator(".link-connector-label").click();
+    page.once("dialog", dialog => dialog.accept());
+    const deleted = page.waitForResponse(r => r.request().method() === "DELETE" &&
+      new URL(r.url()).pathname === `/api/links/${legacyLoopId}`);
+    await page.getByRole("button", { name: "リンクを削除", exact: true }).click();
+    assert.equal((await deleted).status(), 200);
+    await legacy.waitFor({ state: "detached" });
+    mutations.length = 0;
+    positionPatches = 0;
+    positionPatchStatuses.length = 0;
+  }
   const initial = await snapshot();
   await add();
   await drag(".is-temporary .is-source", a);
+  await page.mouse.up();
+  await drag(".is-temporary .is-target", a);
+  await page.mouse.up();
+  const rejectedDraft = page.locator(".link-connector.is-temporary");
+  await rejectedDraft.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
+  assert.equal(await rejectedDraft.locator(".is-source.is-connected").count(), 1);
+  assert.equal(await rejectedDraft.locator(".is-target.is-connected").count(), 0);
+  assert.deepEqual(await snapshot(), initial);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   assert.deepEqual(await snapshot(), initial);

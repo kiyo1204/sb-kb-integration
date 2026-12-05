@@ -1390,13 +1390,13 @@ export default function MapPage({
     );
   }
 
-  async function deleteConcept(conceptId: string) {
+  async function deleteConcept(conceptId: string, returnToPalette = false) {
     const response = await apiFetch(
       `/api/concepts/${encodeURIComponent(conceptId)}`,
       {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientTimestamp: new Date().toISOString() }),
+        body: JSON.stringify({ returnToPalette, clientTimestamp: new Date().toISOString() }),
       },
     );
 
@@ -1424,7 +1424,7 @@ export default function MapPage({
       );
     }
 
-    if (deleted.mergeReleased) {
+    if (deleted.mergeReleased || returnToPalette) {
       await reloadMapFromServer();
       return;
     }
@@ -1453,6 +1453,10 @@ export default function MapPage({
     conceptIds: [string, string],
     label: string,
   ) {
+    if (state.status === "success" && state.map.links.some((link) =>
+      link.sourceConceptId !== link.targetConceptId &&
+      conceptIds.includes(link.sourceConceptId) && conceptIds.includes(link.targetConceptId)
+    )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
     setMergingConcepts(true);
 
     try {
@@ -2841,7 +2845,7 @@ export default function MapPage({
           trackMapEditorMutation(() => saveConceptLabel(conceptId, label))
         }
         onDeleteConcept={(conceptId) =>
-          trackMapEditorMutation(() => deleteConcept(conceptId))
+          trackMapEditorMutation(() => deleteConcept(conceptId, isKBMap))
         }
         onCreateLink={(sourceConceptId, targetConceptId, label) =>
           trackMapEditorMutation(() =>
@@ -3385,10 +3389,10 @@ function MapEditorShell({
     if (!before || before.id !== connector.id || before.saving || before.conflicted || !isObservationContextCurrent(before.context)) return;
     const next = { ...before, position: connector.position,
       sourceConceptId: connector.sourceConceptId,
-      targetConceptId: connector.targetConceptId, error: null };
+      targetConceptId: connector.targetConceptId, error: connector.error };
     reconnectionRef.current = next;
     setReconnectionDraft(next);
-    if (!next.sourceConceptId || !next.targetConceptId) return;
+    if (next.error || !next.sourceConceptId || !next.targetConceptId) return;
     const pending = { ...next, saving: true };
     reconnectionRef.current = pending;
     setReconnectionDraft(pending);
@@ -3492,8 +3496,29 @@ function MapEditorShell({
     setDrawer({ kind: "add-link" });
   }
 
+  const canReturnKitParts = isLearner && map.type === "KB" && !readOnly;
+
+  async function returnKitConcept() {
+    if (!activeConcept || drawerSaving || interactionLocked) return;
+    const conceptId = activeConcept.id;
+    if (map.links.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)) {
+      setDrawerFeedback({ type: "error", message: "この概念に接続しているリンクを先にパレットに戻してください。" });
+      return;
+    }
+    setDrawerSaving(true);
+    setDrawerFeedback(null);
+    try {
+      await onDeleteConcept(conceptId);
+      setDrawer({ kind: "closed" });
+    } catch (error) {
+      setDrawerFeedback({ type: "error", message: error instanceof Error ? error.message : "概念を戻せませんでした。" });
+    } finally {
+      setDrawerSaving(false);
+    }
+  }
+
   function openConceptEditor(concept: Concept) {
-    if (interactionLocked || !canEditConceptStructure || linkCreation) return;
+    if (interactionLocked || (!canEditConceptStructure && !canReturnKitParts) || linkCreation) return;
     setConceptLabel(concept.label);
     setDrawerFeedback(null);
     setDrawer({ kind: "edit-concept", conceptId: concept.id });
@@ -3709,7 +3734,7 @@ function MapEditorShell({
 
   async function handleLinkDelete() {
     if (!activeLink || drawerSaving || interactionLocked) return;
-    if (!window.confirm(`「${activeLink.label}」を削除しますか？`)) {
+    if (!canReturnKitParts && !window.confirm(`「${activeLink.label}」を削除しますか？`)) {
       void onCancelOperation("DELETE_LINK", activeLink.id);
       return;
     }
@@ -4023,7 +4048,7 @@ function MapEditorShell({
         <section className="map-editor-link-creation-status" aria-label="保存済みリンクの接続編集">
           {validReconnection.error && <p role="alert">{validReconnection.error}</p>}
           {validReconnection.error && !validReconnection.conflicted && validReconnection.sourceConceptId && validReconnection.targetConceptId &&
-            <button type="button" onClick={() => void updateReconnection(validReconnection)}>接続の保存を再試行</button>}
+            <button type="button" onClick={() => void updateReconnection({ ...validReconnection, error: null })}>接続の保存を再試行</button>}
           <button type="button" disabled={validReconnection.saving} onClick={cancelReconnection}>接続編集を取消</button>
         </section>
       )}
@@ -4168,7 +4193,7 @@ function MapEditorShell({
               void onCancelOperation(eventType, targetId)
             }
             onMapConceptSelect={
-              canEditConceptStructure ? openConceptEditor : undefined
+              canEditConceptStructure || canReturnKitParts ? openConceptEditor : undefined
             }
             onMapLinkSelect={openLinkEditor}
           />
@@ -4273,6 +4298,14 @@ function MapEditorShell({
                   </button>
                 </div>
               </form>
+            )}
+
+            {drawer.kind === "edit-concept" && activeConcept && canReturnKitParts && (
+              <div className="map-editor-drawer-form">
+                <p>選択中の概念：<strong>{activeConcept.label}</strong></p>
+                <button type="button" disabled={drawerSaving || interactionLocked}
+                  onClick={() => void returnKitConcept()}>パレットに戻す</button>
+              </div>
             )}
 
             {drawer.kind === "edit-concept" &&
@@ -4408,7 +4441,7 @@ function MapEditorShell({
                     disabled={drawerSaving || interactionLocked}
                     onClick={() => void handleLinkDelete()}
                   >
-                    {participantJapaneseCopy ? "リンクを削除" : "Linkを削除"}
+                    {canReturnKitParts ? "パレットに戻す" : participantJapaneseCopy ? "リンクを削除" : "Linkを削除"}
                   </button>
                   {canEditLinkLabel && (
                     <button
@@ -5193,7 +5226,6 @@ export function ConceptCanvas({
   const canOpenConceptDrawer =
     usesMapEditorDrawers &&
     !readOnly &&
-    canEditConceptStructure &&
     onMapConceptSelect !== undefined;
 
   function clientToCanvasPoint(clientX: number, clientY: number): Point | null {
@@ -5480,6 +5512,10 @@ export function ConceptCanvas({
       ) {
         return;
       }
+      if (sourceConceptId && sourceConceptId === targetConceptId) {
+        setLinkReconnectFeedback({ linkId: link.id, type: "error", message: "同じ概念には両端を接続できません。別の概念を選んでください。" });
+        return;
+      }
       setReconnectingLinkId(link.id);
       setLinkReconnectFeedback({
         linkId: link.id,
@@ -5525,6 +5561,12 @@ export function ConceptCanvas({
     ) {
       updated.sourceConceptId = connector.targetConceptId;
       updated.targetConceptId = conceptId;
+    }
+    if (updated.sourceConceptId && updated.sourceConceptId === updated.targetConceptId) {
+      const rejected = { ...connector, error: "同じ概念には両端を接続できません。別の概念を選んでください。" };
+      if (connector.kind === "reconnect") onReconnectionUpdate?.(rejected);
+      else updateTemporaryConnector(connector.id, () => rejected);
+      return;
     }
     if (connector.kind === "reconnect") {
       if (!readOnly) {
@@ -5760,6 +5802,10 @@ export function ConceptCanvas({
 
     const sourceConceptId = reconnectSourceConceptId;
     const targetConceptId = reconnectTargetConceptId;
+    if (sourceConceptId && sourceConceptId === targetConceptId) {
+      setLinkReconnectFeedback({ linkId: link.id, type: "error", message: "同じ概念には両端を接続できません。別の概念を選んでください。" });
+      return;
+    }
     setReconnectingLinkId(link.id);
     setLinkReconnectFeedback({
       linkId: link.id,

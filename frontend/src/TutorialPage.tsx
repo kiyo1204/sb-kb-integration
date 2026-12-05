@@ -357,7 +357,7 @@ function SbPracticeCanvas({
     const current = reconnectionDraft;
     if (!current || current.id !== connector.id || current.saving) return;
     const next = { ...current, ...connector };
-    if (!next.sourceConceptId || !next.targetConceptId) {
+    if (next.error || !next.sourceConceptId || !next.targetConceptId) {
       setReconnectionDraft(next);
       return;
     }
@@ -726,6 +726,10 @@ function KitPracticeCanvas({
   const concepts = placedConcepts.map(({ concept }) => concept);
   // ConceptCanvas uses the link array to distinguish new saved data from local moves.
   const links = useMemo(() => placedLinks.map(({ link }) => link), [placedLinks]);
+  const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
+  const [returnError, setReturnError] = useState<string | null>(null);
+  const selectedConcept = !storageBlocked && !reconnectionDraft
+    ? concepts.find(({ id }) => id === selectedConceptId) : undefined;
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
   const selectedLink = !storageBlocked && !reconnectionDraft
     ? links.find((link) => link.id === selectedLinkId)
@@ -803,7 +807,7 @@ function KitPracticeCanvas({
     if (!current || current.id !== connector.id || current.saving) return;
     if (current.sourceConceptId !== connector.sourceConceptId || current.targetConceptId !== connector.targetConceptId) invalidateResult();
     const next = { ...current, ...connector };
-    if (!next.sourceConceptId || !next.targetConceptId) {
+    if (next.error || !next.sourceConceptId || !next.targetConceptId) {
       setReconnectionDraft(next);
       return;
     }
@@ -999,7 +1003,7 @@ function KitPracticeCanvas({
             )}
           </section>
         )}
-        <div className={`map-editor-workspace${selectedLink ? " has-drawer" : ""}`}>
+        <div className={`map-editor-workspace${selectedLink || selectedConcept ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               mapId="tutorial-photosynthesis-kb"
@@ -1131,9 +1135,16 @@ function KitPracticeCanvas({
               }))}
               onMapLinkCreate={async () => undefined}
               onMapLinkSelect={(link) => {
-                if (!reconnectionDraft) setSelectedLinkId(link.id);
+                if (!reconnectionDraft) {
+                  setSelectedConceptId(null);
+                  setSelectedLinkId(link.id);
+                }
               }}
-              onMapConceptSelect={() => undefined}
+              onMapConceptSelect={(concept) => {
+                setSelectedConceptId(concept.id);
+                setSelectedLinkId(null);
+                setReturnError(null);
+              }}
               enablePracticeReconnection
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
@@ -1141,6 +1152,29 @@ function KitPracticeCanvas({
               onReconnectionCancel={() => { invalidateResult(); setReconnectionDraft(null); }}
             />
           </div>
+          {selectedConcept && (
+            <aside className="map-editor-drawer" aria-label="概念の操作">
+              <p>選択中の概念：<strong>{selectedConcept.label}</strong></p>
+              <button type="button" onClick={() => {
+                const conceptId = selectedConcept.id;
+                if (links.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId) ||
+                    kitDrafts.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)) {
+                  setReturnError("この概念に接続しているリンクを先にパレットに戻してください。");
+                  return;
+                }
+                if (update((current) => ({
+                  ...current,
+                  placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
+                  lastResult: null,
+                }))) {
+                  invalidateResult();
+                  setSelectedConceptId(null);
+                }
+              }}>パレットに戻す</button>
+              <button type="button" onClick={() => setSelectedConceptId(null)}>閉じる</button>
+              {returnError && <p role="alert">{returnError}</p>}
+            </aside>
+          )}
           {selectedLink && (
             <aside className="map-editor-drawer" aria-label="マップ編集">
               <div className="map-editor-drawer-heading">
@@ -1148,6 +1182,16 @@ function KitPracticeCanvas({
                 <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedLinkId(null)}>×</button>
               </div>
               <div className="map-editor-drawer-form">
+                <button type="button" onClick={() => {
+                  if (update((current) => ({
+                    ...current,
+                    placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
+                    lastResult: null,
+                  }))) {
+                    invalidateResult();
+                    setSelectedLinkId(null);
+                  }
+                }}>パレットに戻す</button>
                 <p className="link-label-fixed">キット由来のリンク名称：<strong>{selectedLink.label}</strong></p>
                 <button type="button" onClick={() => canvasTools.current?.editConnection?.(selectedLink)}>接続を編集</button>
               </div>
