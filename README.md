@@ -252,6 +252,8 @@ docker compose up -d --no-deps --force-recreate api
 
 ## LANでの模擬利用
 
+Kit-Buildスキップを含むリハーサルは、[専用模擬DBを使い、フロントエンドだけをLANに公開する手順](docs/plans/rehearsal-ui-unification.md#操作時の設定と記録の確認)を使います。
+
 閉じたLANでの開発・模擬データ確認に限り、Windowsの起動ショートカットを利用できます。
 
 ```powershell

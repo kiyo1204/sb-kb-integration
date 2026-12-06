@@ -12,10 +12,24 @@ import { isUuid } from "./delivery-reliability.js";
 // Capability does not replace per-run, credential or device authorization.
 export type ExperimentLearnerMode = "disabled" | "preview" | "enabled";
 let mode: ExperimentLearnerMode = "disabled";
-let rehearsalSkipSessions = new Set<string>();
+const rehearsalSkipPermissions = new Map<string, number>();
+const rehearsalSkipPermissionMs = 15 * 60 * 1000;
 
 export function canRequestRehearsalKbSkip(sessionId: string) {
-  return mode === "preview" && rehearsalSkipSessions.has(sessionId.toLowerCase());
+  if (mode !== "preview") return false;
+  return (rehearsalSkipPermissions.get(sessionId.toLowerCase()) ?? 0) > Date.now();
+}
+
+export function grantRehearsalKbSkip(sessionId: string) {
+  if (mode !== "preview") throw new Error("rehearsal_preview_required");
+  const now = Date.now();
+  for (const [id, expiry] of rehearsalSkipPermissions) {
+    if (expiry <= now) rehearsalSkipPermissions.delete(id);
+  }
+  const id = sessionId.toLowerCase();
+  const expiresAt = rehearsalSkipPermissions.get(id) ?? now + rehearsalSkipPermissionMs;
+  rehearsalSkipPermissions.set(id, expiresAt);
+  return new Date(expiresAt).toISOString();
 }
 export const experimentLearnerMode = () => mode;
 export const experimentLearnerEnabled = () => mode !== "disabled";
@@ -37,12 +51,7 @@ export const experimentAvailabilityMessage = () => mode === "preview"
 export async function initializeExperimentPreview(pool: Pool) {
   mode = "disabled";
   const requested = configuredExperimentLearnerMode(process.env);
-  const configuredSkips = process.env.STAGE1_REHEARSAL_KB_SKIP_SESSIONS?.trim();
-  const skipSessions = configuredSkips ? configuredSkips.split(",").map((id) => id.trim().toLowerCase()) : [];
-  if (skipSessions.some((id) => !isUuid(id)) || (skipSessions.length && requested !== "preview")) {
-    throw new Error("rehearsal_kb_skip_requires_preview_and_session_ids");
-  }
-  rehearsalSkipSessions = new Set(skipSessions);
+  rehearsalSkipPermissions.clear();
   if (requested === "disabled") return;
   if (requested === "preview") {
     let url: URL;
