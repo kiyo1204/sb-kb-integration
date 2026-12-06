@@ -4,7 +4,7 @@ import {registerExperimentResearchRoutes} from "./experiment-research.js";
 import {readKitBuildFeedbackWithSignature,readKitBuildMapSignature,type KitBuildFeedbackWithSignature} from "./kit-build-feedback.js";
 import {registerR05Routes} from "./r05-routes.js";
 import { ParticipantAccessError } from "./experiment-participant-access.js";
-import { initializeExperimentPreview, canRequestRehearsalKbSkip, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
+import { initializeExperimentPreview, experimentLearnerMode, grantRehearsalKbSkip, canRequestRehearsalKbSkip, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
 import { registerMaterialCatalogRoutes } from "./material-catalog-routes.js";
 import { registerExperimentRunRoutes } from "./experiment-run-routes.js";
 import { registerExperimentParticipantRoutes } from "./experiment-participant-routes.js";
@@ -2530,6 +2530,36 @@ app.post("/api/sessions/:sessionId/start", async (request, response) => {
       error: "session_start_failed",
       message: "Sessionを開始できませんでした。",
     });
+  }
+});
+
+app.post("/api/research/experiment-runs/:runId/participants/:sessionId/rehearsal-kb-skip-permission", async (request, response) => {
+  const { runId, sessionId } = request.params;
+  if (principalOf(response).role !== "researcher") return response.status(403).json({ error: "forbidden" });
+  if (experimentLearnerMode() !== "preview" || !uuidPattern.test(runId) || !uuidPattern.test(sessionId)) {
+    return response.status(404).json({ error: "not_found" });
+  }
+  try {
+    const eligibility = (await pool.query(
+      `SELECT (r.state <> 'ENDED' AND kb.status='PENDING' AND kb.started_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM maps WHERE session_stage_id=kb.id)) AS eligible
+         FROM experiment_run_sessions rs
+         JOIN experiment_runs r ON r.id=rs.run_id
+         JOIN sessions s ON s.id=rs.session_id AND s.protocol_key='SBKB_INTEGRATION_V1'
+         JOIN session_stages kb ON kb.session_id=s.id AND kb.stage_type='KB_MAP'
+         WHERE rs.run_id=$1 AND s.id=$2
+           AND NOT EXISTS (SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=s.id)`,
+      [runId, sessionId],
+    )).rows[0];
+    if (!eligibility) return response.status(404).json({ error: "not_found" });
+    if (!eligibility.eligible) return response.status(409).json({
+      error: "rehearsal_kb_skip_unavailable",
+      message: "Kit-Buildが未開始で、マップがないセッションだけ許可できます。",
+    });
+    return response.set("Cache-Control", "no-store").json({ expiresAt: grantRehearsalKbSkip(sessionId) });
+  } catch (error) {
+    console.error("Rehearsal Kit-Build skip permission failed", safeServerErrorCode(error));
+    return response.status(500).json({ error: "rehearsal_kb_skip_permission_failed" });
   }
 });
 
@@ -7118,7 +7148,7 @@ async function submitExpiredIntegrationMaps() {
 
 const autoSubmissionTimer = setInterval(() => void submitExpiredIntegrationMaps(), 1000);
 autoSubmissionTimer.unref();
-const server = app.listen(port, process.env.API_BIND_ADDRESS ?? "0.0.0.0", () => {
+const server = app.listen(port, experimentLearnerMode() === "preview" ? "127.0.0.1" : (process.env.API_BIND_ADDRESS ?? "0.0.0.0"), () => {
   void submitExpiredIntegrationMaps();
   console.log(`API listening on port ${port}`);
 });

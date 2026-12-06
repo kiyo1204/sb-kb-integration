@@ -9,9 +9,10 @@ import { requestDigest } from "../src/client-identity";
 const base = process.env.API_BASE_URL!,
   token = process.env.EXPERIMENT_BROWSER_TOKEN!,
   sid = process.env.EXPERIMENT_BROWSER_SESSION!;
+const host = process.env.REHEARSAL_BROWSER_VITE_HOST ?? "127.0.0.1";
 const vite = await createServer({
   server: {
-    host: "127.0.0.1",
+    host,
     port: 0,
     proxy: { "/api": { target: base, changeOrigin: true } },
   },
@@ -80,6 +81,35 @@ function tracePractice(testCase: string, phase: string, kind: string) {
   practiceTrace.push({ case: testCase, phase, kind });
 }
 learnerFlow: try {
+  const webUrl = vite.resolvedUrls!.network[0] ?? vite.resolvedUrls!.local[0];
+  if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
+    assert.equal(new URL(base).hostname, "127.0.0.1");
+    assert.equal(new URL(webUrl).hostname, host);
+    const researcherPage = await browser.newPage();
+    try {
+      await researcherPage.addInitScript(
+        (token) => sessionStorage.setItem("stage1-access-token", token),
+        process.env.RESEARCHER_API_TOKEN!,
+      );
+      await researcherPage.goto(new URL("/research/experiment-runs/" + process.env.EXPERIMENT_BROWSER_RUN, webUrl).href);
+      const row = researcherPage.getByRole("row").filter({ hasText: "TEST ONLY skip browser" });
+      await row.focus();
+      const canceled = researcherPage.waitForEvent("dialog");
+      researcherPage.once("dialog", (dialog) => void dialog.dismiss());
+      await row.press("Alt+Shift+k");
+      assert.ok((await canceled).message().includes("TEST ONLY skip browser"));
+      researcherPage.once("dialog", (dialog) => void dialog.accept());
+      const granted = researcherPage.waitForResponse((response) =>
+        new URL(response.url()).pathname.endsWith("/participants/" + sid + "/rehearsal-kb-skip-permission"));
+      await row.press("Alt+Shift+k");
+      const permission = await granted;
+      assert.equal(permission.status(), 200);
+      assert.ok(Date.parse((await permission.json()).expiresAt) > Date.now());
+      console.log("Rehearsal Kit-Build shortcut: PASS (" + host + ")");
+    } finally {
+      await researcherPage.close();
+    }
+  }
   const page = await browser.newPage({
     viewport: { width: 1366, height: 1200 },
   });
@@ -90,7 +120,7 @@ learnerFlow: try {
     key: `sbkb-practice-complete-v1:${sid}:${requestDigest(token)}`,
   });
   page.on("dialog", (d) => void d.accept());
-  await page.goto(vite.resolvedUrls!.local[0]);
+  await page.goto(webUrl);
   await page.locator("#home-access-code").fill(token);
   await page.locator("#home-access-code").press("Enter");
   async function refreshConnection(title: string) {
@@ -140,7 +170,7 @@ learnerFlow: try {
     token,
   );
   const second = await secondContext.newPage();
-  await second.goto(vite.resolvedUrls!.local[0] + `sessions/${sid}`);
+  await second.goto(new URL(`/sessions/${sid}`, webUrl).href);
   await second
     .getByRole("heading", { name: "この画面では利用できません", exact: true })
     .waitFor();

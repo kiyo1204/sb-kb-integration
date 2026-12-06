@@ -439,6 +439,7 @@ export default function ExperimentParticipantsPage({
                           runId={runId}
                           busy={busy}
                           enabled={view?.flowMode === "enabled"}
+                          preview={view?.flowMode === "preview"}
                           ended={r.state === "ENDED"}
                           perform={perform}
                         />
@@ -534,6 +535,7 @@ function ParticipantRow({
   busy,
   ended,
   enabled,
+  preview,
   perform,
 }: {
   p: Participant;
@@ -541,12 +543,28 @@ function ParticipantRow({
   busy: boolean;
   ended: boolean;
   enabled: boolean;
+  preview: boolean;
   perform: (path: string, body: unknown) => Promise<void>;
 }) {
   const [target, setTarget] = useState("");
   const candidates = p.clients.filter((c) => c.id !== p.activeClientId);
   return (
-    <tr>
+    <tr
+      tabIndex={preview && !ended ? 0 : undefined}
+      aria-keyshortcuts={preview && !ended ? "Alt+Shift+K" : undefined}
+      onClick={(e) => {
+        if (preview && !ended && e.target instanceof Element &&
+            !e.target.closest("a, button, select, input, label, summary")) e.currentTarget.focus();
+      }}
+      onKeyDown={(e) => {
+        if (!preview || ended || busy || e.repeat || e.target !== e.currentTarget ||
+            !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.code !== "KeyK") return;
+        e.preventDefault();
+        if (window.confirm(`「${p.label}」のセッションだけに、Kit-Buildのスキップを15分間許可しますか？`)) {
+          void perform(`/${runId}/participants/${p.id}/rehearsal-kb-skip-permission`, {});
+        }
+      }}
+    >
       <td>
         {p.label}
         <br />

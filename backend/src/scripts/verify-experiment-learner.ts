@@ -35,7 +35,7 @@ await new Promise<void>((r) => listener.close(() => r()));
 const readGateDir=await mkdtemp(join(tmpdir(),"sbkb-end-read-"));
 const enabledVerification = process.env.VERIFY_EXPERIMENT_ENABLED === "1";
 const base = "http://127.0.0.1:" + port;
-function spawnApi(skipSessions: string[] = [], allowLinkColors = false) {
+function spawnApi(allowLinkColors = false) {
   return spawn(process.execPath, ["--import",pathToFileURL(resolve("src/scripts/experiment-map-read-response-gate.js")).href,"dist/index.js"], {
     env: {
       ...process.env,
@@ -44,7 +44,6 @@ function spawnApi(skipSessions: string[] = [], allowLinkColors = false) {
       STAGE1_EXPERIMENT_LEARNER_PREVIEW: enabledVerification ? "0" : "1",
       STAGE1_EXPERIMENT_LEARNER_ENABLED: enabledVerification ? "1" : "0",
       STAGE1_KB_LINK_COLORS_NEW_RUNS: allowLinkColors ? "1" : "0",
-      STAGE1_REHEARSAL_KB_SKIP_SESSIONS: skipSessions.join(","),
     },
     stdio: "ignore",
     windowsHide: true,
@@ -69,9 +68,9 @@ async function stopApi() {
   server.kill();
   await exited;
 }
-async function restartApi(skipSessions: string[] = [], allowLinkColors = false) {
+async function restartApi(allowLinkColors = false) {
   await stopApi();
-  server = spawnApi(skipSessions, allowLinkColors);
+  server = spawnApi(allowLinkColors);
   await waitForApi();
 }
 let auth = researcher,
@@ -148,7 +147,17 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   const skipBrowserRun = process.env.RESEARCH_BROWSER_CHECKS === "1" ? await fixtureRun("skip browser") : null;
   const skipBrowser = skipBrowserRun ? await fixtureParticipant(skipBrowserRun, "skip browser") : null;
 
-  await restartApi([skipped.sessionId, started.sessionId, ...(skipBrowser ? [skipBrowser.sessionId] : [])]);
+  const permission = (sessionId: string, runId = skipRun) =>
+    root + "/" + runId + "/participants/" + sessionId + "/rehearsal-kb-skip-permission";
+  await call(permission(skipped.sessionId), "POST", {}, 401, randomUUID(), "");
+  await research(permission(skipped.sessionId, randomUUID()), "POST", {}, 404);
+  const grants = await Promise.all([
+    research(permission(skipped.sessionId), "POST", {}),
+    research(permission(skipped.sessionId), "POST", {}),
+  ]);
+  assert.equal(grants[0].data.expiresAt, grants[1].data.expiresAt);
+  assert.ok(Date.parse(grants[0].data.expiresAt) > Date.now());
+  await research(permission(started.sessionId), "POST", {});
   await research(`${root}/${skipRun}/start`, "POST", {});
   async function prepareScratch(participant: typeof skipped) {
     await claim(participant.issuedCode);
@@ -164,10 +173,12 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     return { path, sb, kb: stage("KB_MAP"), integration: stage("INTEGRATION_MAP") };
   }
   const normal = await prepareScratch(ordinary);
+  await call(permission(ordinary.sessionId), "POST", {}, 403);
   assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
   const alreadyStarted = await prepareScratch(started);
   await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
+  await research(permission(started.sessionId), "POST", {}, 409);
   assert.equal((await call(alreadyStarted.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
   await call(`/session-stages/${alreadyStarted.kb}/complete`, "POST", {}, 409);
@@ -199,7 +210,12 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     assert.equal((await once(child, "exit"))[0], 0, "rehearsal skip browser");
   }
 
+  await research(permission(ordinary.sessionId), "POST", {});
+  await claim(ordinary.issuedCode);
+  assert.equal((await call(normal.path)).data.canSkipKitBuild, true);
   await restartApi();
+  assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
+  await claim(skipped.issuedCode);
   const resumed = (await call(target.path)).data;
   assert.equal(resumed.kitBuildSkipped, true);
   assert.equal(resumed.currentStage.id, target.integration);
@@ -387,7 +403,7 @@ learnerVerification: try {
     });
   await checkMapReadEndOrdering(pool,base,mat.id,readGateDir);
   await checkStartPool(base, mat.id);
-  await restartApi([], true);
+  await restartApi(true);
   const requestKey = randomUUID();
   const runRequest = {
     name: "TEST ONLY learner flow",
@@ -1052,7 +1068,7 @@ learnerVerification: try {
   }
   // Separate browser Session, never use completed data as an editable fixture.
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") {
-    await restartApi([], true);
+    await restartApi(true);
     const browserRun = (
       await research(
         root,
