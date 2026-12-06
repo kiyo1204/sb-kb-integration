@@ -11,7 +11,9 @@ type Completed = {
   materialVersionId: string;
   integrationSeconds: number;
 };
+type RunKind = "normal" | "rehearsal";
 type Run = {
+  runKind: RunKind;
   id: string;
   name: string;
   catalogVersionId: string;
@@ -70,6 +72,8 @@ function CreateRun() {
     [name, setName] = useState(""),
     [versionId, setVersionId] = useState(""),
     [planned, setPlanned] = useState("");
+  const [runKind, setRunKind] = useState<RunKind>("normal");
+  const [rehearsalAvailable, setRehearsalAvailable] = useState(false);
   const [linkColors, setLinkColors] = useState(false);
   const [linkColorsAvailable, setLinkColorsAvailable] = useState(false);
   const [busy, setBusy] = useState(false),
@@ -78,10 +82,11 @@ function CreateRun() {
     submitted = useRef(false);
   useEffect(() => {
     let mounted = true;
-    request<{ versions: Completed[]; kbLinkColorsAvailable?: boolean }>("/material-versions")
+    request<{ versions: Completed[]; kbLinkColorsAvailable?: boolean; rehearsalAvailable?: boolean }>("/material-versions")
       .then((d) => {
         if (mounted) {
           setMaterials(d.versions);
+          setRehearsalAvailable(d.rehearsalAvailable === true);
           setLinkColorsAvailable(d.kbLinkColorsAvailable === true);
         }
       })
@@ -122,6 +127,7 @@ function CreateRun() {
         name: name.trim(),
         catalogVersionId: versionId,
         plannedParticipants: count,
+        runKind,
         ...(linkColors ? { kbLinkFeedbackMode: "link_colors_v1" } : {}),
       },
       signature = JSON.stringify(body);
@@ -227,6 +233,19 @@ function CreateRun() {
                   非負の整数を入力してください。保存形式は32bit整数（0〜2,147,483,647）です。参加者登録の上限ではありません。
                 </p>
               )}
+              <label htmlFor="run-kind">
+                <span id="run-kind-label">実施区分（作成時に固定）</span>
+                <select
+                  id="run-kind"
+                  aria-labelledby="run-kind-label"
+                  value={runKind}
+                  disabled={busy || !rehearsalAvailable}
+                  onChange={(e) => setRunKind(e.target.value === "rehearsal" ? "rehearsal" : "normal")}
+                >
+                  <option value="normal">通常実施</option>
+                  {rehearsalAvailable && <option value="rehearsal">リハーサル実施</option>}
+                </select>
+              </label>
               {linkColorsAvailable && (
                 <label htmlFor="run-link-feedback">
                   <input
@@ -399,7 +418,7 @@ function RunList() {
                         key={r.id}
                         className={r.id === created ? "is-new-run" : ""}
                       >
-                        <td>{r.name}</td>
+                        <td>{r.name}<br /><span className="material-muted">{r.runKind === "rehearsal" ? "リハーサル実施" : "通常実施"}</span></td>
                         <td>
                           <a href={`/research/materials/${r.catalogVersionId}`}>
                             {r.materialTitle} / バージョン {r.materialVersion}

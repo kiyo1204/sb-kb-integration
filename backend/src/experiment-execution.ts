@@ -12,25 +12,6 @@ import { isUuid } from "./delivery-reliability.js";
 // Capability does not replace per-run, credential or device authorization.
 export type ExperimentLearnerMode = "disabled" | "preview" | "enabled";
 let mode: ExperimentLearnerMode = "disabled";
-const rehearsalSkipPermissions = new Map<string, number>();
-const rehearsalSkipPermissionMs = 15 * 60 * 1000;
-
-export function canRequestRehearsalKbSkip(sessionId: string) {
-  if (mode !== "preview") return false;
-  return (rehearsalSkipPermissions.get(sessionId.toLowerCase()) ?? 0) > Date.now();
-}
-
-export function grantRehearsalKbSkip(sessionId: string) {
-  if (mode !== "preview") throw new Error("rehearsal_preview_required");
-  const now = Date.now();
-  for (const [id, expiry] of rehearsalSkipPermissions) {
-    if (expiry <= now) rehearsalSkipPermissions.delete(id);
-  }
-  const id = sessionId.toLowerCase();
-  const expiresAt = rehearsalSkipPermissions.get(id) ?? now + rehearsalSkipPermissionMs;
-  rehearsalSkipPermissions.set(id, expiresAt);
-  return new Date(expiresAt).toISOString();
-}
 export const experimentLearnerMode = () => mode;
 export const experimentLearnerEnabled = () => mode !== "disabled";
 // Compatibility for existing isolated verification callers.
@@ -51,7 +32,6 @@ export const experimentAvailabilityMessage = () => mode === "preview"
 export async function initializeExperimentPreview(pool: Pool) {
   mode = "disabled";
   const requested = configuredExperimentLearnerMode(process.env);
-  rehearsalSkipPermissions.clear();
   if (requested === "disabled") return;
   if (requested === "preview") {
     let url: URL;

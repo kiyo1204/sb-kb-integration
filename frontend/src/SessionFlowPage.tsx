@@ -1,4 +1,3 @@
-import { newClientId } from "./client-identity";
 import {Survey,ResearchSurvey} from "./Survey";
 import TutorialPage from "./TutorialPage";
 import { hasCompletedPracticeProgress } from "./practice-completion";
@@ -42,7 +41,6 @@ type SessionFlow = {
     groupActivitySeconds: number | null;
   };
   serverNow: string;
-  canSkipKitBuild?: boolean;
   kitBuildSkipped?: boolean;
   currentMapSubmitted: boolean;
   currentIntegrationMapExists: boolean;
@@ -376,23 +374,6 @@ function SessionDashboard({
     }
   }
 
-  async function skipKitBuild() {
-    if (!flow?.canSkipKitBuild || flow.currentStage?.stageType !== "KB_MAP" || busy) return;
-    if (!window.confirm("Kit-Buildを提出せずにスキップし、統合マップへ進みますか？")) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await requestJson(`/api/session-stages/${flow.currentStage.id}/skip-rehearsal-kb`, "POST", {
-        requestKey: newClientId(),
-      });
-      await reload();
-    } catch {
-      setError("Kit-Buildのスキップを確認できませんでした。画面を再読み込みして進行状況を確認してください。");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function openCurrentStage() {
     if (!flow?.currentStage || busy) return;
     const stage = flow.currentStage;
@@ -646,11 +627,6 @@ function SessionDashboard({
                   ? "続ける"
                   : "開始する"}
             </button>}
-            {isLearner && current.stageType === "KB_MAP" && flow.canSkipKitBuild && (
-              <button type="button" className="session-secondary-button" disabled={busy} onClick={() => void skipKitBuild()}>
-                Kit-Buildをスキップ
-              </button>
-            )}
             {isLearner && current.stageType === "INTEGRATION_MAP" && flow.kitBuildSkipped && (
               <p role="status">Kit-Buildをスキップしました。</p>
             )}

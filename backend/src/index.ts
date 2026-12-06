@@ -4,7 +4,7 @@ import {registerExperimentResearchRoutes} from "./experiment-research.js";
 import {readKitBuildFeedbackWithSignature,readKitBuildMapSignature,type KitBuildFeedbackWithSignature} from "./kit-build-feedback.js";
 import {registerR05Routes} from "./r05-routes.js";
 import { ParticipantAccessError } from "./experiment-participant-access.js";
-import { initializeExperimentPreview, experimentLearnerMode, grantRehearsalKbSkip, canRequestRehearsalKbSkip, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
+import { initializeExperimentPreview, experimentLearnerMode, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
 import { registerMaterialCatalogRoutes } from "./material-catalog-routes.js";
 import { registerExperimentRunRoutes } from "./experiment-run-routes.js";
 import { registerExperimentParticipantRoutes } from "./experiment-participant-routes.js";
@@ -2313,16 +2313,18 @@ app.get(
 );
 
 const rehearsalKbSkipReady = `
-  SELECT 1 FROM session_stages kb
+  SELECT draft.id FROM session_stages kb
     JOIN sessions s ON s.id=kb.session_id
     JOIN experiment_run_sessions rs ON rs.session_id=s.id
     JOIN experiment_runs r ON r.id=rs.run_id
+    JOIN experiment_run_catalog run ON run.run_id=r.id AND run.run_kind='rehearsal'
+    JOIN maps draft ON draft.session_stage_id=kb.id AND draft.type='KB'
+      AND draft.status='DRAFT' AND draft.submitted_at IS NULL
     JOIN experiment_material_versions v ON v.id=r.material_version_id AND v.kit_id=s.research_kit_definition_id
   WHERE kb.id=$1 AND s.id=$2 AND s.protocol_key='SBKB_INTEGRATION_V1'
     AND s.status='IN_PROGRESS' AND r.state='RUNNING' AND kb.stage_type='KB_MAP'
-    AND kb.status='PENDING' AND kb.started_at IS NULL
+    AND kb.status='IN_PROGRESS' AND kb.started_at IS NOT NULL
     AND kb.id=(SELECT id FROM session_stages WHERE session_id=s.id AND status<>'COMPLETED' ORDER BY order_index LIMIT 1)
-    AND NOT EXISTS (SELECT 1 FROM maps WHERE session_stage_id=kb.id)
     AND EXISTS (
       SELECT 1 FROM session_stages sb JOIN maps m ON m.session_stage_id=sb.id
       WHERE sb.session_id=s.id AND sb.stage_type='PRIOR_MAP' AND sb.status='COMPLETED'
@@ -2359,7 +2361,7 @@ app.get("/api/sessions/:sessionId/flow", async (request, response) => {
     const actor = principalOf(response);
     const skipCapability = actor.role === "learner" && actor.experiment &&
       actor.sessionId === sessionId && flow.currentStage?.stageType === "KB_MAP" &&
-      canRequestRehearsalKbSkip(sessionId) &&
+      experimentLearnerMode() === "preview" &&
       Boolean((await pool.query(rehearsalKbSkipReady, [flow.currentStage.id, sessionId])).rowCount);
     const skipped = flow.session.protocolKey === "SBKB_INTEGRATION_V1" && Boolean((await pool.query(
       `SELECT 1 FROM experiment_rehearsal_kb_skips k JOIN session_stages st ON st.id=k.stage_id WHERE st.session_id=$1`,
@@ -2533,36 +2535,6 @@ app.post("/api/sessions/:sessionId/start", async (request, response) => {
   }
 });
 
-app.post("/api/research/experiment-runs/:runId/participants/:sessionId/rehearsal-kb-skip-permission", async (request, response) => {
-  const { runId, sessionId } = request.params;
-  if (principalOf(response).role !== "researcher") return response.status(403).json({ error: "forbidden" });
-  if (experimentLearnerMode() !== "preview" || !uuidPattern.test(runId) || !uuidPattern.test(sessionId)) {
-    return response.status(404).json({ error: "not_found" });
-  }
-  try {
-    const eligibility = (await pool.query(
-      `SELECT (r.state <> 'ENDED' AND kb.status='PENDING' AND kb.started_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM maps WHERE session_stage_id=kb.id)) AS eligible
-         FROM experiment_run_sessions rs
-         JOIN experiment_runs r ON r.id=rs.run_id
-         JOIN sessions s ON s.id=rs.session_id AND s.protocol_key='SBKB_INTEGRATION_V1'
-         JOIN session_stages kb ON kb.session_id=s.id AND kb.stage_type='KB_MAP'
-         WHERE rs.run_id=$1 AND s.id=$2
-           AND NOT EXISTS (SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=s.id)`,
-      [runId, sessionId],
-    )).rows[0];
-    if (!eligibility) return response.status(404).json({ error: "not_found" });
-    if (!eligibility.eligible) return response.status(409).json({
-      error: "rehearsal_kb_skip_unavailable",
-      message: "Kit-Buildが未開始で、マップがないセッションだけ許可できます。",
-    });
-    return response.set("Cache-Control", "no-store").json({ expiresAt: grantRehearsalKbSkip(sessionId) });
-  } catch (error) {
-    console.error("Rehearsal Kit-Build skip permission failed", safeServerErrorCode(error));
-    return response.status(500).json({ error: "rehearsal_kb_skip_permission_failed" });
-  }
-});
-
 app.post("/api/session-stages/:stageId/skip-rehearsal-kb", async (request, response) => {
   const { stageId } = request.params;
   const actor = principalOf(response);
@@ -2576,6 +2548,12 @@ app.post("/api/session-stages/:stageId/skip-rehearsal-kb", async (request, respo
   }
   try {
     const result = await withTransaction(async (client) => {
+      // Final submission locks the map before the session/stage. Use the same order.
+      const draft = await client.query<{ id: string }>(
+        `SELECT m.id FROM maps m JOIN session_stages st ON st.id=m.session_stage_id
+         WHERE st.id=$1 AND st.session_id=$2 AND m.type='KB' FOR NO KEY UPDATE OF m`,
+        [stageId, actor.sessionId],
+      );
       const stage = await lockSessionStageProgress(client, stageId);
       if (!stage || stage.sessionId !== actor.sessionId || stage.stageType !== "KB_MAP") return "not_found";
       // The transaction already holds the current-device and running-experiment locks.
@@ -2583,17 +2561,21 @@ app.post("/api/session-stages/:stageId/skip-rehearsal-kb", async (request, respo
         "SELECT 1 FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [stage.id],
       );
       if (saved.rowCount) return "skipped";
-      if (!canRequestRehearsalKbSkip(stage.sessionId)) return "not_found";
-      if (!(await client.query(rehearsalKbSkipReady, [stage.id, stage.sessionId])).rowCount) return "conflict";
+      if (experimentLearnerMode() !== "preview" || !(await client.query(
+        `SELECT 1 FROM experiment_run_sessions rs JOIN experiment_run_catalog run ON run.run_id=rs.run_id
+         WHERE rs.session_id=$1 AND run.run_kind='rehearsal'`, [stage.sessionId],
+      )).rowCount) return "not_found";
+      const eligible = (await client.query<{ id: string }>(rehearsalKbSkipReady, [stage.id, stage.sessionId])).rows[0];
+      if (!eligible || eligible.id !== draft.rows[0]?.id) return "conflict";
 
       const inserted = await client.query(
-        `INSERT INTO experiment_rehearsal_kb_skips (stage_id, request_key)
-         VALUES ($1, $2) ON CONFLICT (request_key) DO NOTHING RETURNING stage_id`, [stage.id, requestKey],
+        `INSERT INTO experiment_rehearsal_kb_skips (stage_id, request_key, draft_map_id)
+         VALUES ($1, $2, $3) ON CONFLICT (request_key) DO NOTHING RETURNING stage_id`, [stage.id, requestKey, eligible.id],
       );
       if (inserted.rowCount !== 1) return "conflict";
       const updated = await client.query(
-        `UPDATE session_stages st SET status='COMPLETED', started_at=k.skipped_at, completed_at=k.skipped_at
-         FROM experiment_rehearsal_kb_skips k WHERE st.id=$1 AND k.stage_id=st.id AND st.status='PENDING'`, [stage.id],
+        `UPDATE session_stages st SET status='COMPLETED', completed_at=k.skipped_at
+         FROM experiment_rehearsal_kb_skips k WHERE st.id=$1 AND k.stage_id=st.id AND st.status='IN_PROGRESS'`, [stage.id],
       );
       if (updated.rowCount !== 1) throw new Error("rehearsal_skip_progress_mismatch");
       return "skipped";

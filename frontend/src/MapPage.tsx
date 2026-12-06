@@ -486,6 +486,7 @@ type SessionFlowResponse = {
   };
   serverNow: string;
   currentMapSubmitted: boolean;
+  canSkipKitBuild?: boolean;
   currentIntegrationMapExists: boolean;
   currentMapAutoSubmittedAt: string | null;
   currentStage: {
@@ -494,6 +495,12 @@ type SessionFlowResponse = {
     startedAt: string | null;
   } | null;
   stages: { id: string; status: "PENDING" | "IN_PROGRESS" | "COMPLETED" }[];
+};
+
+type CanvasTools = {
+  fit: () => void;
+  editConnection?: (link: MapLink) => void;
+  hasUnsavedInteraction?: () => boolean;
 };
 
 function stageDisplayName(type: string) {
@@ -585,6 +592,7 @@ export default function MapPage({
   const [undoRedoState, setUndoRedoState] = useState<UndoRedoState | null>(
     null,
   );
+  const [rehearsalSkipMapId, setRehearsalSkipMapId] = useState<string | null>(null);
   const [undoRedoBusy, setUndoRedoBusy] = useState(false);
   const [undoRedoFeedback, setUndoRedoFeedback] = useState<string | null>(null);
   const [canvasLinkCreation, setCanvasLinkCreation] = useState<{
@@ -2193,6 +2201,8 @@ export default function MapPage({
           );
           if (!flowResponse.ok) throw new Error("Session flow refresh failed");
           const flow = (await flowResponse.json()) as SessionFlowResponse;
+          setRehearsalSkipMapId(isLearner && map.type === "KB" && flow.canSkipKitBuild &&
+            flow.currentStage?.id === map.sessionStageId ? map.id : null);
           if (
             isLearner &&
             map.type === "INTEGRATION" &&
@@ -2835,6 +2845,17 @@ export default function MapPage({
         undoRedoFeedback={undoRedoFeedback}
         onUndoRedo={performUndoRedo}
         onSubmit={submitMap}
+        onRehearsalSkip={rehearsalSkipMapId === state.map.id && online ? async () => {
+          const { sessionId, sessionStageId } = state.map;
+          if (!sessionId || !sessionStageId) return;
+          const response = await apiFetch(`/api/session-stages/${sessionStageId}/skip-rehearsal-kb`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ requestKey: newClientId() }),
+          });
+          if (!response.ok) throw new Error("Kit-Buildをスキップできませんでした。");
+          navigate(`/sessions/${encodeURIComponent(sessionId)}`);
+        } : undefined}
         onCancelOperation={(eventType, targetId) =>
           recordMapOperationCancellation(state.map.id, eventType, targetId)
         }
@@ -3165,6 +3186,7 @@ function MapEditorShell({
   undoRedoFeedback,
   onUndoRedo,
   onSubmit,
+  onRehearsalSkip,
   onCancelOperation,
   onCreateConcept,
   onSaveConceptLabel,
@@ -3211,6 +3233,7 @@ function MapEditorShell({
   undoRedoFeedback?: string | null;
   onUndoRedo?: (action: "UNDO" | "REDO") => Promise<void>;
   onSubmit: () => Promise<void>;
+  onRehearsalSkip?: () => Promise<void>;
   onCancelOperation: (
     eventType: CancellableMapEventType,
     targetId?: string,
@@ -3285,7 +3308,27 @@ function MapEditorShell({
       : undefined;
   const isSaving =
     saveStatus === "saving" || positionSaving || drawerSaving || additionalBusy;
-  const interactionLocked = readOnly || deadlineReached || additionalBusy;
+  const [skipEntryOpen, setSkipEntryOpen] = useState(false);
+  const [skipEntry, setSkipEntry] = useState("");
+  const [skipBusy, setSkipBusy] = useState(false);
+  const [skipWarning, setSkipWarning] = useState<string | null>(null);
+  const skipInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (skipEntryOpen) skipInputRef.current?.focus(); }, [skipEntryOpen]);
+  const canOpenRehearsalSkip = Boolean(onRehearsalSkip) && !readOnly;
+  useEffect(() => {
+    if (!canOpenRehearsalSkip) return;
+    function openSkipEntry(event: KeyboardEvent) {
+      if (!event.repeat && event.altKey && event.shiftKey &&
+          !event.ctrlKey && !event.metaKey && event.code === "KeyK") {
+        event.preventDefault();
+        setSkipEntryOpen(true);
+        skipInputRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", openSkipEntry);
+    return () => window.removeEventListener("keydown", openSkipEntry);
+  }, [canOpenRehearsalSkip]);
+  const interactionLocked = readOnly || deadlineReached || additionalBusy || skipBusy;
   const reserveIntegrationDeadlineLayout =
     isLearner &&
     map.type === "INTEGRATION" &&
@@ -3764,7 +3807,27 @@ function MapEditorShell({
     setLinkCreation(null);
   }
 
-  const canvasFitRef=useRef<{fit:()=>void; editConnection?: (link: MapLink) => void}>(null);
+  const canvasFitRef=useRef<CanvasTools>(null);
+
+  async function confirmRehearsalSkip(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!onRehearsalSkip || readOnly || submitting || skipBusy || skipEntry.trim() !== "skip-kb") return;
+    if (isSaving || hasSaveError || drawer.kind !== "closed" || validReconnection ||
+        linkCreation || linkCreationSaving || canvasFitRef.current?.hasUnsavedInteraction?.()) {
+      setSkipWarning("編集中の内容を保存するか、編集を取り消してから再度お試しください。保存エラーが続く場合は再読込で保存済みの状態を確認してください。");
+      return;
+    }
+    if (!window.confirm("保存済みのマップを下書きとして残し、Kit-Buildをスキップして統合マップへ進みますか？")) return;
+    setSkipBusy(true);
+    setSkipWarning(null);
+    try {
+      await onRehearsalSkip();
+    } catch {
+      setSkipWarning("スキップを確認できませんでした。画面を再読み込みして進行状況を確認してください。");
+    } finally {
+      setSkipBusy(false);
+    }
+  }
   const experimentLayout=map.sessionProtocolKey==="SBKB_INTEGRATION_V1";
   const experimentKB = experimentLayout && isLearner && map.type === "KB";
   const kbSubmissionHint = readOnly
@@ -3886,6 +3949,21 @@ function MapEditorShell({
           )}
           {!isLearner && <span>{map.type === "GOAL" ? "ゴールマップ" : mapTitle}</span>}
         </div>
+        {onRehearsalSkip && !readOnly && skipEntryOpen && (
+          <form onSubmit={(event) => void confirmRehearsalSkip(event)}>
+            <label>
+              リハーサル操作コード
+              <input ref={skipInputRef} value={skipEntry} onChange={(event) => setSkipEntry(event.target.value)} disabled={skipBusy} />
+            </label>
+            <button type="submit" disabled={skipBusy || skipEntry.trim() !== "skip-kb"}>確認へ進む</button>
+            <button type="button" disabled={skipBusy} onClick={() => {
+              setSkipEntryOpen(false);
+              setSkipEntry("");
+              setSkipWarning(null);
+            }}>入力を閉じる</button>
+            {skipWarning && <p role="alert">{skipWarning}</p>}
+          </form>
+        )}
         <div className="map-editor-header-actions">
           {experimentLayout && creationTools}
           {experimentLayout && !isLearner && (
@@ -4744,7 +4822,7 @@ export function ConceptCanvas({
   mapId: string;
   mapType: MapResponse["type"];
   allowMergeRelease?: boolean;
-  fitRef?: Ref<{fit:()=>void; editConnection?: (link: MapLink) => void}>;
+  fitRef?: Ref<CanvasTools>;
   concepts: Concept[];
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
   links: MapLink[];
@@ -6286,6 +6364,10 @@ export function ConceptCanvas({
     () => ({
       editConnection: (link: MapLink) => editConnection(link),
       fit: fitCanvas,
+      hasUnsavedInteraction: () => Boolean(
+        kitTemporaryConnectors.length || activeDragRef.current || activeConnectorDragRef.current ||
+        touchPaletteDragRef.current || editingConceptId
+      ),
     }),
   );
 
