@@ -572,7 +572,9 @@ KBの任意追加、固定部品の名称変更・固定概念の削除、統合
 - 現行の参加者フローはKit-Buildマップの最終提出でマップを提出済みにし、活動を完了扱いにする。進行画面の汎用完了APIはKit-Buildを完了できない。統合マップの初回作成は、画面とAPIの両方で提出済みScratch-BuildとKit-Buildを前提とし、Kit-BuildからキットIDを取得する。活動だけを完了扱いにしても統合に進めない。
 - PR #107の参照欄は左右を独立して取得し、Kit-Build参照が404の場合でもScratch-Build参照を表示できる。両方とも本人の同一セッションの提出済みマップを参照する。
 
-### 推奨する操作と適用範囲
+### 初版の設計記録
+
+以下の初版設計は経緯として残す。現在の操作と適用範囲は「操作時の設定と記録の確認」を参照。
 
 1. 対象は隔離された `preview` で、研究者が明示指定した `SBKB_INTEGRATION_V1` のリハーサルセッションに限る。参加者一覧の行から対象を選び、研究者が確認したセッションにだけサーバーが期限付き許可を出す。通常モード、未指定のセッション、旧プロトコル、P02操作練習、R05は対象外。
 2. Scratch-Build提出後、進行画面でKit-Buildが次の活動になった時点に、本人の現行認証・端末で「Kit-Buildをスキップ」を表示する。確認画面で統合マップに進むこととKit-Buildが提出扱いにならないことを知らせる。初版はKit-Build未開始かつマップ未作成に限定する。
@@ -632,22 +634,74 @@ KBの任意追加、固定部品の名称変更・固定概念の削除、統合
 
 #### 操作時の設定と記録の確認
 
-- 許可は研究者の参加者一覧から選んだ1セッションだけに発行する。APIのメモリーに15分だけ保持し、有効な許可への再送は期限を延長しない。API再起動後に未確定の許可は残らない。確定済み記録の復元・統合進行・研究用出力からの除外は従来どおり。
-- 専用模擬DBで、研究者以外・対象実施違い・未許可・開始後の拒否と、重複許可・確定、再読込、統合提出を確認する。ループバックとホストのLANアドレスで同じフロントエンドのプロキシを通し、別端末の有無も記録する。
-1. READMEの隔離DB手順で、新規の専用模擬DBを準備する。既存Compose DBや実DBは使わない。
-2. `NODE_ENV=development`、`STAGE1_MOCK_DATA=ONLY_SYNTHETIC`、`STAGE1_EXPERIMENT_LEARNER_ENABLED=0`、`STAGE1_EXPERIMENT_LEARNER_PREVIEW=1` を設定し、`npm run db:mock --prefix backend -- serve --name <専用模擬DB名>` でホスト上のAPIを起動する。APIと専用模擬DBはループバック限定。
-3. ホストのフロントエンドをローカルでは `--host 127.0.0.1`、閉じたLANでは `--host <ホストのLAN IPv4>` を指定して起動する（例 `npm run dev --prefix frontend -- --host <ホストのLAN IPv4>`）。`API_PROXY_TARGET` にはホストのループバック上のAPIを指定する（例 `http://127.0.0.1:3000`）。端末はフロントエンドのURLだけを開き、同一オリジンの `/api` を使う。LANのHTTPは合成データ専用とし、フロントエンドのポートだけをプライベートネットワークのローカルサブネットに公開する。
-4. 研究者は参加者一覧で対象行にフォーカスし、`Alt+Shift+K` を押す。対象ラベルが表示された確認画面で許可する。
-5. 参加者は通常どおりScratch-Buildを提出する。許可が有効で、Kit-Buildが未開始・マップ未作成の場合に「Kit-Buildをスキップ」が現れる。本人が確定すると、既存の処理でスキップ記録と進捗を同時に保存し、統合へ進む。
-6. 受付を終えるには新規許可を発行しない。発行済みの未確定の許可は15分で失効する。確定済みセッションは従来の認証で再開できる。
-7. 合成データのスキップ記録は、通常の研究用出力ではなく専用の読み取り専用確認で照合する。対象模擬DB以外へ接続しないため、コマンドの前に `DATABASE_URL` を外し、`NODE_ENV=development` と `STAGE1_MOCK_DATA=ONLY_SYNTHETIC` を設定したうえで次を実行する。
+1. READMEの隔離DB手順で、人工データ専用の模擬DBを準備する。preview APIと専用模擬DBはループバックに限定する。閉じたLANではフロントエンドだけをホストのLAN IPv4にバインドし、同一オリジンの /api からループバック上のAPIへ接続する。
+2. 研究者は実施作成で「リハーサル実施」を選び、参加者を登録して実施を開始する。既定の「通常実施」と既存の実施からはスキップできない。
+3. 参加者はScratch-Buildを提出し、Kit-Buildの編集画面を開く。Alt+Shift+K で開く入力欄に skip-kb と入力し、本人が統合マップへの進行を確認する。未確定の編集は先に保存または取り消す。保存済みのKit-Buildは下書きのまま残る。
+4. セッション画面から統合マップを開始・再開する。スキップ後はScratch-Buildの参照とキット一覧を利用できる。スキップと最終提出が競合した場合は、先に確定した操作だけを有効とする。
+5. 確定済みの記録は旧方式のものも引き継ぐ。研究用出力から対象セッションを除外する。運用を止めるときはリハーサル実施の作成・開始を止め、記録を保持する。
+6. スキップ記録の照合は対象の模擬DBで DATABASE_URL を外し、NODE_ENV=development と STAGE1_MOCK_DATA=ONLY_SYNTHETIC を設定して行う。
+
+#### 専用模擬DB・preview API・閉じたLANでの起動例
+
+各操作は専用のPowerShellウィンドウで行う。研究者用トークンや参加者コードを記録・共有しない。READMEの模擬DB防護条件を満たさない場合は中止し、既存Compose DBへ接続しない。
+
+**1. DBを準備するウィンドウ（リポジトリルート）**
+
+```powershell
+if (Test-Path Env:DATABASE_URL) { throw 'DATABASE_URL is set; abort' }
+$mockName = "stage1_mock_rehearsal_$(Get-Date -Format 'yyyyMMddHHmmss')"
+$env:NODE_ENV = 'development'
+$env:STAGE1_MOCK_DATA = 'ONLY_SYNTHETIC'
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+docker info
+if ($LASTEXITCODE -ne 0) { throw 'Docker is unavailable; stop' }
+npm run db:mock --prefix backend -- create --name $mockName --mock-data-only
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB creation failed; stop' }
+npm run db:mock --prefix backend -- migrate --name $mockName
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB migration failed; stop' }
+npm run db:mock --prefix backend -- seed --name $mockName
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB seed failed; stop' }
+npm run build --prefix backend
+if ($LASTEXITCODE -ne 0) { throw 'Backend build failed; stop' }
+npm run db:mock --prefix backend -- check --name $mockName
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB check failed; stop' }
+```
+
+`create` が出力するURLを転記しない。各コマンドが終了コード0の場合だけ次へ進み、失敗時はそこで中止する。`check` まで成功した後、別のPowerShellウィンドウを開き、DB準備に表示されたものと同一の名前を `$mockName` に設定してAPIを起動する。`serve` はAPIを起動したままになる。previewの起動検査が通らないときは通常APIへ切り替えず中止する。
+
+**2. preview APIを起動するウィンドウ**
+
+```powershell
+if (Test-Path Env:DATABASE_URL) { throw 'DATABASE_URL is set; abort' }
+$mockName = 'stage1_mock_rehearsal_YYYYMMDDHHMMSS' # DB準備ウィンドウと同じ名前を指定
+$env:NODE_ENV = 'development'
+$env:STAGE1_MOCK_DATA = 'ONLY_SYNTHETIC'
+$env:STAGE1_EXPERIMENT_LEARNER_ENABLED = '0'
+$env:STAGE1_EXPERIMENT_LEARNER_PREVIEW = '1'
+$env:RESEARCHER_API_TOKEN = 'mock-only-' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+Set-Clipboard -Value $env:RESEARCHER_API_TOKEN # ホスト上の研究者ログインに使う一時コード
+npm run db:mock --prefix backend -- serve --name $mockName
+```
+
+このpreview APIは `127.0.0.1:3000` のみに待ち受け、模擬DBもloopback接続に限定される。通常の `enabled` とpreviewを同時に有効化しない。ホスト上の研究者ブラウザーではクリップボードの一時コードを認証に使い、参加者端末には共有しない。作業後はクリップボードを消去する。
+
+**3. Webを閉じたLANに公開する別ウィンドウ**
+
+```powershell
+# 接続する閉じたLANの物理インターフェースに割り当てられたIPv4を確認し、正しい値を設定する。
+Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.AddressState -eq 'Preferred' }
+$lanIPv4 = '192.168.1.20' # 実際に確認したホストのLAN IPv4に置き換える
+$env:API_PROXY_TARGET = 'http://127.0.0.1:3000'
+npm run dev --prefix frontend -- --host $lanIPv4
+```
+
+参加者端末は `http://<ホストのLAN IPv4>:5173` を開く。同一オリジンの `/api` はViteからホスト内loopback APIへ転送されるため、APIのLAN公開は行わない。LAN接続は閉じたネットワークに限り、ルーター・OSファイアウォールの規則を変更しない。ブラウザーで通常の研究者／参加者フローを行い、実施作成では「リハーサル実施」を選ぶ。参加者はKB編集中に `Alt+Shift+K` を押し、隠し入力欄へ `skip-kb` を入力して確認する。保存していない編集がある場合は先に保存または取消を選び、スキップ後に再読込して統合マップを提出する。
+
+検証終了時はWebとAPIの各ウィンドウで Ctrl+C を押す。テスト対象のコンテナー・manifest・一時生成物の識別情報を照合し、READMEの専用模擬DB片付け手順に従う。既存Compose DB、他のmanifest、OSファイアウォール設定には触れない。
 
 ```powershell
 npm run db:mock --prefix backend -- report-kb-skips --name $mockName
 ```
-
-出力の `syntheticOnly`、件数、Session UUID、KB Stage UUID、時刻、実行者区分、KB提出有無を確認する。このサブコマンドはmanifestと専用コンテナーを照合した後、repeatable-read/read-onlyトランザクションで読み取る。正式にスキップしたSession全体は研究用の個別・実施単位・イベント出力から除外されるが、マップと操作ログはDBに保持される。実施環境のmigration適用・配信切替は別承認であり、この手順には含めない。
-- migrationは `1791270000000_add_rehearsal_kb_skips.js`。終了後の停止・模擬DB片付けもREADMEと隔離DB手順に従い、manifest・container ID・用途を再照合する。`docker compose down -v` や研究環境DBのresetは行わない。
 
 #### 検証結果
 
@@ -660,3 +714,17 @@ npm run db:mock --prefix backend -- report-kb-skips --name $mockName
 
 - 通常経路は `test:experiment-enablement` と `test:experiment-research`（API・ブラウザーなし）の対象スイートが終了コード0。通常の参加者・研究者・実験終了のChromium回帰は個別に成功出力を確認。研究用回帰のブラウザー併用実行では、参加者・研究者ブラウザーの成功後、実験終了ブラウザーの子プロセスがWindows終了コード3221226505で異常終了したため、出力のAPI回帰を分離して完走させた。関連する既存 `test:event-export` は成功。
 - 前後端の型検査・ビルド、対象ESLint、Gitの差分チェックと差分レビューを完了した。今回の専用模擬DB 2件はコンテナーIDと用途を照合して削除し、manifest・対象の一時出力も片付けた。
+
+### PR #119以降：実施区分でKit-Buildの編集中スキップを制御
+
+- 実施作成・一覧に通常／リハーサルの固定区分を追加する。前方移行で既存行は通常とし、未指定の作成要求も通常として扱う。隔離済みpreviewのみリハーサルを作成できる。参加者ごとの許可は廃止する。
+- 対象実施のKit-Build編集画面で Alt+Shift+K を押すと入力欄を開く。skip-kb と入力し、本人が確認する。未確定の編集は保存または取消を案内し、保存済みマップは下書きのまま保持する。
+- 本人・現行端末・現在の活動・実施区分を再確認し、最終提出と同じ順序でマップと進捗をロックする。新規スキップは下書きIDを記録し、活動完了と同時に確定する。旧記録の下書きIDは空のまま保持し、進行・統合参照・研究用出力からの除外を維持する。
+- 実施作成と通常実施の拒否、終了操作の競合、旧記録の再開、出力除外を専用模擬DBで検証する。ブラウザーでローカルと閉じたLANの入口、編集の保存・取消案内、再読込と統合提出を確認する。別端末からの検証有無を記録し、DBは検証後に片付ける。
+- 問題時はリハーサル運用を停止し、確定記録と下書きを保全して前方修正する。実施区分・スキップ情報を削除する逆移行は行わない。
+
+#### 今回の検証結果
+
+- 新規の専用模擬DB 2件で前方移行と初期チェックに成功。EdgeでループバックとホストのLAN IPv4の両方から、作成画面の既定値、リハーサル実施の作成・一覧表示、編集中スキップ、未確定リンクの取消案内、確認ダイアログの取消・確定、再読込後の統合提出を確認した。
+- 対象API回帰で、通常実施からのスキップ拒否、通常モードでのリハーサル作成拒否、最終提出との競合、重複確定による記録の一意性、下書きの保持を確認した。旧マイグレーションのガードで作った記録からAPI再起動後に統合を再開でき、個別・実施単位・イベントの研究用出力からスキップ済みセッションが除外された。
+- フロントエンド型検査、バックエンドビルド、対象ESLint、差分検査に成功。専用模擬DB 2件と今回の生成物は片付けた。LAN経由の検証は同じPCのEdgeで実施し、別端末からの到達性は未確認。

@@ -91,21 +91,18 @@ learnerFlow: try {
         (token) => sessionStorage.setItem("stage1-access-token", token),
         process.env.RESEARCHER_API_TOKEN!,
       );
-      await researcherPage.goto(new URL("/research/experiment-runs/" + process.env.EXPERIMENT_BROWSER_RUN, webUrl).href);
-      const row = researcherPage.getByRole("row").filter({ hasText: "TEST ONLY skip browser" });
-      await row.focus();
-      const canceled = researcherPage.waitForEvent("dialog");
-      researcherPage.once("dialog", (dialog) => void dialog.dismiss());
-      await row.press("Alt+Shift+k");
-      assert.ok((await canceled).message().includes("TEST ONLY skip browser"));
-      researcherPage.once("dialog", (dialog) => void dialog.accept());
-      const granted = researcherPage.waitForResponse((response) =>
-        new URL(response.url()).pathname.endsWith("/participants/" + sid + "/rehearsal-kb-skip-permission"));
-      await row.press("Alt+Shift+k");
-      const permission = await granted;
-      assert.equal(permission.status(), 200);
-      assert.ok(Date.parse((await permission.json()).expiresAt) > Date.now());
-      console.log("Rehearsal Kit-Build shortcut: PASS (" + host + ")");
+      await researcherPage.goto(new URL("/research/experiment-runs/new", webUrl).href);
+      const kind = researcherPage.getByLabel("実施区分（作成時に固定）", { exact: true });
+      await researcherPage.locator('#run-kind option[value="rehearsal"]').waitFor({ state: "attached" });
+      assert.equal(await kind.inputValue(), "normal");
+      const runName = "TEST ONLY rehearsal browser " + Date.now();
+      await researcherPage.locator("#run-name").fill(runName);
+      await researcherPage.locator("#run-material").selectOption(process.env.EXPERIMENT_BROWSER_MATERIAL!);
+      await researcherPage.locator("#run-planned").fill("0");
+      await kind.selectOption("rehearsal");
+      await researcherPage.getByRole("button", { name: "準備中の実施を作成" }).click();
+      const runRow = researcherPage.getByRole("row").filter({ hasText: runName });
+      await runRow.getByText("リハーサル実施", { exact: true }).waitFor();
     } finally {
       await researcherPage.close();
     }
@@ -119,7 +116,8 @@ learnerFlow: try {
   await page.addInitScript(({ key }) => sessionStorage.setItem(key, "1"), {
     key: `sbkb-practice-complete-v1:${sid}:${requestDigest(token)}`,
   });
-  page.on("dialog", (d) => void d.accept());
+  const acceptDialog = (d: import("playwright").Dialog) => void d.accept();
+  page.on("dialog", acceptDialog);
   await page.goto(webUrl);
   await page.locator("#home-access-code").fill(token);
   await page.locator("#home-access-code").press("Enter");
@@ -958,13 +956,42 @@ learnerFlow: try {
   await page.context().setOffline(false);
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
-  const skip = page.getByRole("button", { name: "Kit-Buildをスキップ", exact: true });
+  const skipInput = page.getByRole("textbox", { name: "リハーサル操作コード", exact: true });
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
-    await skip.click();
+    await page.getByRole("button", { name: "開始する", exact: true }).click();
+    await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
+    assert.equal(await skipInput.count(), 0);
+    const linkPart = page.locator(".kit-palette-links .kit-palette-part").first();
+    const viewport = page.locator(".concept-canvas-viewport");
+    await linkPart.scrollIntoViewIfNeeded();
+    const from = await linkPart.boundingBox();
+    const into = await viewport.boundingBox();
+    assert.ok(from && into);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(into.x + 200, into.y + 80, { steps: 15 });
+    await page.mouse.move(into.x + 205, into.y + 85);
+    await page.mouse.up();
+    const cancelDraft = viewport.getByRole("button", { name: /をキャンセル$/ });
+    await cancelDraft.waitFor();
+
+    await page.keyboard.press("Alt+Shift+k");
+    await skipInput.fill("skip-kb");
+    const confirmSkip = page.getByRole("button", { name: "確認へ進む", exact: true });
+    await confirmSkip.click();
+    await page.getByText("編集中の内容を保存するか、編集を取り消してから再度お試しください。", { exact: false }).waitFor();
+    await cancelDraft.click();
+    await cancelDraft.waitFor({ state: "hidden" });
+    page.off("dialog", acceptDialog);
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await confirmSkip.click();
+    await skipInput.waitFor();
+    page.on("dialog", acceptDialog);
+    await confirmSkip.click();
     await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
     await page.reload();
     await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
-    assert.equal(await skip.count(), 0);
+    assert.equal(await skipInput.count(), 0);
     await page.getByRole("button", { name: "開始する", exact: true }).click();
     await page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" })
       .locator(".concept-node").first().waitFor();
@@ -977,11 +1004,13 @@ learnerFlow: try {
     console.log("Rehearsal Kit-Build skip browser: PASS (reload, references, palette, integration submission)");
     break learnerFlow;
   }
-  assert.equal(await skip.count(), 0);
+  assert.equal(await skipInput.count(), 0);
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
     .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
+  await page.keyboard.press("Alt+Shift+k");
+  assert.equal(await skipInput.count(), 0);
   await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
   await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();

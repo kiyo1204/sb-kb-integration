@@ -1,7 +1,7 @@
 import { extractionQuery } from "../event-export-query.js";
 import { parseFilters } from "../event-export-contract.js";
 import {checkMapReadEndOrdering} from "./experiment-map-read-checks.js";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -130,9 +130,10 @@ async function undo(id: string, action = "UNDO") {
   });
 }
 async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
-  async function fixtureRun(label: string) {
+  async function fixtureRun(label: string, rehearsal = true) {
     return (await research(root, "POST", {
       name: "TEST ONLY " + label, catalogVersionId: materialVersionId, plannedParticipants: 0,
+      ...(rehearsal ? { runKind: "rehearsal" } : {}),
     }, 201)).data.id as string;
   }
   async function fixtureParticipant(runId: string, label: string) {
@@ -143,21 +144,17 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   const skipRun = await fixtureRun("skip API");
   const skipped = await fixtureParticipant(skipRun, "skipped");
   const started = await fixtureParticipant(skipRun, "Kit-Build started");
-  const ordinary = await fixtureParticipant(skipRun, "not allowlisted");
+  const normalRun = await fixtureRun("normal run", false);
+  const ordinary = await fixtureParticipant(normalRun, "normal");
+  const legacy = await fixtureParticipant(normalRun, "legacy skip");
+  const racing = await fixtureParticipant(skipRun, "final submit race");
+  assert.equal((await research(`${root}/${normalRun}`)).data.runKind, "normal");
+  assert.equal((await research(`${root}/${skipRun}`)).data.runKind, "rehearsal");
+  await assert.rejects(pool.query("UPDATE experiment_run_catalog SET run_kind='normal' WHERE run_id=$1", [skipRun]));
+  await research(`${root}/${normalRun}/start`, "POST", {});
   const skipBrowserRun = process.env.RESEARCH_BROWSER_CHECKS === "1" ? await fixtureRun("skip browser") : null;
   const skipBrowser = skipBrowserRun ? await fixtureParticipant(skipBrowserRun, "skip browser") : null;
 
-  const permission = (sessionId: string, runId = skipRun) =>
-    root + "/" + runId + "/participants/" + sessionId + "/rehearsal-kb-skip-permission";
-  await call(permission(skipped.sessionId), "POST", {}, 401, randomUUID(), "");
-  await research(permission(skipped.sessionId, randomUUID()), "POST", {}, 404);
-  const grants = await Promise.all([
-    research(permission(skipped.sessionId), "POST", {}),
-    research(permission(skipped.sessionId), "POST", {}),
-  ]);
-  assert.equal(grants[0].data.expiresAt, grants[1].data.expiresAt);
-  assert.ok(Date.parse(grants[0].data.expiresAt) > Date.now());
-  await research(permission(started.sessionId), "POST", {});
   await research(`${root}/${skipRun}/start`, "POST", {});
   async function prepareScratch(participant: typeof skipped) {
     await claim(participant.issuedCode);
@@ -172,24 +169,93 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     await call(`/maps/${sb}/submit`, "POST", {});
     return { path, sb, kb: stage("KB_MAP"), integration: stage("INTEGRATION_MAP") };
   }
+  async function openDraft(kb: string) {
+    await call(`/session-stages/${kb}/start`, "POST", {});
+    return (await call(`/kits/${kitId}/kb-map`, "POST", { sessionStageId: kb }, 201)).data.id as string;
+  }
   const normal = await prepareScratch(ordinary);
-  await call(permission(ordinary.sessionId), "POST", {}, 403);
+  await openDraft(normal.kb);
   assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
+
+  // Reproduce a record written by the previous migration on a normal run.
+  // Restore current function definitions before committing the synthetic fixture.
+  const old = await prepareScratch(legacy);
+  const previousMigration = await readFile("migrations/1791270000000_add_rehearsal_kb_skips.js", "utf8");
+  const legacyDb = await pool.connect();
+  try {
+    await legacyDb.query("BEGIN");
+    const names = ["experiment_rehearsal_kb_skip_insert_guard", "experiment_rehearsal_kb_skip_commit_guard", "experiment_stage_guard"];
+    const current = [];
+    for (const name of names) {
+      current.push((await legacyDb.query("SELECT pg_get_functiondef($1::regprocedure) AS definition", [name + "()"])).rows[0].definition);
+      const definition = previousMigration.match(new RegExp(`CREATE (?:OR REPLACE )?FUNCTION ${name}\\(\\)[\\s\\S]*?END \\$\\$;`))?.[0];
+      assert.ok(definition);
+      await legacyDb.query(definition.replace(/^CREATE (?!OR REPLACE )/, "CREATE OR REPLACE "));
+    }
+    await legacyDb.query(
+      "INSERT INTO experiment_rehearsal_kb_skips(stage_id,request_key) VALUES($1,$2)", [old.kb, randomUUID()],
+    );
+    await legacyDb.query(
+      `UPDATE session_stages SET status='COMPLETED', started_at=k.skipped_at, completed_at=k.skipped_at
+       FROM experiment_rehearsal_kb_skips k WHERE session_stages.id=k.stage_id AND k.stage_id=$1`, [old.kb],
+    );
+    await legacyDb.query("SET CONSTRAINTS experiment_rehearsal_kb_skip_commit IMMEDIATE");
+    for (const definition of current) await legacyDb.query(definition);
+    await legacyDb.query("COMMIT");
+  } finally {
+    await legacyDb.query("ROLLBACK");
+    legacyDb.release();
+  }
+
   const alreadyStarted = await prepareScratch(started);
-  await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
-  await research(permission(started.sessionId), "POST", {}, 409);
   assert.equal((await call(alreadyStarted.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
+  await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
+  await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
   await call(`/session-stages/${alreadyStarted.kb}/complete`, "POST", {}, 409);
+
+  const race = await prepareScratch(racing);
+  const raceMap = await openDraft(race.kb);
+  const nodes = new Map<string, string>();
+  for (const part of (await pool.query(
+    "SELECT id,source_concept_id AS source FROM kit_concept_items WHERE kit_definition_id=$1", [kitId],
+  )).rows) {
+    const node = (await call(`/maps/${raceMap}/kit-concepts/${part.id}/import`, "POST", {
+      positionX: 100 + nodes.size * 250, positionY: 100,
+    }, 201)).data;
+    nodes.set(part.source, node.id);
+  }
+  const link = (await pool.query(
+    `SELECT i.id,l.source_concept_id AS source,l.target_concept_id AS target
+     FROM kit_link_items i JOIN links l ON l.id=i.source_link_id WHERE i.kit_definition_id=$1`, [kitId],
+  )).rows[0];
+  await call(`/maps/${raceMap}/kit-links/${link.id}`, "POST", {
+    sourceConceptId: nodes.get(link.source), targetConceptId: nodes.get(link.target),
+  }, 201);
+  assert.equal((await call(`/maps/${raceMap}/kit-feedback`)).data.matched, true);
+  const raceResults = await Promise.all([
+    call(`/maps/${raceMap}/submit`, "POST", {}, [200, 409, 404]),
+    call(`/session-stages/${race.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, [200, 409]),
+  ]);
+  assert.equal(raceResults.filter(({response}) => response.ok).length, 1);
+  const finalWon = raceResults[0].response.ok;
+  const raceState = (await pool.query(
+    `SELECT m.status, EXISTS(SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=m.id) AS skipped
+     FROM maps m WHERE m.id=$1`, [raceMap],
+  )).rows[0];
+  assert.deepEqual(raceState, {status: finalWon ? "SUBMITTED" : "DRAFT", skipped: !finalWon});
+
   const target = await prepareScratch(skipped);
+  const draftId = await openDraft(target.kb);
   assert.equal((await call(target.path)).data.canSkipKitBuild, true);
   await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
   await assert.rejects(pool.query(
-    "INSERT INTO experiment_rehearsal_kb_skips (stage_id, request_key) VALUES ($1,$2)", [target.kb, randomUUID()],
+    "INSERT INTO experiment_rehearsal_kb_skips (stage_id, request_key, draft_map_id) VALUES ($1,$2,$3)",
+    [target.kb, randomUUID(), draftId],
   ), /rehearsal_skip_progress_mismatch/);
   await assert.rejects(pool.query(
-    "UPDATE session_stages SET status='COMPLETED', started_at=now(), completed_at=now() WHERE id=$1", [target.kb],
+    "UPDATE session_stages SET status='COMPLETED', completed_at=now() WHERE id=$1", [target.kb],
   ), /experiment_stage_transition_invalid/);
   const skip = `/session-stages/${target.kb}/skip-rehearsal-kb`;
   const key = randomUUID();
@@ -203,18 +269,21 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
       cwd: "../frontend",
       env: { ...process.env, API_BASE_URL: base, VERIFY_REHEARSAL_KB_SKIP_BROWSER: "1",
         EXPERIMENT_BROWSER_TOKEN: skipBrowser.issuedCode, EXPERIMENT_BROWSER_SESSION: skipBrowser.sessionId,
-        EXPERIMENT_BROWSER_RUN: skipBrowserRun!,
+        EXPERIMENT_BROWSER_RUN: skipBrowserRun!, EXPERIMENT_BROWSER_MATERIAL: materialVersionId,
         EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString() },
       stdio: "inherit", windowsHide: true,
     });
     assert.equal((await once(child, "exit"))[0], 0, "rehearsal skip browser");
   }
 
-  await research(permission(ordinary.sessionId), "POST", {});
-  await claim(ordinary.issuedCode);
-  assert.equal((await call(normal.path)).data.canSkipKitBuild, true);
   await restartApi();
-  assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
+  await claim(legacy.issuedCode);
+  const legacyFlow = (await call(old.path)).data;
+  assert.equal(legacyFlow.kitBuildSkipped, true);
+  assert.equal(legacyFlow.currentStage.id, old.integration);
+  await call(`/session-stages/${old.integration}/start`, "POST", {});
+  await call(`/session-stages/${old.integration}/integration-map`, "POST", undefined, 201);
+  await research(`/research/sessions/${legacy.sessionId}/export`, "GET", undefined, 404);
   await claim(skipped.issuedCode);
   const resumed = (await call(target.path)).data;
   assert.equal(resumed.kitBuildSkipped, true);
@@ -242,29 +311,29 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   const counts = (await pool.query(
     `SELECT
        (SELECT count(*)::int FROM experiment_rehearsal_kb_skips WHERE stage_id=$1) AS skips,
-       (SELECT count(*)::int FROM maps WHERE session_stage_id=$1) AS kb_maps,
+       (SELECT count(*)::int FROM maps WHERE id=$4 AND session_stage_id=$1 AND status='DRAFT' AND submitted_at IS NULL) AS kb_maps,
        (SELECT count(*)::int FROM maps WHERE session_stage_id=$2 AND status='SUBMITTED') AS integrations,
-       (SELECT count(*)::int FROM research_events WHERE stage_id=$1) AS kb_events,
+       (SELECT count(*)::int FROM research_events WHERE stage_id=$1 AND event_type='STAGE_COMPLETE') AS kb_events,
        (SELECT count(*)::int FROM research_events WHERE session_id=$3) AS retained_events`,
-    [target.kb, target.integration, skipped.sessionId],
+    [target.kb, target.integration, skipped.sessionId, draftId],
   )).rows[0];
   assert.deepEqual({ ...counts, retained_events: counts.retained_events > 0 },
-    { skips: 1, kb_maps: 0, integrations: 1, kb_events: 0, retained_events: true });
+    { skips: 1, kb_maps: 1, integrations: 1, kb_events: 0, retained_events: true });
   await research(`/research/sessions/${skipped.sessionId}/export`, "GET", undefined, 404);
   const output = (await research(`${root}/${skipRun}/research.json`)).data;
-  assert.equal(output.sessions.length, 2);
+  assert.equal(output.sessions.length, finalWon ? 2 : 1);
   assert.ok(output.sessions.every((entry: { session: { id: string } }) => entry.session.id !== skipped.sessionId));
   const headers = { Authorization: "Bearer " + researcher };
   const csv = await fetch(base + `/api${root}/${skipRun}/research.csv`, { headers });
   assert.equal(csv.status, 200);
   const csvText = await csv.text();
-  assert.ok(csvText.includes(ordinary.sessionId));
+  assert.ok(csvText.includes(started.sessionId));
   assert.ok(!csvText.includes(skipped.sessionId) && !csvText.includes(created.id));
   const xlsx = await fetch(base + `/api${root}/${skipRun}/research.xlsx`, { headers });
   assert.equal(xlsx.status, 200);
   await assertPracticeLabelsAbsentFromWorkbook(Buffer.from(await xlsx.arrayBuffer()),
-    [skipped.sessionId, target.sb, created.id, "TEST ONLY after skip"]);
-  const filters = parseFilters({ sessionIds: [ordinary.sessionId, skipped.sessionId] });
+    [skipped.sessionId, target.sb, created.id, draftId, "TEST ONLY after skip"]);
+  const filters = parseFilters({ sessionIds: [ordinary.sessionId, skipped.sessionId, legacy.sessionId] });
   assert.ok(filters);
   const exportedEvents = await pool.query(extractionQuery(filters));
   assert.ok(exportedEvents.rows.length > 0);
@@ -396,6 +465,12 @@ learnerVerification: try {
     assert.equal(enabledVerification, false, "skip checks require preview");
     await verifyRehearsalKbSkip(mat.id, goal.kitDefinitionId);
     break learnerVerification;
+  }
+  if (enabledVerification) {
+    assert.equal((await research(root + "/material-versions")).data.rehearsalAvailable, false);
+    await research(root, "POST", {
+      name: "TEST ONLY rejected rehearsal", catalogVersionId: mat.id, plannedParticipants: 0, runKind: "rehearsal",
+    }, 403);
   }
   if (enabledVerification)
     await checkExperimentWithdrawalRaces({
