@@ -151,7 +151,7 @@ try {
   await page.locator("#run-planned").fill("2");
   await page
     .getByRole("complementary", { name: "固定する教材版" })
-    .getByText("601秒", { exact: true })
+    .getByText("なし（手動提出）", { exact: true })
     .waitFor();
   await page.screenshot({
     path: join(screenshots, "r06-create-desktop.png"),
@@ -189,7 +189,7 @@ try {
   assert.equal(await row.locator("td").nth(2).innerText(), "2");
   assert.equal(await row.locator("td").nth(3).innerText(), "0");
   assert.ok((await row.innerText()).includes("準備中"));
-  assert.ok((await row.innerText()).includes("601秒"));
+  await row.getByRole("cell").getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
   assert.equal(
     await page
       .locator(".materials-page")
