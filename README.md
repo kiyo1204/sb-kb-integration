@@ -56,41 +56,52 @@
 リポジトリのルートで実行します。
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+$bytes = New-Object byte[] 48
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+[Convert]::ToBase64String($bytes) # 出力を .env の RESEARCHER_API_TOKEN に設定
+$rng.Dispose()
 ```
 
 `.env` の `RESEARCHER_API_TOKEN` に**32文字以上のランダムな秘密値**を設定してください。設定しないとAPIは起動できません。`.env`、トークン、DBパスワードはGitへコミットしないでください。
 
 既定では `FRONTEND_BIND_ADDRESS=127.0.0.1` です。APIとDBのホスト公開もループバックに限定されています。`.env.example` のDBパスワードは開発専用の例です。
 
-### 2. 起動・DB更新・開発Kit準備
+### 2. 初回起動とDB移行
 
 ```powershell
-docker compose up --build -d
-docker compose exec api npm run db:migrate -- up
+$ErrorActionPreference = 'Stop'
+docker info
+if ($LASTEXITCODE -ne 0) { throw 'Docker is unavailable; stop' }
+docker compose up -d --wait db
+if ($LASTEXITCODE -ne 0) { throw 'Database did not start healthy; stop' }
+docker compose run --rm --no-deps api npm run db:migrate -- up
+if ($LASTEXITCODE -ne 0) { throw 'Database migration failed; stop' }
+docker compose up --build -d --wait api frontend
+if ($LASTEXITCODE -ne 0) { throw 'API or Web did not start healthy; stop' }
 docker compose exec api npm run db:seed:dev
+if ($LASTEXITCODE -ne 0) { throw 'Development seed failed; stop' }
 ```
 
-`db:seed:dev` は開発用のGoal Map / Kitを登録するための操作です。既存環境での再実行が必要かは用途を確認してください。DB migrationは対象とバックアップを確認したうえで行い、実研究DBへ適用しないでください。
+既存の `.env` は上書きしません。.envを新規作成した場合は、起動前にPostgreSQL名・ユーザー・パスワードと研究者コードを設定します。研究者コードは上のPowerShell 5.1対応コマンドで生成できます。DBだけを正常化まで起動し、一時APIコンテナーで現在のコードに含まれる未適用migrationを適用して成功を確認してから、常駐APIとWebを起動します。これにより、新しいKit-Buildフィードバック設定を含むmigrationもAPI・Web起動前に適用されます。どのコマンドも失敗したら、その場で停止し、後続コマンドへ進まないでください。実研究DBには適用しないでください。
+
+`db:seed:dev` は開発用Goal Map / Kitを登録します。既存DBでの再実行が必要かは用途を確認してください。実施区分の既定値は通常実施です。
 
 ### 3. ブラウザーを開く
 
 <http://localhost:5173> にアクセスし、研究者コードでログインします。研究者画面から教材・Kit、実施、参加者を準備し、発行した**学習者用コード**を学習者へ渡します。研究者コードは学習者に共有しません。
 
-### 4. 2回目以降の起動・停止
+### 4. 再開と停止
 
 ```powershell
-# 起動
-docker compose up -d
-
-# 必要な新規migrationを確認してから適用
-docker compose exec api npm run db:migrate -- up
-
 # 停止（DBデータを保持）
 docker compose down
 ```
 
-**`docker compose down -v` は実行しないでください。** DBボリュームが削除されます。また、通常の停止や更新にリセット・破壊的migrationを組み込まないでください。
+停止した環境を再開するときは `docker compose up -d --wait` を使います。通常LANでは `scripts/stop-lan.ps1` で停止し、再開時は `scripts/start-lan.ps1` を実行してください。コードを更新して新しいmigrationが含まれる場合は、API・Webを起動する前に上の「初回起動とDB移行」と同じ順序でDB起動・migrationを済ませてからLAN起動スクリプトを使います。
+
+**`docker compose down -v` は実行しないでください。** `docker compose down` はコンテナーを停止・削除しますが、名前付きの `postgres_data` ボリュームを保持します。データを保持したまま停止・再開できます。DBを消す `down -v` やリセットは行わないでください。通常の停止にリセットや破壊的migrationを組み込まないでください。
 
 ## 学習フローと操作練習
 
@@ -196,6 +207,72 @@ Remove-Item Env:ANALYSIS_SCREENSHOT -ErrorAction SilentlyContinue
 
 **既存Compose DBや実研究DBを対象にしないでください。** 専用の合成データPostgreSQLコンテナーと、照合可能な専用manifestを使います。
 
+#### 開発・検証用preview APIでリハーサルを操作する
+
+以下は人工データ専用DBを使う開発・検証専用の手順です。通常のLAN起動や参加者運用では使いません。通常運用は [LANでの模擬利用](#lanでの模擬利用) のとおり、`start-lan.ps1`、通常のCompose DBとAPIを使ってください。各ブロックは別のPowerShellウィンドウで実行し、最初のウィンドウで出力された模擬DB名を次のウィンドウへコピーします。ホストにNode.js・npmを用意し、リポジトリルートで次を一度実行して依存関係をそろえます。
+
+```powershell
+npm ci --prefix backend
+npm ci --prefix frontend
+```
+
+**1. 専用模擬DBを作成・移行するウィンドウ**
+
+```powershell
+if (Test-Path Env:DATABASE_URL) { throw 'DATABASE_URL is set; abort' }
+$mockName = "stage1_mock_rehearsal_$(Get-Date -Format 'yyyyMMddHHmmss')"
+$env:NODE_ENV = 'development'
+$env:STAGE1_MOCK_DATA = 'ONLY_SYNTHETIC'
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+docker info
+if ($LASTEXITCODE -ne 0) { throw 'Docker unavailable; stop' }
+npm run db:mock --prefix backend -- create --name $mockName --mock-data-only
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB creation failed; stop' }
+npm run db:mock --prefix backend -- migrate --name $mockName
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB migration failed; stop' }
+npm run db:mock --prefix backend -- seed --name $mockName
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB seed failed; stop' }
+npm run build --prefix backend
+if ($LASTEXITCODE -ne 0) { throw 'Backend build failed; stop' }
+npm run db:mock --prefix backend -- check --name $mockName
+if ($LASTEXITCODE -ne 0) { throw 'Mock DB check failed; stop' }
+```
+
+模擬DB名は `create` の出力とも照合します。チェック成功後もこの環境を保持してください。
+
+**2. preview APIを起動するウィンドウ**
+
+```powershell
+if (Test-Path Env:DATABASE_URL) { throw 'DATABASE_URL is set; abort' }
+$mockName = 'stage1_mock_rehearsal_YYYYMMDDHHMMSS' # 1つ目のウィンドウの名前に置き換える
+$env:NODE_ENV = 'development'
+$env:STAGE1_MOCK_DATA = 'ONLY_SYNTHETIC'
+$env:STAGE1_EXPERIMENT_LEARNER_ENABLED = '0'
+$env:STAGE1_EXPERIMENT_LEARNER_PREVIEW = '1'
+$previewApiPort = 3015 # 使用中なら空きポートへ変更し、Vite側も同じ値にする
+$env:PORT = "$previewApiPort"
+$env:RESEARCHER_API_TOKEN = 'mock-only-' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+Set-Clipboard -Value $env:RESEARCHER_API_TOKEN
+npm run db:mock --prefix backend -- serve --name $mockName
+```
+
+APIはloopbackだけで待ち受けます。既定例は `127.0.0.1:3015` です。ポートを変えたらVite側の `API_PROXY_TARGET` も合わせます。研究者コードはこのホストのブラウザーだけで使い、参加者端末へ共有しません。ウィンドウを開いたままにします。
+
+**3. 開発画面だけを閉じたLANへ公開するウィンドウ**
+
+```powershell
+Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.AddressState -eq 'Preferred' }
+$lanIPv4 = '192.168.1.20' # 閉じたLANのホストIPv4に置き換える
+$previewApiPort = 3015 # APIウィンドウと同じ値
+$vitePort = 5181 # 使用中なら空きポートへ変更し、参加者URLにも使う
+$env:API_PROXY_TARGET = "http://127.0.0.1:$previewApiPort"
+$participantUrl = "http://${lanIPv4}:$vitePort"
+Write-Output "参加者用URL: $participantUrl"
+npm run dev --prefix frontend -- --host $lanIPv4 --port $vitePort --strictPort
+```
+
+参加者用URLはホストのLAN IPv4とViteの `--port` から作ります。Viteの `/api` は `API_PROXY_TARGET` のloopback APIへ転送され、APIとDBはLANへ公開しません。ポートが使用中なら既存プロセスを止めず、preview APIの `PORT`、`API_PROXY_TARGET`、Viteの `--port`、参加者URLを同じ構成に合わせてください。作業後は画面とAPIを `Ctrl+C` で止め、模擬DB名・manifestを照合して今回作成した環境だけを既存手順で片付けます。研究者用の一時コードもクリップボードから消してください。
+
 PowerShellで新規の隔離環境を準備する例：
 
 ```powershell
@@ -252,7 +329,7 @@ docker compose up -d --no-deps --force-recreate api
 
 ## LANでの模擬利用
 
-Kit-Buildスキップを含むリハーサルは、[専用模擬DBを使い、フロントエンドだけをLANに公開する手順](docs/plans/rehearsal-ui-unification.md#操作時の設定と記録の確認)を使います。
+通常実施とリハーサル実施は、同じLAN起動手順と同じComposeのDBを使います。運用時に専用DBやpreview APIを起動する必要はありません。リハーサル実施の全参加者は、Kit-Buildをスキップしたかどうかにかかわらず、個別・実施単位・イベントの研究用出力と研究集計の対象外です。マップ、操作ログ、アンケートはDBに保存されます。
 
 閉じたLANでの開発・模擬データ確認に限り、Windowsの起動ショートカットを利用できます。
 
@@ -260,7 +337,14 @@ Kit-Buildスキップを含むリハーサルは、[専用模擬DBを使い、�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-shortcuts.ps1
 ```
 
-作成した「研究用学習システム - LAN起動」を開き、参加者と同じローカルネットワーク上のアダプターを選択します。手動起動・停止用スクリプトは `scripts/start-lan.ps1` / `scripts/stop-lan.ps1` です。
+### 通常LANでリハーサル実施を行う
+
+1. Docker Desktopを起動します。既存の `.env` は保ったまま、クイックスタートの[初回起動とDB移行](#2-初回起動とdb移行)を済ませます。新しいmigrationを含む場合も、API・Webを起動する前にこの手順で適用してください。[実験用4活動フローの有効化](#実験用4活動フローの有効化)に従って学習者フローも有効にします。
+2. リポジトリのルートで `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1` を実行し、参加者と同じLANのアダプターを選びます。ショートカットを作成済みなら「研究用学習システム - LAN起動」でも起動できます。参加者の端末には、起動時に表示されたURLを案内します。
+3. 研究者コードでログインし、完成登録した教材を選んで実施を作成します。実施区分の既定値は「通常実施」です。練習用には「リハーサル実施」を選びます。作成後の区分変更はできません。
+4. 実施詳細で参加者を仮名で登録し、発行した利用コードを本人に渡して実施を開始します。参加者は案内されたURLを開き、利用コードで進行します。
+5. 参加者はScratch-Buildを提出し、Kit-Buildを開きます。Kit-Build編集中に `Alt+Shift+K` を押し、`skip-kb` と入力して確認すると統合マップへ進めます。未保存の編集がある場合は先に保存するか取り消してください。Kit-Buildの保存済み下書きは保持されます。
+6. 統合マップを開き、編集して提出します。終了時は `scripts/stop-lan.ps1` を使います。DBデータは次回起動時も使えます。
 
 LANモードのHTTP通信は**暗号化されません**。利用する場合はプライベートネットワークに限定し、Windowsファイアウォールの対象ポートをローカルサブネットのみに許可してください。ルーターのポート転送やインターネット公開を行わず、API・DBポートを外部公開しないでください。API・DBはloopback限定です。
 

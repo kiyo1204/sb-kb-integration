@@ -151,8 +151,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   assert.equal((await research(`${root}/${skipRun}`)).data.runKind, "rehearsal");
   await assert.rejects(pool.query("UPDATE experiment_run_catalog SET run_kind='normal' WHERE run_id=$1", [skipRun]));
   await research(`${root}/${normalRun}/start`, "POST", {});
-  const skipBrowserRun = process.env.RESEARCH_BROWSER_CHECKS === "1" ? await fixtureRun("skip browser") : null;
-  const skipBrowser = skipBrowserRun ? await fixtureParticipant(skipBrowserRun, "skip browser") : null;
+
 
   await research(`${root}/${skipRun}/start`, "POST", {});
   async function prepareScratch(participant: typeof skipped) {
@@ -213,6 +212,10 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
   await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
   await call(`/session-stages/${alreadyStarted.kb}/complete`, "POST", {}, 409);
+  await openDraft(alreadyStarted.kb);
+  assert.equal((await pool.query(
+    "SELECT 1 FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [alreadyStarted.kb],
+  )).rowCount, 0);
 
   const race = await prepareScratch(racing);
   const raceMap = await openDraft(race.kb);
@@ -263,12 +266,11 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     call(skip, "POST", { requestKey: key }),
     call(skip, "POST", { requestKey: randomUUID() }),
   ]);
-  if (skipBrowser) {
+  if (process.env.RESEARCH_BROWSER_CHECKS === "1") {
     const child = spawn(process.execPath, [process.env.npm_execpath!, "run", "test:experiment-learner-browser"], {
       cwd: "../frontend",
       env: { ...process.env, API_BASE_URL: base, VERIFY_REHEARSAL_KB_SKIP_BROWSER: "1",
-        EXPERIMENT_BROWSER_TOKEN: skipBrowser.issuedCode, EXPERIMENT_BROWSER_SESSION: skipBrowser.sessionId,
-        EXPERIMENT_BROWSER_RUN: skipBrowserRun!, EXPERIMENT_BROWSER_MATERIAL: materialVersionId,
+        EXPERIMENT_BROWSER_MATERIAL: materialVersionId,
         EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString() },
       stdio: "inherit", windowsHide: true,
     });
@@ -320,23 +322,48 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     { skips: 1, kb_maps: 1, integrations: 1, kb_events: 0, retained_events: true });
   await research(`/research/sessions/${skipped.sessionId}/export`, "GET", undefined, 404);
   const output = (await research(`${root}/${skipRun}/research.json`)).data;
-  assert.equal(output.sessions.length, finalWon ? 2 : 1);
-  assert.ok(output.sessions.every((entry: { session: { id: string } }) => entry.session.id !== skipped.sessionId));
+  assert.deepEqual(output.sessions, []);
+  assert.equal(output.run.registeredSessions, 0);
+  const normalOutput = (await research(`${root}/${normalRun}/research.json`)).data;
+  assert.deepEqual(normalOutput.sessions.map((entry: { session: { id: string } }) => entry.session.id),
+    [ordinary.sessionId]);
+  assert.equal(normalOutput.run.registeredSessions, 1);
+  for (const sessionId of [skipped.sessionId, started.sessionId]) {
+    await research(`/research/sessions/${sessionId}/export`, "GET", undefined, 404);
+    await research(`/research/sessions/${sessionId}/events`, "GET", undefined, 404);
+    for (const suffix of ["analysis", "map-states.csv", "operations.csv", "survey-answers.csv"]) {
+      await research(`/research/stage1/sessions/${sessionId}/${suffix}`, "GET", undefined, 404);
+    }
+  }
+  const included = (await research("/research/stage1/sessions")).data.sessions
+    .map((entry: { id: string }) => entry.id);
+  assert.ok(included.includes(ordinary.sessionId));
+  assert.ok([skipped, started, racing, legacy].every(({sessionId}) => !included.includes(sessionId)));
   const headers = { Authorization: "Bearer " + researcher };
   const csv = await fetch(base + `/api${root}/${skipRun}/research.csv`, { headers });
   assert.equal(csv.status, 200);
   const csvText = await csv.text();
-  assert.ok(csvText.includes(started.sessionId));
+  assert.ok(!csvText.includes(started.sessionId));
   assert.ok(!csvText.includes(skipped.sessionId) && !csvText.includes(created.id));
   const xlsx = await fetch(base + `/api${root}/${skipRun}/research.xlsx`, { headers });
   assert.equal(xlsx.status, 200);
   await assertPracticeLabelsAbsentFromWorkbook(Buffer.from(await xlsx.arrayBuffer()),
-    [skipped.sessionId, target.sb, created.id, draftId, "TEST ONLY after skip"]);
-  const filters = parseFilters({ sessionIds: [ordinary.sessionId, skipped.sessionId, legacy.sessionId] });
+    [skipped.sessionId, started.sessionId, racing.sessionId, target.sb, created.id, draftId, "TEST ONLY after skip"]);
+  const sessionIds = [ordinary.sessionId, skipped.sessionId, started.sessionId, racing.sessionId, legacy.sessionId];
+  const filters = parseFilters({ sessionIds });
   assert.ok(filters);
   const exportedEvents = await pool.query(extractionQuery(filters));
   assert.ok(exportedEvents.rows.length > 0);
   assert.ok(exportedEvents.rows.every((event) => event.session_id === ordinary.sessionId));
+  const job = (await research("/research/event-exports", "POST", { filters: { sessionIds } }, 201)).data;
+  const eventPath = `/research/event-exports/${job.exportId}`;
+  try {
+    const { events, event_count } = (await research(eventPath + "/events.json")).data;
+    assert.equal(event_count, exportedEvents.rows.length);
+    assert.ok(events.every((event: { session_id: string }) => event.session_id === ordinary.sessionId));
+  } finally {
+    await research(eventPath, "DELETE", undefined, 200);
+  }
   const record = (await pool.query(
     "SELECT stage_id, skipped_at, actor_type FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [target.kb],
   )).rows[0];
@@ -461,16 +488,11 @@ learnerVerification: try {
     })
   ).data;
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_ONLY === "1") {
-    assert.equal(enabledVerification, false, "skip checks require preview");
+
     await verifyRehearsalKbSkip(mat.id, goal.kitDefinitionId);
     break learnerVerification;
   }
-  if (enabledVerification) {
-    assert.equal((await research(root + "/material-versions")).data.rehearsalAvailable, false);
-    await research(root, "POST", {
-      name: "TEST ONLY rejected rehearsal", catalogVersionId: mat.id, plannedParticipants: 0, runKind: "rehearsal",
-    }, 403);
-  }
+
   if (enabledVerification)
     await checkExperimentWithdrawalRaces({
       pool, base, token: researcher, materialVersionId: mat.id,
@@ -1309,7 +1331,7 @@ learnerVerification: try {
   }
   await checkExperimentEnd(pool,base,run.id);
 
-  if (!enabledVerification && process.env.EXPERIMENT_RESEARCH_CHECKS !== "1") {
+  if (enabledVerification) {
     await verifyRehearsalKbSkip(mat.id, goal.kitDefinitionId);
   }
   await writeFile(

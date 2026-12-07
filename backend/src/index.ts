@@ -1610,6 +1610,24 @@ app.post("/api/tutorial/kit-practice/check", (request, response) => {
 });
 
 app.use("/api", accessControl(pool));
+app.use(
+  ["/api/research/sessions/:sessionId", "/api/research/stage1/sessions/:sessionId"],
+  async (request, response, next) => {
+    const sessionId = request.params.sessionId;
+    if (!["GET", "HEAD"].includes(request.method) ||
+        principalOf(response).role !== "researcher" ||
+        typeof sessionId !== "string" || !uuidPattern.test(sessionId)) return next();
+    try {
+      const { rows } = await pool.query<{ excluded: boolean }>(
+        "SELECT research_session_excluded($1) AS excluded", [sessionId],
+      );
+      if (rows[0]?.excluded) return response.status(404).json({ error: "not_found" });
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
 registerGoalMapTransferRoutes(app, pool);
 registerOperationContext(app);
 app.use("/api",seededConceptGuard(pool));
@@ -2361,7 +2379,6 @@ app.get("/api/sessions/:sessionId/flow", async (request, response) => {
     const actor = principalOf(response);
     const skipCapability = actor.role === "learner" && actor.experiment &&
       actor.sessionId === sessionId && flow.currentStage?.stageType === "KB_MAP" &&
-      experimentLearnerMode() === "preview" &&
       Boolean((await pool.query(rehearsalKbSkipReady, [flow.currentStage.id, sessionId])).rowCount);
     const skipped = flow.session.protocolKey === "SBKB_INTEGRATION_V1" && Boolean((await pool.query(
       `SELECT 1 FROM experiment_rehearsal_kb_skips k JOIN session_stages st ON st.id=k.stage_id WHERE st.session_id=$1`,
@@ -2561,7 +2578,7 @@ app.post("/api/session-stages/:stageId/skip-rehearsal-kb", async (request, respo
         "SELECT 1 FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [stage.id],
       );
       if (saved.rowCount) return "skipped";
-      if (experimentLearnerMode() !== "preview" || !(await client.query(
+      if (!(await client.query(
         `SELECT 1 FROM experiment_run_sessions rs JOIN experiment_run_catalog run ON run.run_id=rs.run_id
          WHERE rs.session_id=$1 AND run.run_kind='rehearsal'`, [stage.sessionId],
       )).rowCount) return "not_found";

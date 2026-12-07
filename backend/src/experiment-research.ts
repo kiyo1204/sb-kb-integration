@@ -141,7 +141,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
           }
           const ids = (
             await client.query(
-              "SELECT p.session_id FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) AND NOT EXISTS(SELECT 1 FROM session_stages kb JOIN experiment_rehearsal_kb_skips skip ON skip.stage_id=kb.id WHERE kb.session_id=p.session_id) ORDER BY p.registered_at,p.session_id",
+              "SELECT p.session_id FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) AND NOT research_session_excluded(p.session_id) ORDER BY p.registered_at,p.session_id",
               [runId],
             )
           ).rows;
