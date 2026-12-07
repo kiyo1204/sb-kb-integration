@@ -6,9 +6,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { requestDigest } from "../src/client-identity";
-const base = process.env.API_BASE_URL!,
-  token = process.env.EXPERIMENT_BROWSER_TOKEN!,
-  sid = process.env.EXPERIMENT_BROWSER_SESSION!;
+const base = process.env.API_BASE_URL!;
+let token = process.env.EXPERIMENT_BROWSER_TOKEN!,
+  sid = process.env.EXPERIMENT_BROWSER_SESSION!,
+  runId = process.env.EXPERIMENT_BROWSER_RUN!;
 const host = process.env.REHEARSAL_BROWSER_VITE_HOST ?? "127.0.0.1";
 const vite = await createServer({
   server: {
@@ -103,6 +104,21 @@ learnerFlow: try {
       await researcherPage.getByRole("button", { name: "準備中の実施を作成" }).click();
       const runRow = researcherPage.getByRole("row").filter({ hasText: runName });
       await runRow.getByText("リハーサル実施", { exact: true }).waitFor();
+      await runRow.getByRole("link", { name: "実施詳細" }).click();
+      await researcherPage.waitForURL(/\/research\/experiment-runs\/[0-9a-f-]{36}$/);
+      runId = new URL(researcherPage.url()).pathname.split("/").at(-1)!;
+      await researcherPage.getByLabel("参加者ラベル（仮名）").fill("TEST ONLY rehearsal browser");
+      const registered = researcherPage.waitForResponse((res) =>
+        new URL(res.url()).pathname === `/api/research/experiment-runs/${runId}/participants` &&
+        res.request().method() === "POST",
+      );
+      await researcherPage.getByRole("button", { name: /参加者Session・.*コードを追加/ }).click();
+      const registration = await registered;
+      assert.equal(registration.status(), 201);
+      const participant = await registration.json();
+      sid = participant.sessionId;
+      token = participant.issuedCode;
+      assert.ok(sid && token);
     } finally {
       await researcherPage.close();
     }
@@ -262,7 +278,7 @@ learnerFlow: try {
   for (let i = 0; i < 2; i++) {
     const started = await fetch(
       base +
-        `/api/research/experiment-runs/${process.env.EXPERIMENT_BROWSER_RUN!}/start`,
+        `/api/research/experiment-runs/${runId}/start`,
       {
         method: "POST",
         headers: {

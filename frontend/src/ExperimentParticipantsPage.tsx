@@ -35,6 +35,7 @@ type View = {
     materialTitle: string;
     materialVersion: number;
     catalogVersionId: string;
+    runKind: "normal" | "rehearsal";
     plannedParticipants: number;
     registeredSessions: number;
     state: string;
@@ -345,7 +346,10 @@ export default function ExperimentParticipantsPage({
             </div>
             <section className="material-panel material-series">
               <h2>参加者Session一覧</h2>
-              <p role="group" aria-label="研究用出力">
+              {r.runKind === "rehearsal" && (
+                <p>リハーサル実施は研究用出力・集計の対象外です。</p>
+              )}
+              {r.runKind !== "rehearsal" && <p role="group" aria-label="研究用出力">
                 <button
                   type="button"
                   onClick={() =>
@@ -394,7 +398,7 @@ export default function ExperimentParticipantsPage({
                 >
                   実施の研究用Excel（11シート）
                 </button>
-              </p>
+              </p>}
               <form className="participant-register" onSubmit={register}>
                 <label htmlFor="participant-label">
                   参加者ラベル（仮名）
@@ -436,6 +440,7 @@ export default function ExperimentParticipantsPage({
                         <ParticipantRow
                           key={p.id}
                           p={p}
+                          showResearchLink={r.runKind !== "rehearsal"}
                           runId={runId}
                           busy={busy}
                           enabled={view?.flowMode === "enabled"}
@@ -530,6 +535,7 @@ export default function ExperimentParticipantsPage({
 }
 function ParticipantRow({
   p,
+  showResearchLink,
   runId,
   busy,
   ended,
@@ -537,6 +543,7 @@ function ParticipantRow({
   perform,
 }: {
   p: Participant;
+  showResearchLink: boolean;
   runId: string;
   busy: boolean;
   ended: boolean;
@@ -549,10 +556,14 @@ function ParticipantRow({
     <tr>
       <td>
         {p.label}
-        <br />
-        <a href={`/research/stage1/${p.id}/analysis`}>
-          保存Map・履歴・研究用出力
-        </a>
+        {showResearchLink && (
+          <>
+            <br />
+            <a href={`/research/stage1/${p.id}/analysis`}>
+              保存Map・履歴・研究用出力
+            </a>
+          </>
+        )}
       </td>
       <td>{currentActivity(p, ended)}</td>
       <td>{p.completedStages} / 4</td>

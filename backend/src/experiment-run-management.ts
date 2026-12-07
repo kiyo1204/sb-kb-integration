@@ -1,4 +1,3 @@
-import { experimentLearnerMode } from "./experiment-execution.js";
 import type { Pool, PoolClient } from "pg";
 import type { principalOf } from "./access-control.js";
 import {
@@ -98,7 +97,7 @@ export async function listRunMaterials(pool: Pool, actor: Actor) {
       `SELECT c.id,c.series_id AS "seriesId",c.version_number AS version,v.title,v.id AS "materialVersionId",v.integration_seconds AS "integrationSeconds" FROM material_catalog_versions c JOIN experiment_material_versions v ON v.id=c.foundation_version_id WHERE c.state='PUBLISHED' ORDER BY c.completed_at DESC,c.id`,
     )
   ).rows;
-  return (await loadResearchTextSafety(pool)).redact({ versions: rows, rehearsalAvailable: experimentLearnerMode() === "preview" });
+  return (await loadResearchTextSafety(pool)).redact({ versions: rows });
 }
 export async function createManagedRun(
   pool: Pool,
@@ -139,8 +138,7 @@ export async function createManagedRun(
       ...normal,
       ...(runKind === "normal" ? {} : { runKind }),
     });
-  if (runKind === "rehearsal" && experimentLearnerMode() !== "preview")
-    throw new RunManagementError("rehearsal_run_unavailable", 403);
+
   const requestKey = key.toLowerCase();
   const c = await pool.connect();
   try {

@@ -73,18 +73,16 @@ function CreateRun() {
     [versionId, setVersionId] = useState(""),
     [planned, setPlanned] = useState("");
   const [runKind, setRunKind] = useState<RunKind>("normal");
-  const [rehearsalAvailable, setRehearsalAvailable] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>()),
     submitted = useRef(false);
   useEffect(() => {
     let mounted = true;
-    request<{ versions: Completed[]; rehearsalAvailable?: boolean }>("/material-versions")
+    request<{ versions: Completed[] }>("/material-versions")
       .then((d) => {
         if (mounted) {
           setMaterials(d.versions);
-          setRehearsalAvailable(d.rehearsalAvailable === true);
         }
       })
       .catch(() => {
@@ -235,11 +233,11 @@ function CreateRun() {
                   id="run-kind"
                   aria-labelledby="run-kind-label"
                   value={runKind}
-                  disabled={busy || !rehearsalAvailable}
+                  disabled={busy}
                   onChange={(e) => setRunKind(e.target.value === "rehearsal" ? "rehearsal" : "normal")}
                 >
                   <option value="normal">通常実施</option>
-                  {rehearsalAvailable && <option value="rehearsal">リハーサル実施</option>}
+                  <option value="rehearsal">リハーサル実施</option>
                 </select>
               </label>
               <button

@@ -99,7 +99,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
         current_stage.stage_type AS "currentStageType", current_stage.order_index AS "currentStageOrder"
         FROM sessions s LEFT JOIN LATERAL (SELECT stage_type, order_index FROM session_stages
           WHERE session_id=s.id AND status <> 'COMPLETED' ORDER BY order_index LIMIT 1) current_stage ON s.status='IN_PROGRESS'
-        WHERE s.protocol_key IN ('STAGE1_4','STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') ORDER BY s.created_at DESC, s.id DESC`);
+        WHERE s.protocol_key IN ('STAGE1_4','STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND NOT research_session_excluded(s.id) ORDER BY s.created_at DESC, s.id DESC`);
       return res.json({ sessions: result.rows });
     } catch (error) {
       console.error("Stage1 session list failed", safeServerErrorCode(error));
