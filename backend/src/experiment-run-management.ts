@@ -90,7 +90,6 @@ export async function getManagedRun(pool: Pool, actor: Actor, id: unknown) {
   if (!row) throw new RunManagementError("not_found", 404);
   return (await loadResearchTextSafety(pool)).redact(row);
 }
-const acceptsLinkColors = () => process.env.STAGE1_KB_LINK_COLORS_NEW_RUNS === "1";
 
 export async function listRunMaterials(pool: Pool, actor: Actor) {
   researcher(actor);
@@ -99,7 +98,7 @@ export async function listRunMaterials(pool: Pool, actor: Actor) {
       `SELECT c.id,c.series_id AS "seriesId",c.version_number AS version,v.title,v.id AS "materialVersionId",v.integration_seconds AS "integrationSeconds" FROM material_catalog_versions c JOIN experiment_material_versions v ON v.id=c.foundation_version_id WHERE c.state='PUBLISHED' ORDER BY c.completed_at DESC,c.id`,
     )
   ).rows;
-  return (await loadResearchTextSafety(pool)).redact({ versions: rows, kbLinkColorsAvailable: acceptsLinkColors(), rehearsalAvailable: experimentLearnerMode() === "preview" });
+  return (await loadResearchTextSafety(pool)).redact({ versions: rows, rehearsalAvailable: experimentLearnerMode() === "preview" });
 }
 export async function createManagedRun(
   pool: Pool,
@@ -118,12 +117,9 @@ export async function createManagedRun(
   const input = value as Record<string, unknown>;
   if (
     Object.keys(input).some((field) =>
-      !["name", "catalogVersionId", "plannedParticipants", "kbLinkFeedbackMode", "runKind"].includes(field),
+      !["name", "catalogVersionId", "plannedParticipants", "runKind"].includes(field),
     ) ||
     ("runKind" in input && input.runKind !== "normal" && input.runKind !== "rehearsal") ||
-    ("kbLinkFeedbackMode" in input &&
-      input.kbLinkFeedbackMode !== "summary_only" &&
-      input.kbLinkFeedbackMode !== "link_colors_v1") ||
     typeof input.name !== "string" ||
     !input.name.trim() ||
     input.name.length > 120 ||
@@ -138,11 +134,9 @@ export async function createManagedRun(
       catalogVersionId: input.catalogVersionId.toLowerCase(),
       plannedParticipants: input.plannedParticipants as number,
     },
-    mode = input.kbLinkFeedbackMode ?? "summary_only",
     runKind = input.runKind ?? "normal",
     hash = digest({
       ...normal,
-      ...(mode === "summary_only" ? {} : { kbLinkFeedbackMode: mode }),
       ...(runKind === "normal" ? {} : { runKind }),
     });
   if (runKind === "rehearsal" && experimentLearnerMode() !== "preview")
@@ -171,8 +165,6 @@ export async function createManagedRun(
       await c.query("COMMIT");
       return out;
     }
-    if (mode === "link_colors_v1" && !acceptsLinkColors())
-      throw new RunManagementError("run_invalid_request", 400);
     const safety = await loadResearchTextSafety(c);
     if (safety.containsSecret(normal.name))
       throw new RunManagementError("run_sensitive_text", 422);
@@ -190,8 +182,8 @@ export async function createManagedRun(
       plannedParticipants: normal.plannedParticipants,
     });
     await c.query(
-      "INSERT INTO experiment_run_catalog(run_id,catalog_version_id,name,request_hash,kb_link_feedback_mode,run_kind) VALUES($1,$2,$3,$4,$5,$6)",
-      [id, normal.catalogVersionId, normal.name, hash, mode, runKind],
+      "INSERT INTO experiment_run_catalog(run_id,catalog_version_id,name,request_hash,run_kind) VALUES($1,$2,$3,$4,$5)",
+      [id, normal.catalogVersionId, normal.name, hash, runKind],
     );
     const out = safety.redact(await read(c, id));
     await writeRunAudit(c, "CREATE", id, 201, "ok");

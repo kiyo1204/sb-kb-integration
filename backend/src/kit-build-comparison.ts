@@ -67,6 +67,7 @@ export function compareKitBuild({
     ),
   ).length;
   const matchedBuiltLinks = new Set<string>();
+  const matchedGoalLinks = new Set<string>();
   const matchedLinks = coveredLinks.filter((expected) => {
     let matched = false;
     for (const actual of builtLinks) {
@@ -84,6 +85,7 @@ export function compareKitBuild({
         matchedBuiltLinks.add(actual.id);
       }
     }
+    if (matched) matchedGoalLinks.add(expected.id);
     return matched;
   }).length;
 
@@ -104,7 +106,14 @@ export function compareKitBuild({
     relations.total === assignedLinkIds.length &&
     relations.total === coveredLinks.length;
 
+  const goalLabels = new Map(goal.concepts.map(({ id, label }) => [id, label]));
+  const missingPairs = coveredLinks.filter(({ id }) => !matchedGoalLinks.has(id)).map((link) => ({
+    from: goalLabels.get(link.sourceConceptId)!,
+    to: goalLabels.get(link.targetConceptId)!,
+  }));
+
   return {
+    missingPairs,
     configurationComplete,
     matched: configurationComplete && conceptsMatch && relationsMatch,
     concepts,

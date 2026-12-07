@@ -2900,6 +2900,13 @@ app.get("/api/maps/:mapId/kit-feedback", async (request, response) => {
     return response.status(400).json({ error: "invalid_map_id" });
   }
 
+  const preview = request.query.preview === "1";
+  const excludedLinkId = request.query.excludedLinkId;
+  if (excludedLinkId !== undefined &&
+      (!preview || typeof excludedLinkId !== "string" || !uuidPattern.test(excludedLinkId))) {
+    return response.status(400).json({ error: "invalid_feedback_preview" });
+  }
+
   let safeContext: {sessionId:string;stageId:string}|null=null;
   try {
     const principal = principalOf(response);
@@ -2923,23 +2930,17 @@ app.get("/api/maps/:mapId/kit-feedback", async (request, response) => {
            owner.sessionStatus !== "IN_PROGRESS" || owner.stageStatus !== "IN_PROGRESS" || owner.currentStageId !== owner.stageId)) {
         return { kind: "not_found" as const };
       }
-      if(principal.role === "learner" && owner.sessionId && owner.stageId) safeContext={sessionId:owner.sessionId,stageId:owner.stageId};
+      const includeLinkResults = principal.role === "learner" && owner.mapStatus === "DRAFT";
+      if (preview && !includeLinkResults) return { kind: "not_found" as const };
+      if(!preview && principal.role === "learner" && owner.sessionId && owner.stageId) safeContext={sessionId:owner.sessionId,stageId:owner.stageId};
       if (!owner.kitDefinitionId) {
         const log=safeContext?await insertResearchEventBestEffort(client,safeContext.sessionId,"LEARNER",{schemaVersion:6,eventType:"FEEDBACK_CHECK",targetType:"FEEDBACK",targetId:mapId,mapId,stageId:safeContext.stageId,outcome:"REJECTED",reasonCode:"VALIDATION",clientTimeQuality:"NOT_APPLICABLE",beforeQuality:"NOT_APPLICABLE",afterQuality:"NOT_APPLICABLE"}):{logSaved:false};
         return {kind:"kit_required" as const,logSaved:log.logSaved};
       }
-      const includeLinkResults = principal.role === "learner" &&
-        owner.protocolKey === "SBKB_INTEGRATION_V1" && owner.mapStatus === "DRAFT" &&
-        (await client.query(
-          `SELECT 1 FROM experiment_run_sessions p
-           JOIN experiment_run_catalog x ON x.run_id = p.run_id
-           WHERE p.session_id = $1 AND x.kb_link_feedback_mode = 'link_colors_v1'`,
-          [owner.sessionId],
-        )).rowCount === 1;
-      const result = await readKitBuildFeedbackWithSignature(client, mapId, includeLinkResults);
+      const result = await readKitBuildFeedbackWithSignature(client, mapId, includeLinkResults, excludedLinkId);
       if (!result) return { kind: "not_found" as const };
       let activityLogSaved: boolean | null = null;
-      if (principal.role === "learner" && owner.sessionId && owner.stageId && owner.protocolKey &&
+      if (!preview && principal.role === "learner" && owner.sessionId && owner.stageId && owner.protocolKey &&
           ["STAGE1_4", "STAGE1_6", "STAGE1_5","SBKB_INTEGRATION_V1"].includes(owner.protocolKey)) {
         const log = await insertResearchEventBestEffort(client, owner.sessionId, "LEARNER", {
           schemaVersion:6,eventType: "FEEDBACK_CHECK", targetType: "FEEDBACK", targetId:mapId,stageId: owner.stageId, mapId,

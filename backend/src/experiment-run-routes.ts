@@ -15,7 +15,7 @@ import {
 const messages: Record<string, string> = {
   not_found: "実施が見つかりません。",
   run_invalid_request:
-    "実施名、完成教材版、予定人数と判定色の受付状況を確認してください。予定人数は非負の整数で、保存形式は32bit整数です。登録人数の上限には使いません。",
+    "実施名、完成教材版、予定人数と実施区分を確認してください。予定人数は非負の整数で、保存形式は32bit整数です。登録人数の上限には使いません。",
   rehearsal_run_unavailable: "リハーサル実施は人工データ専用の隔離環境でのみ作成できます。",
   run_material_unavailable: "完成登録された教材版を選び直してください。",
   run_sensitive_text:

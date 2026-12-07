@@ -413,12 +413,17 @@ type KitBuildFeedbackResult = {
   relations: { matched: number; total: number };
   message: string;
   mapSignature: string;
+  missingPairs?: Array<{ from: string; to: string }>;
 };
 
-type KitLinkColors = {
+type InlineKitFeedback = {
   revision: number;
-  results: ReadonlyMap<string, boolean>;
+  draftKey: string | null;
+  result: KitBuildFeedbackResult;
+  links?: ReadonlyMap<string, boolean>;
 };
+
+type KitFeedbackDraft = { key: string; excludedLinkId?: string };
 
 type KitBuildFeedbackState = {
   result: KitBuildFeedbackResult;
@@ -426,9 +431,9 @@ type KitBuildFeedbackState = {
   requestId: number;
 };
 
-type KitFeedbackDialog =
+type KitFeedbackPanel =
   | { status: "loading" }
-  | { status: "result"; fromSubmission: boolean }
+  | { status: "result"; preview: boolean }
   | { status: "error"; message: string };
 
 type KitFeedbackFreshness = "current" | "stale" | "saving" | "unknown";
@@ -585,10 +590,10 @@ export default function MapPage({
     useState(false);
   const [kitBuildFeedback, setKitBuildFeedback] =
     useState<KitBuildFeedbackState | null>(null);
-  const [kitLinkColors, setKitLinkColors] = useState<KitLinkColors | null>(null);
+  const [inlineKitFeedback, setInlineKitFeedback] = useState<InlineKitFeedback | null>(null);
   const [kitFeedbackChecking, setKitFeedbackChecking] = useState(false);
-  const [kitFeedbackDialog, setKitFeedbackDialog] =
-    useState<KitFeedbackDialog | null>(null);
+  const [kitFeedbackPanel, setKitFeedbackPanel] =
+    useState<KitFeedbackPanel | null>(null);
   const [undoRedoState, setUndoRedoState] = useState<UndoRedoState | null>(
     null,
   );
@@ -708,7 +713,7 @@ export default function MapPage({
     return result.mapSignature;
   }
 
-  async function checkKitBuildFeedback() {
+  async function checkKitBuildFeedback(draft?: KitFeedbackDraft) {
     if (
       state.status !== "success" ||
       state.map.type !== "KB" ||
@@ -720,25 +725,29 @@ export default function MapPage({
     const requestId = ++kitFeedbackRequestRef.current;
     const context=captureObservationContext(state.map.sessionId??"",state.map.sessionProtocolKey==="SBKB_INTEGRATION_V1");
     const current=()=>requestId===kitFeedbackRequestRef.current&&isObservationContextCurrent(context);
-    setKitLinkColors(null);
+    setInlineKitFeedback(null);
     setKitFeedbackChecking(true);
-    setKitFeedbackDialog({ status: "loading" });
+    setKitFeedbackPanel({ status: "loading" });
     try {
+      const query = new URLSearchParams();
+      if (draft) query.set("preview", "1");
+      if (draft?.excludedLinkId) query.set("excludedLinkId", draft.excludedLinkId);
+      const suffix = draft ? "?" + query.toString() : "";
       const response = await apiFetch(
-        `/api/maps/${encodeURIComponent(targetMapId)}/kit-feedback`,
+        `/api/maps/${encodeURIComponent(targetMapId)}/kit-feedback${suffix}`,
       );
       const result: unknown = await response.json().catch(() => null);
       if(!current())return;
       if (!response.ok) {
         if (
-          result &&
+          !draft && result &&
           typeof result === "object" &&
           "logSaved" in result &&
           result.logSaved === false
         )
           noteActivityLogFailure();
         if (current())
-          setKitFeedbackDialog({
+          setKitFeedbackPanel({
             status: "error",
             message:
               response.status < 500
@@ -750,7 +759,7 @@ export default function MapPage({
       if (!isKitBuildFeedback(result))
         throw new Error("feedback request failed");
       if (
-        (result as KitBuildFeedbackResult & { logSaved?: boolean }).logSaved ===
+        !draft && (result as KitBuildFeedbackResult & { logSaved?: boolean }).logSaved ===
         false
       )
         noteActivityLogFailure();
@@ -758,27 +767,30 @@ export default function MapPage({
         targetMapId,
       ).catch(() => null);
       if (!current()) return;
-      setKitBuildFeedback({ result, verifiedSignature, requestId });
+      if (!draft) setKitBuildFeedback({ result, verifiedSignature, requestId });
       if (
-        result.configurationComplete &&
         result.mapSignature === kitFeedbackSignature &&
         result.mapSignature === verifiedSignature
       ) {
         const conceptIds = new Set(state.map.concepts.map(({ id }) => id));
         const linkIds = state.map.links
-          .filter(({ sourceConceptId, targetConceptId }) =>
-            conceptIds.has(sourceConceptId) && conceptIds.has(targetConceptId),
+          .filter(({ id, sourceConceptId, targetConceptId }) =>
+            id !== draft?.excludedLinkId && conceptIds.has(sourceConceptId) && conceptIds.has(targetConceptId),
           )
           .map(({ id }) => id);
-        const results = readKitLinkResults(result, linkIds);
-        if (results) {
-          setKitLinkColors({ revision: kitStructure.revision, results });
-        }
+        setInlineKitFeedback({
+          revision: kitStructure.revision,
+          draftKey: draft?.key ?? null,
+          result,
+          links: readKitLinkResults(result, linkIds) ?? undefined,
+        });
+        setKitFeedbackPanel({ status: "result", preview: Boolean(draft) });
+      } else {
+        setKitFeedbackPanel({ status: "error", message: "保存済みマップの状態が変わったか、確認できませんでした。再判定してください。" });
       }
-      setKitFeedbackDialog({ status: "result", fromSubmission: false });
     } catch {
       if (current()) {
-        setKitFeedbackDialog({
+        setKitFeedbackPanel({
           status: "error",
           message:
             "一致状況を確認できませんでした。接続を確認してもう一度お試しください。",
@@ -797,7 +809,7 @@ export default function MapPage({
       !observationStageId ||
       state.status !== "success" ||
       observationMapType !== "KB" ||
-      kitFeedbackDialog?.status !== "result"
+      kitFeedbackPanel?.status !== "result" || kitFeedbackPanel.preview || !inlineKitFeedback
     )
       return;
     void postObservedLearningEvent({
@@ -808,7 +820,8 @@ export default function MapPage({
     });
   }, [
     isLearner,
-    kitFeedbackDialog,
+    kitFeedbackPanel,
+    inlineKitFeedback,
     postObservedLearningEvent,
     state.status,
     learnerSessionId,
@@ -1000,7 +1013,7 @@ export default function MapPage({
     }
 
     const submissionFeedbackRequestId = ++kitFeedbackRequestRef.current;
-    setKitLinkColors(null);
+    setInlineKitFeedback(null);
     setKitFeedbackChecking(false);
     setSubmitting(true);
     setSubmitFeedback({ type: "saving", message: `${mapLabel}を提出中…` });
@@ -1042,12 +1055,19 @@ export default function MapPage({
             verifiedSignature,
             requestId: submissionFeedbackRequestId,
           });
-          setKitFeedbackDialog({ status: "result", fromSubmission: true });
+          if (errorBody.feedback.mapSignature === verifiedSignature) {
+            setInlineKitFeedback({
+              revision: kitStructure.revision,
+              draftKey: null,
+              result: errorBody.feedback,
+            });
+          }
+          setKitFeedbackPanel({ status: "result", preview: false });
         } else if (
           response.status === 409 &&
           errorBody?.error === "kit_build_not_matched"
         ) {
-          setKitFeedbackDialog({
+          setKitFeedbackPanel({
             status: "error",
             message:
               "提出時の一致状況を確認できませんでした。もう一度お試しください。",
@@ -2706,8 +2726,7 @@ export default function MapPage({
         readOnly={
           isReadOnlyMap ||
           submitting ||
-          (state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
-            (kitFeedbackChecking || !online)) ||
+          (state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && !online) ||
           (isIntegrationMap && mergingConcepts)
         }
         canCreateConcept={!isKBMap}
@@ -2720,25 +2739,21 @@ export default function MapPage({
         saveStatus={mapEditorSaveStatus}
         submitFeedback={submitFeedback}
         kitBuildFeedback={isKBMap ? kitBuildFeedback : null}
-        kitLinkResults={
-          isLearner && isKBMap &&
-          state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
-          state.map.sessionStageStatus === "IN_PROGRESS" &&
-          state.map.status === "DRAFT" &&
-          !kitStructureChanged &&
-          kitFeedbackFreshness === "current" &&
-          kitLinkColors?.revision === kitStructure.revision
-            ? kitLinkColors.results
+        inlineKitFeedback={
+          isKBMap && !kitStructureChanged &&
+          inlineKitFeedback?.revision === kitStructure.revision &&
+          (inlineKitFeedback.draftKey !== null || kitFeedbackFreshness === "current")
+            ? inlineKitFeedback
             : undefined
         }
         kitFeedbackFreshness={kitFeedbackFreshness}
         kitFeedbackChecking={kitFeedbackChecking}
-        kitFeedbackDialog={kitFeedbackDialog}
+        kitFeedbackPanel={kitFeedbackPanel}
         onCheckKitFeedback={checkKitBuildFeedback}
-        onShowKitFeedback={() =>
-          setKitFeedbackDialog({ status: "result", fromSubmission: false })
-        }
-        onCloseKitFeedback={() => setKitFeedbackDialog(null)}
+        onClearKitFeedback={() => {
+          setInlineKitFeedback(null);
+          setKitFeedbackPanel(null);
+        }}
         canSubmit={
           !integrationDeadlineReached &&
           ["STAGE1_4", "STAGE1_6", "STAGE1_5", "SBKB_INTEGRATION_V1"].includes(
@@ -3171,13 +3186,12 @@ function MapEditorShell({
   saveStatus,
   submitFeedback,
   kitBuildFeedback,
-  kitLinkResults,
+  inlineKitFeedback,
   kitFeedbackFreshness,
   kitFeedbackChecking,
-  kitFeedbackDialog,
+  kitFeedbackPanel,
   onCheckKitFeedback,
-  onShowKitFeedback,
-  onCloseKitFeedback,
+  onClearKitFeedback,
   canSubmit,
   supplementalContent,
   instructionsText,
@@ -3218,13 +3232,12 @@ function MapEditorShell({
   submitFeedback:
     { type: "success" | "error" | "saving"; message: string } | undefined;
   kitBuildFeedback: KitBuildFeedbackState | null;
-  kitLinkResults?: ReadonlyMap<string, boolean>;
+  inlineKitFeedback?: InlineKitFeedback;
   kitFeedbackFreshness: KitFeedbackFreshness;
   kitFeedbackChecking: boolean;
-  kitFeedbackDialog: KitFeedbackDialog | null;
-  onCheckKitFeedback: () => Promise<void>;
-  onShowKitFeedback: () => void;
-  onCloseKitFeedback: () => void;
+  kitFeedbackPanel: KitFeedbackPanel | null;
+  onCheckKitFeedback: (draft?: KitFeedbackDraft) => Promise<void>;
+  onClearKitFeedback: () => void;
   canSubmit: boolean;
   supplementalContent?: React.ReactNode | ((reconnectionActive: boolean, editing: boolean) => React.ReactNode);
   instructionsText?: string;
@@ -3283,7 +3296,8 @@ function MapEditorShell({
     type: "error" | "success";
     message: string;
   } | null>(null);
-  const kitFeedbackReturnFocusRef = useRef<HTMLButtonElement | null>(null);
+  const kitCheckButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [kitDrafts, setKitDrafts] = useState<readonly TemporaryConnector[]>([]);
   const [linkCreation, setLinkCreation] = useState<{
     id: string;
     label: string;
@@ -3370,13 +3384,24 @@ function MapEditorShell({
     (sameSavedLink(map.links.find(l => l.id === reconnectionDraft?.id), reconnectionDraft.original) ||
       (reconnectionDraft.saving && sameSavedLink(map.links.find(l => l.id === reconnectionDraft.id), { ...reconnectionDraft.original, sourceConceptId: reconnectionDraft.sourceConceptId ?? "", targetConceptId: reconnectionDraft.targetConceptId ?? "" })))
     ? reconnectionDraft : null;
-  const visibleKitLinkResults =
-    !readOnly && !kitFeedbackDialog && !kitFeedbackChecking &&
-    !validReconnection && !linkCreation && !isSaving &&
+  const kitDraftConnections = map.type === "KB"
+    ? [...kitDrafts, ...(validReconnection ? [validReconnection] : [])]
+    : [];
+  const draftSignature = kitDraftConnections.length ? JSON.stringify(kitDraftConnections.map(
+    ({ id, sourceConceptId, targetConceptId }) => [id, sourceConceptId, targetConceptId],
+  )) : null;
+  const [draftRevision, setDraftRevision] = useState({ signature: draftSignature, version: 0 });
+  const draftChanged = draftRevision.signature !== draftSignature;
+  if (draftChanged) {
+    setDraftRevision({ signature: draftSignature, version: draftRevision.version + 1 });
+  }
+  const draftKey = draftSignature === null ? null : String(draftRevision.version);
+  const visibleKitFeedback =
+    !readOnly && !kitFeedbackChecking && !draftChanged && !isSaving &&
     saveStatus === "saved" && positionFeedback?.type !== "error" &&
-    kitLinkResults?.size
-      ? kitLinkResults
-      : undefined;
+    inlineKitFeedback?.draftKey === draftKey
+      ? inlineKitFeedback : undefined;
+  const visibleKitLinkResults = visibleKitFeedback?.links;
   const hasIncompleteSbLink = map.type === "PRIOR" && isLearner &&
     (linkCreation !== null || (validReconnection !== null &&
       (!validReconnection.sourceConceptId || !validReconnection.targetConceptId)));
@@ -3835,13 +3860,15 @@ function MapEditorShell({
     : kitFeedbackChecking
       ? "一致状況を確認中です。完了するまでお待ちください。"
       : validReconnection
-        ? "接続編集中・未保存です。接続編集を完了または取消してから、一時提出してください。"
+        ? "接続編集中・未保存です。最終提出の前に接続編集を完了または取り消してください。"
       : hasSaveError
         ? "保存状態を確認できません。保存を確認してから一時提出してください。"
         : isSaving
           ? "保存中です。保存完了後に確認・提出できます。"
           : !kitBuildFeedback
             ? "未確認です。「一時提出」で一致状況を確認してください。"
+            : kitFeedbackPanel === null && kitFeedbackFreshness === "current"
+              ? (canSubmit ? "最終提出できます。必要なら「一時提出」で再確認できます。" : "「一時提出」で一致状況を確認できます。")
             : kitFeedbackFreshness === "stale"
               ? "構造が変わったため、前回の結果は古くなっています。この画面の最終提出は、「一時提出」で最新の一致を確認すると有効になります。"
               : kitFeedbackFreshness !== "current"
@@ -3879,36 +3906,39 @@ function MapEditorShell({
           部品をマップに配置して接続した後、ボタンで一致状況を確認できます。
         </p>
       )}
-          <KitBuildFeedbackCheckButton
-            disabled={isSaving || submitting || kitFeedbackChecking || validReconnection !== null}
-            loading={kitFeedbackChecking}
-            label={map.sessionProtocolKey === "SBKB_INTEGRATION_V1" ? "一時提出" : "一致状況を確認"}
-            onClick={() => void onCheckKitFeedback()}
-            onActivate={(button) => { kitFeedbackReturnFocusRef.current = button; }}
-            ariaDescribedBy={experimentKB ? "kb-submission-guidance" : undefined}
-          />
-          {kitBuildFeedback && (
-            <>
-          <p
-            className="kit-feedback-summary"
-            role="status"
-            hidden={experimentKB}
-          >
-                前回の結果：{kitBuildFeedback.result.matched ? "一致" : "不一致"}。
-                {validReconnection ? "接続編集中のため再確認が必要です。" : kitFeedbackFreshnessText(kitFeedbackFreshness)}
-              </p>
-          <button
-            type="button"
-            className="kit-feedback-review-button"
-            onClick={(event) => {
-              kitFeedbackReturnFocusRef.current = event.currentTarget;
-              onShowKitFeedback();
-            }}
-          >
-                前回の結果を表示
-              </button>
-            </>
-          )}
+      <KitBuildFeedbackCheckButton
+        disabled={isSaving || submitting || kitFeedbackChecking || kitDraftConnections.some(({ saving }) => saving)}
+        loading={kitFeedbackChecking}
+        label={map.sessionProtocolKey === "SBKB_INTEGRATION_V1" ? "一時提出" : "一致状況を確認"}
+        onClick={() => void onCheckKitFeedback(draftKey === null ? undefined : {
+          key: draftKey,
+          excludedLinkId: validReconnection?.id,
+        })}
+        ariaDescribedBy={experimentKB ? "kb-submission-guidance" : undefined}
+        buttonRef={kitCheckButtonRef}
+      />
+      {kitFeedbackPanel?.status === "error" && <p role="alert">{kitFeedbackPanel.message}</p>}
+      {visibleKitFeedback && (
+        <section className="kit-feedback-inline" aria-label="Kit-Buildの判定結果">
+          <div role="status">
+            <KitBuildFeedbackResultDisplay result={visibleKitFeedback.result} relationsOnly />
+            {!visibleKitFeedback.result.configurationComplete && <p>{uiText(visibleKitFeedback.result.message)}</p>}
+            {draftKey !== null && <p>接続編集中のヒントです。最終提出の判定には反映されません。</p>}
+          </div>
+          <KitLinkFeedbackLegend mismatchLabel="誤接続" />
+          <section aria-label="接続のヒント">
+            {map.kitLinks.map((part) => {
+              const draft = kitDraftConnections.find(({ kitLinkItemId }) => kitLinkItemId === part.kitLinkItemId);
+              if (part.used && !draft) return null;
+              return <p key={part.kitLinkItemId}>{part.label}：{draft?.sourceConceptId || draft?.targetConceptId ? "片側接続" : "未接続"}</p>;
+            })}
+            {visibleKitFeedback.result.missingPairs?.map(({ from, to }, index) =>
+              <p key={index}>不足する関係：{uiText(from)} → {uiText(to)}</p>
+            )}
+          </section>
+          <button type="button" className="kit-feedback-check-button" onClick={() => { onClearKitFeedback(); kitCheckButtonRef.current?.focus(); }}>フィードバックを消す</button>
+        </section>
+      )}
         </section>
       );
   const sourceLabel = activeLink
@@ -4154,7 +4184,6 @@ function MapEditorShell({
           </p>
         )}
       {!experimentLayout && feedbackControls}
-      {visibleKitLinkResults && <KitLinkFeedbackLegend />}
 
       {typeof supplementalContent === "function"
         ? supplementalContent(validReconnection !== null, isSaving || drawer.kind !== "closed" || linkCreation !== null)
@@ -4251,6 +4280,8 @@ function MapEditorShell({
             onPositionSave={onPositionSave}
             onLinkPositionSave={onLinkPositionSave}
             practiceLinkResults={visibleKitLinkResults}
+            kitMismatchLabel="誤接続"
+            onPracticeKitDraftsChange={map.type === "KB" ? setKitDrafts : undefined}
             reconnectionDraft={validReconnection}
             onReconnectionStart={reconnectionAllowed ? beginReconnection : undefined}
             onReconnectionUpdate={updateReconnection}
@@ -4547,15 +4578,6 @@ function MapEditorShell({
           </aside>
         )}
       </section>
-      {map.type === "KB" && (
-        <KitBuildFeedbackDialog
-          view={kitFeedbackDialog}
-          feedback={kitBuildFeedback}
-          freshness={validReconnection ? "unknown" : kitFeedbackFreshness}
-          onClose={onCloseKitFeedback}
-          returnFocusRef={kitFeedbackReturnFocusRef}
-        />
-      )}
     </main>
   );
 }
@@ -4588,6 +4610,7 @@ export function KitBuildFeedbackCheckButton({
   onClick,
   onActivate,
   ariaDescribedBy,
+  buttonRef,
 }: {
   disabled: boolean;
   loading: boolean;
@@ -4596,11 +4619,13 @@ export function KitBuildFeedbackCheckButton({
   onClick: () => void;
   onActivate?: (button: HTMLButtonElement) => void;
   ariaDescribedBy?: string;
+  buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
   return (
     <button
       type="button"
       className="kit-feedback-check-button"
+      ref={buttonRef}
       aria-describedby={ariaDescribedBy}
       disabled={disabled}
       onClick={(event) => {
@@ -4613,11 +4638,11 @@ export function KitBuildFeedbackCheckButton({
   );
 }
 
-export function KitLinkFeedbackLegend() {
+export function KitLinkFeedbackLegend({ mismatchLabel = "不一致" }: { mismatchLabel?: string } = {}) {
   return (
     <p className="kit-practice-link-legend" aria-label="リンク判定の凡例">
       <span className="is-match">✓ 一致（緑）</span>
-      <span className="is-mismatch">! 不一致（赤）</span>
+      <span className="is-mismatch">! {mismatchLabel}（赤）</span>
       <span>青い枠は選択中のリンクです。</span>
     </p>
   );
@@ -4626,18 +4651,20 @@ export function KitLinkFeedbackLegend() {
 export function KitBuildFeedbackResultDisplay({
   result,
   freshness,
+  relationsOnly = false,
 }: {
   result: KitBuildFeedbackDisplayResult;
   freshness?: KitFeedbackFreshness;
+  relationsOnly?: boolean;
 }) {
   return (
     <>
       <p className={`kit-feedback-result-heading ${result.matched ? "is-matched" : "is-unmatched"}`}>
         {result.matched ? "一致" : "不一致"}
       </p>
-      {result.message && <p>{uiText(result.message)}</p>}
+      {result.message && !relationsOnly && <p>{uiText(result.message)}</p>}
       <p className="kit-feedback-counts">
-        概念 {result.concepts.matched}/{result.concepts.total}、関係{" "}
+        {!relationsOnly && `概念 ${result.concepts.matched}/${result.concepts.total}、`}関係{" "}
         {result.relations.matched}/{result.relations.total}
       </p>
       {freshness && (
@@ -4646,88 +4673,6 @@ export function KitBuildFeedbackResultDisplay({
         </p>
       )}
     </>
-  );
-}
-
-function KitBuildFeedbackDialog({
-  view,
-  feedback,
-  freshness,
-  onClose,
-  returnFocusRef,
-}: {
-  view: KitFeedbackDialog | null;
-  feedback: KitBuildFeedbackState | null;
-  freshness: KitFeedbackFreshness;
-  onClose: () => void;
-  returnFocusRef: React.RefObject<HTMLButtonElement | null>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const open = view !== null;
-
-  function handleClose() {
-    onClose();
-    window.requestAnimationFrame(() => {
-      const target = returnFocusRef.current;
-      if (target?.isConnected && !target.disabled) target.focus();
-    });
-  }
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-      closeRef.current?.focus();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  return (
-    <dialog
-      className="kit-feedback-dialog"
-      ref={dialogRef}
-      onClose={handleClose}
-      onKeyDown={(event) => {
-        if (event.key === "Tab") {
-          event.preventDefault();
-          closeRef.current?.focus();
-        }
-      }}
-      aria-labelledby="kit-feedback-dialog-title"
-    >
-      <h2 id="kit-feedback-dialog-title">ゴールマップとの一致確認</h2>
-      <div
-        className="kit-feedback-dialog-content"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        {view?.status === "loading" && (
-          <p role="status">保存済みのマップの一致状況を確認しています…</p>
-        )}
-        {view?.status === "error" && <p role="alert">{view.message}</p>}
-        {view?.status === "result" && feedback && (
-          <>
-            {view.fromSubmission && <p>提出できませんでした。</p>}
-            <KitBuildFeedbackResultDisplay
-              result={feedback.result}
-              freshness={freshness}
-            />
-          </>
-        )}
-      </div>
-      <button
-        type="button"
-        ref={closeRef}
-        onClick={() => dialogRef.current?.close()}
-      >
-        {view?.status === "result" && feedback && !feedback.result.matched
-          ? "閉じてマップを修正"
-          : "閉じる"}
-      </button>
-    </dialog>
   );
 }
 
@@ -4776,6 +4721,7 @@ export function ConceptCanvas({
   displayLabelsByConceptId,
   links,
   practiceLinkResults,
+  kitMismatchLabel = "不一致",
   kitDefinitionName,
   kitConcepts,
   kitLinks,
@@ -4827,6 +4773,7 @@ export function ConceptCanvas({
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
   links: MapLink[];
   practiceLinkResults?: ReadonlyMap<string, boolean>;
+  kitMismatchLabel?: string;
   kitDefinitionName: string | null;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
@@ -6883,7 +6830,7 @@ export function ConceptCanvas({
                 conceptsById.get(edge.target)?.label ?? edge.target;
               const judged = practiceLinkResults?.get(edge.id);
               const status = judged === undefined ? null : judged ? "match" : "mismatch";
-              const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：不一致";
+              const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：" + kitMismatchLabel;
               const selected = selectedLinkId === edge.id;
               const pathClass = `concept-edge-path${selected ? " is-selected" : ""}${status ? ` kit-practice-feedback is-${status}` : ""}`;
               const marker = `url(#${arrowMarkerId}-${status ? `practice-${status}` : selected ? "selected" : "normal"})`;
@@ -7072,7 +7019,7 @@ export function ConceptCanvas({
             const link = links.find((candidate) => candidate.id === edge.id);
             if (!link) return null;
             const judged = practiceLinkResults?.get(edge.id);
-            const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：不一致";
+            const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：" + kitMismatchLabel;
             const center = linkConnectorPositions.get(edge.id) ?? {
               x: geometry.labelX,
               y: geometry.labelY,

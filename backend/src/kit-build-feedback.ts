@@ -10,6 +10,7 @@ type KitBuildFeedback = {
   concepts: { matched: number; total: number };
   relations: { matched: number; total: number };
   message: string;
+  missingPairs?: ReturnType<typeof compareKitBuild>["missingPairs"];
   linkResults?: ReturnType<typeof compareKitBuild>["linkResults"];
 };
 
@@ -21,6 +22,7 @@ export async function readKitBuildFeedback(
   client: PoolClient,
   mapId: string,
   includeLinkResults = false,
+  excludedLinkId?: string,
 ): Promise<KitBuildFeedback | null> {
   // Load both graphs and their assignments from one statement snapshot.
   const result = await client.query<KitBuildComparisonInput>(
@@ -90,7 +92,11 @@ export async function readKitBuildFeedback(
     conceptsMatch,
     relationsMatch,
     linkResults,
-  } = compareKitBuild(input);
+    missingPairs,
+  } = compareKitBuild(excludedLinkId ? {
+    ...input,
+    built: { ...input.built, links: input.built.links.filter(({ id }) => id !== excludedLinkId) },
+  } : input);
   const issues: string[] = [];
   if (!conceptsMatch) issues.push("概念部品の配置を見直してください。");
   if (!relationsMatch) issues.push("関係部品の接続先を見直してください。");
@@ -100,7 +106,7 @@ export async function readKitBuildFeedback(
     matched,
     concepts,
     relations,
-    ...(includeLinkResults && configurationComplete ? { linkResults } : {}),
+    ...(includeLinkResults && configurationComplete ? { linkResults, missingPairs } : {}),
     message: !configurationComplete
       ? "このKitはGoal Map全体を含んでいません。研究者に確認してください。"
       : matched
@@ -158,8 +164,9 @@ export async function readKitBuildFeedbackWithSignature(
   client: PoolClient,
   mapId: string,
   includeLinkResults = false,
+  excludedLinkId?: string,
 ): Promise<KitBuildFeedbackWithSignature | null> {
-  const feedback = await readKitBuildFeedback(client, mapId, includeLinkResults);
+  const feedback = await readKitBuildFeedback(client, mapId, includeLinkResults, excludedLinkId);
   if (!feedback) return null;
   const mapSignature = await readKitBuildMapSignature(client, mapId);
   return mapSignature === null ? null : { ...feedback, mapSignature };
