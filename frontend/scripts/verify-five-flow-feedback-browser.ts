@@ -177,24 +177,16 @@ try {
   await page
     .getByRole("button", { name: "一致状況を確認", exact: true })
     .click();
-  await page
-    .locator("dialog[open]")
-    .getByText("TEST-ONLY matched result", { exact: true })
-    .waitFor();
-  await page
-    .locator("dialog[open]")
-    .getByText("前回の結果は最新です。", { exact: true })
-    .waitFor();
+  const feedback = page.getByRole("region", { name: "Kit-Buildの判定結果" });
+  await feedback.getByText("関係 0/0", { exact: true }).waitFor();
+  assert.doesNotMatch(await feedback.innerText(), /概念 \d+\/\d+/);
   stale = true;
   const refreshed = page.waitForResponse((r) =>
     r.url().endsWith("/kit-graph-signature"),
   );
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await refreshed;
-  await page
-    .locator("dialog[open]")
-    .getByText("前回の結果は古くなっています。", { exact: true })
-    .waitFor();
+  await feedback.waitFor({ state: "hidden" });
   protocol = "SBKB_INTEGRATION_V1";
   await page.goto(url);
   await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
@@ -216,7 +208,7 @@ try {
   );
   assert.equal(
     await page
-      .locator(".kit-feedback-actions,dialog[open].kit-feedback-dialog")
+      .locator(".kit-feedback-actions,.kit-feedback-inline")
       .count(),
     0,
   );

@@ -35,7 +35,7 @@ await new Promise<void>((r) => listener.close(() => r()));
 const readGateDir=await mkdtemp(join(tmpdir(),"sbkb-end-read-"));
 const enabledVerification = process.env.VERIFY_EXPERIMENT_ENABLED === "1";
 const base = "http://127.0.0.1:" + port;
-function spawnApi(allowLinkColors = false) {
+function spawnApi() {
   return spawn(process.execPath, ["--import",pathToFileURL(resolve("src/scripts/experiment-map-read-response-gate.js")).href,"dist/index.js"], {
     env: {
       ...process.env,
@@ -43,7 +43,6 @@ function spawnApi(allowLinkColors = false) {
       EXPERIMENT_READ_TEST_GATE_DIR: readGateDir,
       STAGE1_EXPERIMENT_LEARNER_PREVIEW: enabledVerification ? "0" : "1",
       STAGE1_EXPERIMENT_LEARNER_ENABLED: enabledVerification ? "1" : "0",
-      STAGE1_KB_LINK_COLORS_NEW_RUNS: allowLinkColors ? "1" : "0",
     },
     stdio: "ignore",
     windowsHide: true,
@@ -68,9 +67,9 @@ async function stopApi() {
   server.kill();
   await exited;
 }
-async function restartApi(allowLinkColors = false) {
+async function restartApi() {
   await stopApi();
-  server = spawnApi(allowLinkColors);
+  server = spawnApi();
   await waitForApi();
 }
 let auth = researcher,
@@ -478,15 +477,15 @@ learnerVerification: try {
     });
   await checkMapReadEndOrdering(pool,base,mat.id,readGateDir);
   await checkStartPool(base, mat.id);
-  await restartApi(true);
+  await restartApi();
   const requestKey = randomUUID();
   const runRequest = {
     name: "TEST ONLY learner flow",
-    kbLinkFeedbackMode: "link_colors_v1",
     catalogVersionId: mat.id,
     plannedParticipants: 1,
   };
   const run = (await research(root, "POST", runRequest, 201, requestKey)).data;
+  await research(root, "POST", { ...runRequest, kbLinkFeedbackMode: "summary_only" }, 400);
 
   if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1") {
     const empty=(await research(`${root}/${run.id}/research.json`)).data;
@@ -600,13 +599,13 @@ learnerVerification: try {
     ).rows[0].n,
     1,
   );
-  assert.equal(run.kbLinkFeedbackMode, "link_colors_v1");
+  assert.equal(run.kbLinkFeedbackMode, "kit_feedback_v2");
   if (enabledVerification) {
     await restartApi();
     const replay = (await research(root, "POST", runRequest, 201, requestKey)).data;
     assert.equal(replay.id, run.id);
-    assert.equal(replay.kbLinkFeedbackMode, "link_colors_v1");
-    await research(root, "POST", { ...runRequest, kbLinkFeedbackMode: "summary_only" }, 409, requestKey);
+    assert.equal(replay.kbLinkFeedbackMode, "kit_feedback_v2");
+    await research(root, "POST", { ...runRequest, plannedParticipants: 2 }, 409, requestKey);
   }
   const late = (
     await research(
@@ -630,7 +629,6 @@ learnerVerification: try {
     token: string,
     manual: boolean,
     endAfterAutomatic = false,
-    linkColors = false,
   ) {
     await claim(token);
     const csvRunId = process.env.EXPERIMENT_RESEARCH_CHECKS==="1" ? (await pool.query("SELECT run_id FROM experiment_run_sessions WHERE session_id=$1",[sessionId])).rows[0].run_id : undefined;
@@ -845,7 +843,8 @@ learnerVerification: try {
     ).data;
     const emptyFeedback = (await call(`/maps/${kb.id}/kit-feedback`)).data;
     assert.equal(emptyFeedback.matched, false);
-    assert.deepEqual(emptyFeedback.linkResults, linkColors ? [] : undefined);
+    assert.deepEqual(emptyFeedback.linkResults, []);
+    assert.equal(emptyFeedback.missingPairs.length, emptyFeedback.relations.total);
     await call(`/maps/${kb.id}/submit`, "POST", {}, 409);
     const parts = (
       await pool.query(
@@ -921,20 +920,34 @@ learnerVerification: try {
     l.id = replacementLink.id;
     const good = (await call(`/maps/${kb.id}/kit-feedback`)).data;
     assert.equal(good.matched, true);
-    assert.deepEqual(good.linkResults, linkColors ? [{ linkId: l.id, matched: true }] : undefined);
+    assert.deepEqual(good.linkResults, [{ linkId: l.id, matched: true }]);
     assert.deepEqual(
       Object.keys(good).sort(),
       [
         "concepts",
         "configurationComplete",
         "logSaved",
-        ...(linkColors ? ["linkResults"] : []),
+        "linkResults",
+        "missingPairs",
         "mapSignature",
         "matched",
         "message",
         "relations",
       ].sort(),
     );
+    assert.deepEqual(good.missingPairs, []);
+    const countChecks = async () => (await pool.query(
+      "SELECT count(*)::int AS total FROM research_events WHERE map_id=$1 AND event_type IN ('FEEDBACK_CHECK','FEEDBACK_DISPLAY')",
+      [kb.id],
+    )).rows[0].total;
+    const beforePreview = await countChecks();
+    const preview = (await call(`/maps/${kb.id}/kit-feedback?preview=1&excludedLinkId=${l.id}`)).data;
+    assert.equal(preview.matched, false);
+    assert.deepEqual(preview.linkResults, []);
+    assert.equal(preview.missingPairs.length, 1);
+    assert.equal(preview.mapSignature, good.mapSignature);
+    assert.equal(await countChecks(), beforePreview);
+    assert.deepEqual((await call(`/maps/${kb.id}/kit-feedback`)).data.linkResults, good.linkResults);
     await call(`/concepts/${nodes.get(part.source)}/position`, "PATCH", {
       positionX: 400,
       positionY: 200,
@@ -949,7 +962,7 @@ learnerVerification: try {
     });
     const reversed = (await call(`/maps/${kb.id}/kit-feedback`)).data;
     assert.equal(reversed.matched, false);
-    assert.deepEqual(reversed.linkResults, linkColors ? [{ linkId: l.id, matched: false }] : undefined);
+    assert.deepEqual(reversed.linkResults, [{ linkId: l.id, matched: false }]);
     const rejected = (await call(`/maps/${kb.id}/submit`, "POST", {}, 409)).data;
     assert.ok(!JSON.stringify(rejected).includes("linkResults"));
     await undo(kb.id);
@@ -1105,10 +1118,10 @@ learnerVerification: try {
     assert.equal(end.stages.length, 4);
     return { sb: sb.id, kb: kb.id, int: int.id };
   }
-  const maps = await buildParticipant(p.sessionId, p.issuedCode, true, false, true);
-  await buildParticipant(late.sessionId, late.issuedCode, false, false, true);
+  const maps = await buildParticipant(p.sessionId, p.issuedCode, true);
+  await buildParticipant(late.sessionId, late.issuedCode, false);
   const automaticEndRun=(await research(root,"POST",{name:"TEST ONLY automatic end race",catalogVersionId:mat.id,plannedParticipants:0},201)).data;
-  assert.equal(automaticEndRun.kbLinkFeedbackMode, "summary_only");
+  assert.equal(automaticEndRun.kbLinkFeedbackMode, "kit_feedback_v2");
   if (enabledVerification) {
     await research(root, "POST", { name: "TEST ONLY closed intake", catalogVersionId: mat.id, plannedParticipants: 0, kbLinkFeedbackMode: "link_colors_v1" }, 400);
   }
@@ -1143,14 +1156,13 @@ learnerVerification: try {
   }
   // Separate browser Session, never use completed data as an editable fixture.
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") {
-    await restartApi(true);
+    await restartApi();
     const browserRun = (
       await research(
         root,
         "POST",
         {
           name: "TEST ONLY waiting browser",
-          kbLinkFeedbackMode: "link_colors_v1",
           catalogVersionId: mat.id,
           plannedParticipants: 1,
         },
@@ -1178,7 +1190,6 @@ learnerVerification: try {
           EXPERIMENT_BROWSER_TOKEN: bp.issuedCode,
           EXPERIMENT_BROWSER_SESSION: bp.sessionId,
           EXPERIMENT_BROWSER_RUN: browserRun.id,
-          EXPERIMENT_BROWSER_LINK_COLORS: "1",
           EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: practiceObservationTimestamp,
           // Diagnostic scope is this synthetic browser child, not the suite/API.
           EXPERIMENT_SCROLL_DIAGNOSTICS: "1",
@@ -1261,10 +1272,22 @@ learnerVerification: try {
 
     const summaryRun = (await research(root, "POST", {
       name: "TEST ONLY summary feedback browser",
-      kbLinkFeedbackMode: "summary_only",
       catalogVersionId: mat.id,
       plannedParticipants: 1,
     }, 201)).data;
+    // Fixture only: reproduce a persisted pre-migration value in the dedicated mock DB.
+    const legacyMode = await pool.connect();
+    try {
+      await legacyMode.query("BEGIN");
+      await legacyMode.query("ALTER TABLE experiment_run_catalog DISABLE TRIGGER experiment_run_catalog_immutable");
+      await legacyMode.query("UPDATE experiment_run_catalog SET kb_link_feedback_mode='summary_only' WHERE run_id=$1", [summaryRun.id]);
+      await legacyMode.query("ALTER TABLE experiment_run_catalog ENABLE TRIGGER experiment_run_catalog_immutable");
+      await legacyMode.query("COMMIT");
+    } finally {
+      await legacyMode.query("ROLLBACK");
+      legacyMode.release();
+    }
+    assert.equal((await research(root + "/" + summaryRun.id)).data.kbLinkFeedbackMode, "summary_only");
     const summaryParticipant = (await research(`${root}/${summaryRun.id}/participants`, "POST", {
       participantLabel: "TEST ONLY summary feedback",
     }, 201)).data;
@@ -1276,7 +1299,6 @@ learnerVerification: try {
         EXPERIMENT_BROWSER_TOKEN: summaryParticipant.issuedCode,
         EXPERIMENT_BROWSER_SESSION: summaryParticipant.sessionId,
         EXPERIMENT_BROWSER_RUN: summaryRun.id,
-        EXPERIMENT_BROWSER_LINK_COLORS: "0",
         EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString(),
       },
       stdio: "inherit",

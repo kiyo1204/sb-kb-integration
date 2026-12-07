@@ -351,7 +351,7 @@ try {
           await warning.waitFor();
           await setSyntheticDelivery("empty");
           assert.equal(await warning.isVisible(), true, "empty outbox must not clear separate logSaved:false");
-          await page.getByRole("dialog").getByRole("button", { name: "閉じる", exact: true }).click();
+          await page.getByRole("alert").filter({ hasText: "一致状況の確認が受け付けられませんでした" }).waitFor();
         }
       }
       const metrics = await page.evaluate(() => {

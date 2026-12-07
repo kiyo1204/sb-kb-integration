@@ -1032,76 +1032,19 @@ learnerFlow: try {
   });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
-  await page.locator(".kit-feedback-result-heading").waitFor();
-  const mismatchDialog = page.getByRole("dialog");
-  const mismatchCloseButton = mismatchDialog.getByRole("button", {
-    name: "閉じてマップを修正",
-    exact: true,
-  });
-  await mismatchCloseButton.waitFor();
-  assert.equal(
-    await mismatchDialog.locator(".kit-feedback-result-heading").getAttribute("class"),
-    "kit-feedback-result-heading is-unmatched",
-  );
-  assert.match(
-    await mismatchDialog.locator(".kit-feedback-counts").innerText(),
-    /概念 \d+\/\d+、関係 \d+\/\d+/,
-  );
-  const mismatchDialogBounds = await mismatchDialog.evaluate((dialog) => {
-    const bounds = dialog.getBoundingClientRect();
-    const buttonBounds = dialog
-      .querySelector("button")!
-      .getBoundingClientRect();
-    return {
-      insideViewport:
-        bounds.left >= 0 &&
-        bounds.right <= window.innerWidth &&
-        bounds.top >= 0 &&
-        bounds.bottom <= window.innerHeight,
-      buttonInside:
-        buttonBounds.left >= bounds.left &&
-        buttonBounds.right <= bounds.right &&
-        buttonBounds.top >= bounds.top &&
-        buttonBounds.bottom <= bounds.bottom,
-    };
-  });
-  assert.equal(
-    mismatchDialogBounds.insideViewport,
-    true,
-    "P06 feedback stays within the 1366x768 viewport",
-  );
-  assert.equal(
-    mismatchDialogBounds.buttonInside,
-    true,
-    "the next-action button is not clipped",
-  );
-  assert.equal(
-    await mismatchCloseButton.evaluate(
-      (button) => button === document.activeElement,
-    ),
-    true,
-    "focus enters the feedback popup",
-  );
-  await page.keyboard.press("Tab");
-  assert.equal(
-    await mismatchCloseButton.evaluate(
-      (button) => button === document.activeElement,
-    ),
-    true,
-    "keyboard focus remains within the popup",
-  );
-  assert.ok(
-    !(await mismatchDialog.innerText()).includes("正しい接続先"),
-  );
-  await page.keyboard.press("Escape");
-  await mismatchDialog.waitFor({ state: "hidden" });
-  assert.equal(
-    await page
-      .getByRole("button", { name: "一時提出", exact: true })
-      .evaluate((button) => button === document.activeElement),
-    true,
-    "closing the feedback popup returns focus to the check action",
-  );
+  const inlineFeedback = page.getByRole("region", { name: "Kit-Buildの判定結果" });
+  const clearFeedback = inlineFeedback.getByRole("button", { name: "フィードバックを消す", exact: true });
+  await inlineFeedback.getByText("不一致", { exact: true }).waitFor();
+  assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 0/1");
+  assert.doesNotMatch(await inlineFeedback.innerText(), /概念 \d+\/\d+/);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await inlineFeedback.getByText(/：未接続$/).waitFor();
+  await inlineFeedback.getByText("不足する関係：TEST ONLY seed → TEST ONLY second", { exact: true }).waitFor();
+  await page.screenshot({ path: join(dir, "kb-mismatch.png"), fullPage: true });
+  await clearFeedback.click();
+  await inlineFeedback.waitFor({ state: "hidden" });
+  assert.equal(await page.getByRole("button", { name: "一時提出", exact: true })
+    .evaluate((button) => button === document.activeElement), true);
   assert.ok(
     (await page.locator(".concept-canvas-viewport").boundingBox())!.height <=
       601,
@@ -1110,9 +1053,8 @@ learnerFlow: try {
   await page.setViewportSize({ width: 1366, height: 1200 });
   await page
     .locator("#kb-submission-guidance")
-    .filter({ hasText: "確認結果：不一致" })
+    .filter({ hasText: "「一時提出」で一致状況を確認できます。" })
     .waitFor();
-  await page.screenshot({ path: join(dir, "kb-mismatch.png"), fullPage: true });
   const palette = page.locator(".is-kb-palette");
   const lists = palette.locator(".kit-palette-list");
   assert.equal(await lists.count(), 2);
@@ -1316,6 +1258,15 @@ learnerFlow: try {
   await reconnect.locator(".is-target").dragTo(reconnectNode, { targetPosition: { x: 16, y: 16 } });
   await page.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
   assert.equal(await reconnect.locator(".is-source.is-connected").count(), 1);
+  await page.getByRole("button", { name: "一時提出", exact: true }).click();
+  await inlineFeedback.getByText(/：片側接続$/).waitFor();
+  await inlineFeedback.getByText("不足する関係：TEST ONLY seed → TEST ONLY second", { exact: true }).waitFor();
+  await inlineFeedback.getByText(/接続編集中のヒントです/).waitFor();
+  assert.ok(await page.getByRole("button", { name: "最終提出", exact: true }).isDisabled());
+  await clearFeedback.click();
+  await inlineFeedback.waitFor({ state: "hidden" });
+  assert.equal(await reconnect.locator(".is-source.is-connected").count(), 1, "clearing preserves the unsaved endpoint");
+
   await page.getByRole("button", { name: "接続編集を取消", exact: true }).click();
   await reconnect.waitFor({ state: "detached" });
 
@@ -1332,22 +1283,11 @@ learnerFlow: try {
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
-  const matchedDialog = page.getByRole("dialog");
-  await matchedDialog.getByText("一致", { exact: true }).waitFor();
-  assert.equal(
-    await matchedDialog.locator(".kit-feedback-result-heading").getAttribute("class"),
-    "kit-feedback-result-heading is-matched",
-  );
+  await inlineFeedback.getByText("一致", { exact: true }).waitFor();
+  assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 1/1");
   const coloredLinks = page.locator(".link-connector-label[aria-description^=判定]");
-  assert.equal(await coloredLinks.count(), 0, "colors are hidden while the dialog is open");
+  await coloredLinks.first().waitFor();
   await page.screenshot({ path: join(dir, "kb-match.png"), fullPage: true });
-  await matchedDialog.getByRole("button", { name: "閉じる", exact: true }).click();
-  await matchedDialog.waitFor({ state: "hidden" });
-  assert.equal(
-    await page.getByRole("button", { name: "一時提出", exact: true }).evaluate((button) => button === document.activeElement),
-    true,
-    "closing a matched feedback popup returns focus to the check action",
-  );
   await page
     .locator("#kb-submission-guidance")
     .filter({ hasText: "確認結果：一致" })
@@ -1372,88 +1312,87 @@ learnerFlow: try {
     }
     await page.getByRole("button", { name: "編集欄を閉じる" }).click();
   };
-  if (process.env.EXPERIMENT_BROWSER_LINK_COLORS === "1") {
-    await coloredLinks.first().waitFor();
-    assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：一致");
-    const legend = page.getByLabel("リンク判定の凡例");
-    await legend.getByText("✓ 一致（緑）").waitFor();
-    await legend.getByText("! 不一致（赤）").waitFor();
-    await legend.getByText("青い枠は選択中のリンクです。").waitFor();
-    await assertSelectedKitLink("match");
-    const colorLabel = coloredLinks.first();
-    await colorLabel.scrollIntoViewIfNeeded();
-    const position = await colorLabel.boundingBox();
-    assert.ok(position);
-    const savedPosition = page.waitForResponse((response) =>
-      /\/api\/links\/[^/]+\/position$/.test(new URL(response.url()).pathname) &&
-      response.request().method() === "PATCH",
-    );
-    await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(position.x + position.width / 2 + 24, position.y + position.height / 2 + 20, { steps: 6 });
-    await page.mouse.up();
-    assert.ok((await savedPosition).ok(), "position was saved");
-    await coloredLinks.first().waitFor();
+  await coloredLinks.first().waitFor();
+  assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：一致");
+  const legend = page.getByLabel("リンク判定の凡例");
+  await legend.getByText("✓ 一致（緑）").waitFor();
+  await legend.getByText("! 誤接続（赤）").waitFor();
+  await legend.getByText("青い枠は選択中のリンクです。").waitFor();
+  await assertSelectedKitLink("match");
+  const colorLabel = coloredLinks.first();
+  await colorLabel.scrollIntoViewIfNeeded();
+  const position = await colorLabel.boundingBox();
+  assert.ok(position);
+  const savedPosition = page.waitForResponse((response) =>
+    /\/api\/links\/[^/]+\/position$/.test(new URL(response.url()).pathname) &&
+    response.request().method() === "PATCH",
+  );
+  await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(position.x + position.width / 2 + 24, position.y + position.height / 2 + 20, { steps: 6 });
+  await page.mouse.up();
+  assert.ok((await savedPosition).ok(), "position was saved");
+  await coloredLinks.first().waitFor();
 
-    const feedbackPattern = "**/api/maps/*/kit-feedback";
-    let delayedCheckCaptured!: () => void;
-    const captured = new Promise<void>((resolve) => { delayedCheckCaptured = resolve; });
-    let releaseFeedback!: () => void;
-    const released = new Promise<void>((resolve) => { releaseFeedback = resolve; });
-    await page.route(feedbackPattern, async (route) => {
-      const response = await route.fetch();
-      delayedCheckCaptured();
-      await released;
-      await route.fulfill({ response });
-    }, { times: 1 });
-    await page.getByRole("button", { name: "一時提出", exact: true }).click();
-    await captured;
-    const priorLink = await page.evaluate(async (sessionId) => {
-      const { apiFetch } = await import("/src/auth-client.ts");
-      const flow = await (await apiFetch(`/api/sessions/${sessionId}/flow`)).json();
-      const map = await (await apiFetch(`/api/maps/${flow.currentStage.mapId}`)).json();
-      const { id, sourceConceptId, targetConceptId } = map.links[0];
-      const response = await apiFetch(`/api/links/${id}/reconnect`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ sourceConceptId: targetConceptId, targetConceptId: sourceConceptId }),
-      });
-      if (!response.ok) throw new Error("test link reversal failed: " + response.status);
-      return { id, sourceConceptId, targetConceptId };
-    }, sid).finally(releaseFeedback);
-    await matchedDialog.getByText("一致", { exact: true }).waitFor();
-    await matchedDialog.getByRole("button", { name: "閉じる", exact: true }).click();
-    await matchedDialog.waitFor({ state: "hidden" });
-    assert.equal(await coloredLinks.count(), 0, "feedback obtained before the saved structural edit is stale");
+  const feedbackPattern = "**/api/maps/*/kit-feedback";
+  let delayedCheckCaptured!: () => void;
+  const captured = new Promise<void>((resolve) => { delayedCheckCaptured = resolve; });
+  let releaseFeedback!: () => void;
+  const released = new Promise<void>((resolve) => { releaseFeedback = resolve; });
+  await page.route(feedbackPattern, async (route) => {
+    const response = await route.fetch();
+    delayedCheckCaptured();
+    await released;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.getByRole("button", { name: "一時提出", exact: true }).click();
+  await captured;
+  const priorLink = await page.evaluate(async (sessionId) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const flow = await (await apiFetch(`/api/sessions/${sessionId}/flow`)).json();
+    const map = await (await apiFetch(`/api/maps/${flow.currentStage.mapId}`)).json();
+    const { id, sourceConceptId, targetConceptId } = map.links[0];
+    const response = await apiFetch(`/api/links/${id}/reconnect`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ sourceConceptId: targetConceptId, targetConceptId: sourceConceptId }),
+    });
+    if (!response.ok) throw new Error("test link reversal failed: " + response.status);
+    return { id, sourceConceptId, targetConceptId };
+  }, sid).finally(releaseFeedback);
+  await page.getByRole("alert").filter({ hasText: "再判定してください" }).waitFor();
+  assert.equal(await inlineFeedback.count(), 0);
+  assert.equal(await coloredLinks.count(), 0, "feedback obtained before the saved structural edit is stale");
 
-    await page.reload();
-    await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
-    await page.getByRole("button", { name: "一時提出", exact: true }).click();
-    await mismatchCloseButton.click();
-    assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：不一致");
-    await assertSelectedKitLink("mismatch");
-    await page.evaluate(async ({ id, sourceConceptId, targetConceptId }) => {
-      const { apiFetch } = await import("/src/auth-client.ts");
-      const response = await apiFetch(`/api/links/${id}/reconnect`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ sourceConceptId, targetConceptId }),
-      });
-      if (!response.ok) throw new Error("test link repair failed: " + response.status);
-    }, priorLink);
-    await page.reload();
-    await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
-    assert.equal(await coloredLinks.count(), 0, "colors are not restored on reload");
-    await page.getByRole("button", { name: "一時提出", exact: true }).click();
-    await matchedDialog.getByText("一致", { exact: true }).waitFor();
-    await matchedDialog.getByRole("button", { name: "閉じる", exact: true }).click();
-    await coloredLinks.first().waitFor();
-    console.log("Kit-Build browser link colors: dialog, position, stale response, mismatch, reload and recheck PASS");
-  } else {
-    assert.equal(await coloredLinks.count(), 0, "summary-only feedback does not color links");
-    assert.equal(await page.getByLabel("リンク判定の凡例").count(), 0);
-    await assertSelectedKitLink();
-  }
+  await page.reload();
+  await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
+  await page.getByRole("button", { name: "一時提出", exact: true }).click();
+  await inlineFeedback.getByText("不一致", { exact: true }).waitFor();
+  assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：誤接続");
+  await assertSelectedKitLink("mismatch");
+  await page.evaluate(async ({ id, sourceConceptId, targetConceptId }) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(`/api/links/${id}/reconnect`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ sourceConceptId, targetConceptId }),
+    });
+    if (!response.ok) throw new Error("test link repair failed: " + response.status);
+  }, priorLink);
+  await page.reload();
+  await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
+  assert.equal(await coloredLinks.count(), 0, "colors are not restored on reload");
+  await page.getByRole("button", { name: "一時提出", exact: true }).click();
+  await inlineFeedback.getByText("一致", { exact: true }).waitFor();
+  await coloredLinks.first().waitFor();
+  await clearFeedback.click();
+  await inlineFeedback.waitFor({ state: "hidden" });
+  assert.equal(await coloredLinks.count(), 0);
+  assert.ok(await page.getByRole("button", { name: "最終提出", exact: true }).isEnabled());
+  await page.getByRole("button", { name: "一時提出", exact: true }).click();
+  await inlineFeedback.getByText("一致", { exact: true }).waitFor();
+  await coloredLinks.first().waitFor();
+  console.log("Kit-Build inline feedback: relation count, drafts, colors, clear, stale response and recheck PASS");
   const kbConceptIds = await page.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
   );

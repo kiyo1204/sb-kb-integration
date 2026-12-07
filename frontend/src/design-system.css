@@ -793,6 +793,22 @@ textarea:focus {
   background: var(--surface);
 }
 
+.kit-feedback-inline {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.is-experiment .kit-feedback-inline {
+  order: 11;
+}
+
+.kit-feedback-inline [aria-label="接続のヒント"] {
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin-block: 8px;
+}
+
 .kit-feedback-check-button,
 .kit-feedback-review-button,
 .kit-feedback-dialog > button {

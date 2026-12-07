@@ -74,20 +74,17 @@ function CreateRun() {
     [planned, setPlanned] = useState("");
   const [runKind, setRunKind] = useState<RunKind>("normal");
   const [rehearsalAvailable, setRehearsalAvailable] = useState(false);
-  const [linkColors, setLinkColors] = useState(false);
-  const [linkColorsAvailable, setLinkColorsAvailable] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>()),
     submitted = useRef(false);
   useEffect(() => {
     let mounted = true;
-    request<{ versions: Completed[]; kbLinkColorsAvailable?: boolean; rehearsalAvailable?: boolean }>("/material-versions")
+    request<{ versions: Completed[]; rehearsalAvailable?: boolean }>("/material-versions")
       .then((d) => {
         if (mounted) {
           setMaterials(d.versions);
           setRehearsalAvailable(d.rehearsalAvailable === true);
-          setLinkColorsAvailable(d.kbLinkColorsAvailable === true);
         }
       })
       .catch(() => {
@@ -128,7 +125,6 @@ function CreateRun() {
         catalogVersionId: versionId,
         plannedParticipants: count,
         runKind,
-        ...(linkColors ? { kbLinkFeedbackMode: "link_colors_v1" } : {}),
       },
       signature = JSON.stringify(body);
     try {
@@ -246,18 +242,6 @@ function CreateRun() {
                   {rehearsalAvailable && <option value="rehearsal">リハーサル実施</option>}
                 </select>
               </label>
-              {linkColorsAvailable && (
-                <label htmlFor="run-link-feedback">
-                  <input
-                    id="run-link-feedback"
-                    type="checkbox"
-                    checked={linkColors}
-                    disabled={busy}
-                    onChange={(e) => setLinkColors(e.target.checked)}
-                  />
-                  Kit-Buildの一時提出後にリンク別の判定色を表示する（作成時に固定）
-                </label>
-              )}
               <button
                 className="session-primary-button run-submit"
                 disabled={busy || !selected || !name.trim() || !validCount}
