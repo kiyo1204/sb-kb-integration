@@ -130,7 +130,10 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
           await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
           const run = (
             await client.query(
-              `SELECT id,state,ended_at AS "endedAt",material_version_id AS "materialVersionId",planned_participants AS "plannedParticipants",created_at AS "createdAt" FROM experiment_runs WHERE id=$1`,
+              `SELECT r.id,r.state,r.ended_at AS "endedAt",r.material_version_id AS "materialVersionId",
+                      r.planned_participants AS "plannedParticipants",r.created_at AS "createdAt",
+                      COALESCE(c.integration_deadline_mode, 'timed') AS "integrationDeadlineMode"
+               FROM experiment_runs r LEFT JOIN experiment_run_catalog c ON c.run_id=r.id WHERE r.id=$1`,
               [runId],
             )
           ).rows[0];

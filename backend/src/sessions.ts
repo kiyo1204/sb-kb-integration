@@ -163,6 +163,7 @@ export type Session = {
   researchKitDefinitionId: string | null;
   studyGroup: "EXPERIMENTAL" | "CONTROL" | null;
   groupActivitySeconds: number | null;
+  integrationDeadlineMode: "timed" | "manual_only";
   stages: SessionStage[];
 };
 
@@ -208,6 +209,7 @@ export async function getSession(
         session.lesson_video_url AS "lessonVideoUrl",
         session.research_kit_definition_id AS "researchKitDefinitionId",
         session.study_group AS "studyGroup", session.group_activity_seconds AS "groupActivitySeconds",
+        CASE WHEN integration_is_manual_only(session.id) THEN 'manual_only' ELSE 'timed' END AS "integrationDeadlineMode",
         stage.id AS "stageId",
         stage.session_id AS "stageSessionId",
         stage.stage_type AS "stageType",
@@ -240,6 +242,7 @@ export async function getSession(
     lessonVideoUrl: session.lessonVideoUrl,
     researchKitDefinitionId: session.researchKitDefinitionId,
     studyGroup: session.studyGroup, groupActivitySeconds: session.groupActivitySeconds,
+    integrationDeadlineMode: session.integrationDeadlineMode,
     stages: result.rows.flatMap((stage) =>
       stage.stageId === null
         ? []

@@ -14,6 +14,7 @@ type Completed = {
 type RunKind = "normal" | "rehearsal";
 type Run = {
   runKind: RunKind;
+  integrationDeadlineMode?: "timed" | "manual_only";
   id: string;
   name: string;
   catalogVersionId: string;
@@ -262,7 +263,7 @@ function CreateRun() {
                   <dt>版</dt>
                   <dd>バージョン {selected.version}</dd>
                   <dt>統合マップ制限時間</dt>
-                  <dd>{selected.integrationSeconds}秒</dd>
+                  <dd>なし（手動提出）</dd>
                 </dl>
                 <a
                   href={`/research/materials/${selected.id}`}
@@ -406,7 +407,7 @@ function RunList() {
                             {r.materialTitle} / バージョン {r.materialVersion}
                           </a>
                           <small className="run-duration">
-                            統合制限時間：{r.integrationSeconds}秒
+                            統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : `${r.integrationSeconds}秒`}
                           </small>
                         </td>
                         <td>{r.plannedParticipants}</td>

@@ -39,6 +39,7 @@ type SessionFlow = {
     researchKitDefinitionId: string | null;
     studyGroup: "EXPERIMENTAL" | "CONTROL" | null;
     groupActivitySeconds: number | null;
+    integrationDeadlineMode?: "timed" | "manual_only";
   };
   serverNow: string;
   kitBuildSkipped?: boolean;
@@ -156,7 +157,8 @@ function SessionDashboard({
   const currentStageType = flow?.currentStage?.stageType;
   const postObservedLearningEvent=useObservedLearningScreen(sessionId, currentStageId, undefined, isLearner && currentStageStatus === "IN_PROGRESS", noteActivityLogFailure,flow?.session.protocolKey==="SBKB_INTEGRATION_V1");
   const studyExpired = flow?.session.protocolKey === "STAGE1_6" && currentStageType === "SELF_STUDY" && !!flow.currentStage?.startedAt && flow.session.groupActivitySeconds !== null && clock + serverOffset >= Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
-  const integrationExpired = !!flow && ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow?.session.protocolKey??"") && (["STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow?.session.protocolKey??"") || flow?.session.studyGroup === "EXPERIMENTAL") && currentStageType === "INTEGRATION_MAP" && currentStageStatus === "IN_PROGRESS" && !!flow.currentStage?.startedAt && flow.session.groupActivitySeconds !== null && clock + serverOffset >= Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
+  const manualIntegration = flow?.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.integrationDeadlineMode === "manual_only";
+  const integrationExpired = !!flow && !manualIntegration && ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow?.session.protocolKey??"") && (["STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow?.session.protocolKey??"") || flow?.session.studyGroup === "EXPERIMENTAL") && currentStageType === "INTEGRATION_MAP" && currentStageStatus === "IN_PROGRESS" && !!flow.currentStage?.startedAt && flow.session.groupActivitySeconds !== null && clock + serverOffset >= Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
 
   const reload = useCallback(async () => {
     const requestedAt = performance.now();
@@ -249,14 +251,14 @@ function SessionDashboard({
 
   useEffect(() => {
     const stage = flow?.currentStage;
-    if (!flow || !["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) || !stage?.startedAt || stage.status !== "IN_PROGRESS" || !["SELF_STUDY", "INTEGRATION_MAP"].includes(stage.stageType) || flow.session.groupActivitySeconds === null) return;
+    if (!flow || !["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) || !stage?.startedAt || stage.status !== "IN_PROGRESS" || !["SELF_STUDY", "INTEGRATION_MAP"].includes(stage.stageType) || (stage.stageType === "INTEGRATION_MAP" && manualIntegration) || flow.session.groupActivitySeconds === null) return;
     const deadline = Date.parse(stage.startedAt) + flow.session.groupActivitySeconds * 1000 - serverOffset;
     const timer = window.setTimeout(() => {
       setClock(performance.now());
       if (stage.stageType === "SELF_STUDY" && isLearner) setStudySnapshots(null);
     }, Math.max(0, deadline - performance.now()));
     return () => window.clearTimeout(timer);
-  }, [flow, serverOffset, isLearner]);
+  }, [flow, serverOffset, isLearner, manualIntegration]);
 
   useEffect(() => {
     if (flow?.session.protocolKey !== "STAGE1_6" || flow.session.studyGroup !== "CONTROL" || flow.session.status !== "IN_PROGRESS" || currentStageType !== "SELF_STUDY" || currentStageStatus !== "IN_PROGRESS" || (isLearner && studyExpired)) return;
@@ -545,7 +547,8 @@ function SessionDashboard({
     }
     return stageLabels[stage.stageType];
   };
-  const timed = ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) && (current?.stageType === "SELF_STUDY" || current?.stageType === "INTEGRATION_MAP");
+  const hasActivityControls = ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) && (current?.stageType === "SELF_STUDY" || current?.stageType === "INTEGRATION_MAP");
+  const timed = hasActivityControls && !(current?.stageType === "INTEGRATION_MAP" && manualIntegration);
   const remaining = timed && current?.startedAt && flow.session.groupActivitySeconds !== null
     ? Math.max(0, Math.ceil((Date.parse(current.startedAt) + flow.session.groupActivitySeconds * 1000 - (clock + serverOffset)) / 1000)) : null;
 
@@ -632,7 +635,7 @@ function SessionDashboard({
             )}
             {(current.stageType === "PRE_ASSESSMENT" || current.stageType === "POST_ASSESSMENT") && current.status === "IN_PROGRESS" && <LearnerAssessment sessionId={sessionId} key={current.id} stageId={current.id} onSubmitted={async (logSaved) => { if (!logSaved) noteActivityLogFailure(); await reload(); }} />}
             {current.stageType === "SURVEY" && current.status === "IN_PROGRESS" && <Survey key={current.id} sessionId={sessionId} stageId={current.id} onSubmitted={reload}/>}
-            {timed && current.status === "IN_PROGRESS" && <div className="session-timed-activity">
+            {hasActivityControls && current.status === "IN_PROGRESS" && <div className="session-timed-activity">
               {current.stageType !== "INTEGRATION_MAP" && <p className="session-timer">残り時間: {remaining === null ? "取得中" : `${Math.floor(remaining / 60)}分${remaining % 60}秒`}</p>}
               {current.stageType === "SELF_STUDY" && flow.session.studyGroup === "CONTROL" && isLearner && remaining === 0 && <p role="status">時間が終了しました。</p>}
               {current.stageType === "SELF_STUDY" && flow.session.studyGroup === "CONTROL" && (!isLearner || (remaining !== null && remaining > 0)) && <div className="session-study-maps"><p>提出済みのマップを読み取り専用で確認してください。各マップは拡大・縮小やスクロールができます。</p>
@@ -642,7 +645,7 @@ function SessionDashboard({
                   {studyStatus === "ready" && studySnapshots && <div className="session-study-compare"><ReadOnlyMapSnapshot key={studySnapshots.prior.mapId} snapshot={studySnapshots.prior} title="Scratch-Build（自分が提出したマップ）" allowZoom /><ReadOnlyMapSnapshot key={studySnapshots.kb.mapId} snapshot={studySnapshots.kb} title="Kit-Build（キットを使ったマップ）" allowZoom /></div>}
         </> : <div>{studyMaps.map((map) => <a key={map.id} className="session-secondary-button" href={`/maps/${map.id}`}>{map.type === "PRIOR" ? "Scratch-Build" : "Kit-Build"}</a>)}</div>}
               </div>}
-              {current.stageType === "INTEGRATION_MAP" && <p>{integrationSubmitted ? "統合マップは提出済みです。" : remaining === 0 ? flow.currentIntegrationMapExists ? "統合マップの自動提出を確認しています。処理が続く場合は研究者に連絡してください。" : "時間が終了しました。" : "時間内は統合マップを編集できます。時間終了時に自動提出されます。"}</p>}
+              {current.stageType === "INTEGRATION_MAP" && <p>{integrationSubmitted ? "統合マップは提出済みです。" : manualIntegration ? "統合マップは時間制限なく編集できます。作業を終えたら最終提出してください。" : remaining === 0 ? flow.currentIntegrationMapExists ? "統合マップの自動提出を確認しています。処理が続く場合は研究者に連絡してください。" : "時間が終了しました。" : "時間内は統合マップを編集できます。時間終了時に自動提出されます。"}</p>}
               {!isLearner && current.stageType === "INTEGRATION_MAP" && flow.currentMapAutoSubmittedAt && <p>自動提出日時: {new Date(flow.currentMapAutoSubmittedAt).toLocaleString()}</p>}
               {current.stageType === "INTEGRATION_MAP" && remaining === 0 && !integrationSubmitted && !flow.currentIntegrationMapExists && <p className="session-error" role="alert">提出する統合マップがありません。研究者に連絡してください。</p>}
               <button type="button" className={isLearner ? "session-primary-button" : "session-secondary-button"} disabled={busy || (flow.session.protocolKey!=="SBKB_INTEGRATION_V1" && remaining !== 0) || (current.stageType === "INTEGRATION_MAP" && !integrationSubmitted)} onClick={() => void completeTimed()}>次へ</button>

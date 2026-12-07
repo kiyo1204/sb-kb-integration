@@ -38,7 +38,7 @@ type Rating = { id: string; mapId: string; linkId: string; category: "U"|"I"|"P"
 type Reflection = { id: string; noteText: string; reportedByCode: string; operationLogId: string | null; eventId?: string | null };
 type RecordedState = {status:"AVAILABLE"|"UNAVAILABLE";reason:string|null;state:HistoricalMapSnapshot|null;capturedAt?:string|null;submittedAt?:string|null;eventId?:string|null};
 type Analysis = {
-  experiment?: {runId:string;materialVersionId:string;materialTitle:string;materialVersion:number;integrationSeconds:number};
+  experiment?: {runId:string;materialVersionId:string;materialTitle:string;materialVersion:number;integrationSeconds:number;integrationDeadlineMode?:"timed"|"manual_only"};
   integrationStates?: {mapId:string|null;start:RecordedState;submission:RecordedState};
   session: { id: string; participantCode: string | null; protocolKey: string; studyGroup?: string | null; groupActivitySeconds?: number | null; startedAt?: string | null; completedAt?: string | null; status?:string };
   stages: Stage[];
@@ -307,7 +307,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
         <>
           {data.experiment && <section className="session-card"><h2>実施と固定教材版</h2>
             <p>実施ID：{data.experiment.runId} · 教材：{data.experiment.materialTitle}（版 {data.experiment.materialVersion}）</p>
-            <p>教材版ID：{data.experiment.materialVersionId} · 固定制限時間：{data.experiment.integrationSeconds}秒</p>
+            <p>教材版ID：{data.experiment.materialVersionId} · 統合制限時間：{data.experiment.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : `${data.experiment.integrationSeconds}秒`}</p>
             <p>Session状態：{statusNames[data.session.status??""]??data.session.status}。編集中の保存状態は完成状態ではありません。以下は記述的な保存記録で、理解・困難・学習成果を示しません。</p></section>}
           <section className="session-card activity-overview">
             <h2>活動概要</h2>

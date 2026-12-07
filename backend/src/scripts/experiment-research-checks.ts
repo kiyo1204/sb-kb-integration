@@ -62,10 +62,12 @@ export async function checkExperimentResearch(input: {
   token: string;
   learner: string;
   runId: string;
+  timedRunId: string;
+  timedSessionId: string;
   versionId: string;
   sessionIds: string[];
 }) {
-  const { pool, base, token, learner, runId, versionId, sessionIds } = input;
+  const { pool, base, token, learner, runId, timedRunId, timedSessionId, versionId, sessionIds } = input;
   async function get(path: string, status = 200, auth = token) {
     const r = await fetch(base + "/api" + path, {
       headers: { Authorization: "Bearer " + auth },
@@ -307,7 +309,14 @@ export async function checkExperimentResearch(input: {
   const kinds = all.sessions
     .map((s: SessionRawExport) => s.integrationStates?.submission.eventType)
     .sort();
-  assert.deepEqual(kinds, ["MAP_AUTO_SUBMIT", "MAP_SUBMIT"]);
+  assert.deepEqual(kinds, ["MAP_SUBMIT", "MAP_SUBMIT"]);
+  assert.equal(all.run.integrationDeadlineMode, "manual_only");
+  const timed = await (await get(`/research/experiment-runs/${timedRunId}/research.json`)).json();
+  assert.equal(timed.run.integrationDeadlineMode, "timed");
+  const timedSession = timed.sessions.find((s: SessionRawExport) => s.session.id === timedSessionId);
+  assert.equal(timedSession?.integrationStates?.submission.eventType, "MAP_AUTO_SUBMIT");
+  const timedWorkbook = await get(`/research/experiment-runs/${timedRunId}/research.xlsx`);
+  await assertWorkbookApiConsistency(Buffer.from(await timedWorkbook.arrayBuffer()), timedRunId, timed.sessions);
   for (const path of [
     `/research/sessions/${test.id}/export`,
     `${sessionPath(test.id)}/analysis`,

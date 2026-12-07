@@ -628,6 +628,7 @@ async function withTransaction<T>(
         LEFT JOIN maps m ON m.session_stage_id=st.id AND m.type='INTEGRATION'
         WHERE s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type='INTEGRATION_MAP'
           AND (m.id = ANY($1::uuid[]) OR st.id = ANY($2::uuid[]))
+          AND NOT integration_is_manual_only(s.id)
           AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second' LIMIT 1`,
         [[...guarded.mapIds], [...guarded.stageIds]]);
       if (expired.rowCount) throw new SessionFlowGuardError();
@@ -1524,7 +1525,7 @@ app.use("/api", (request, response, next) => {
           const table = targetType === "CONCEPT" ? "concepts" : "links";
           const owner = await client.query<{mapId:string;sessionId:string;protocolKey:string;stageType:string;studyGroup:string|null;expired:boolean}>(
             `SELECT item.map_id AS "mapId",s.id AS "sessionId",s.protocol_key AS "protocolKey",st.stage_type AS "stageType",s.study_group AS "studyGroup",
-              (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type='INTEGRATION_MAP' AND clock_timestamp()>=st.started_at+s.group_activity_seconds*interval '1 second') AS expired
+              (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type='INTEGRATION_MAP' AND NOT integration_is_manual_only(s.id) AND clock_timestamp()>=st.started_at+s.group_activity_seconds*interval '1 second') AS expired
              FROM ${table} item JOIN maps m ON m.id=item.map_id JOIN session_stages st ON st.id=m.session_stage_id JOIN sessions s ON s.id=st.session_id
              WHERE item.id=$1::uuid AND s.protocol_key IN ('STAGE1_4','STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1')`,[targetId]);
           if (!owner.rowCount) { await client.query("ROLLBACK"); return null; }
@@ -1535,7 +1536,8 @@ app.use("/api", (request, response, next) => {
         if (!resolvedMapId) { await client.query("ROLLBACK"); return null; }
         const owner=await client.query<{sessionId:string;protocolKey:string;status:string;mapStatus:string;stageType:string;stageStatus:string;expired:boolean}>(
           `SELECT s.id AS "sessionId",s.protocol_key AS "protocolKey",s.status,m.status AS "mapStatus",st.stage_type AS "stageType",st.status AS "stageStatus",
-            (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type IN ('INTEGRATION_MAP','SELF_STUDY') AND st.status='IN_PROGRESS' AND clock_timestamp()>=st.started_at+s.group_activity_seconds*interval '1 second') AS expired
+            (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type IN ('INTEGRATION_MAP','SELF_STUDY') AND st.status='IN_PROGRESS'
+              AND (st.stage_type <> 'INTEGRATION_MAP' OR NOT integration_is_manual_only(s.id)) AND clock_timestamp()>=st.started_at+s.group_activity_seconds*interval '1 second') AS expired
            FROM maps m JOIN session_stages st ON st.id=m.session_stage_id JOIN sessions s ON s.id=st.session_id
            WHERE m.id=$1::uuid AND s.protocol_key IN ('STAGE1_4','STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1')`,[resolvedMapId]);
         if (!owner.rowCount || principal.role==="learner"&&principal.sessionId!==owner.rows[0]!.sessionId) {await client.query("ROLLBACK");return null;}
@@ -1546,7 +1548,8 @@ app.use("/api", (request, response, next) => {
         await client.query("SELECT id FROM maps WHERE id=$1::uuid FOR NO KEY UPDATE",[resolvedMapId]);
         const lockedOwner=await client.query<{status:string;mapStatus:string;stageStatus:string;expired:boolean}>(
           `SELECT s.status,m.status AS "mapStatus",st.status AS "stageStatus",
-            (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type IN ('INTEGRATION_MAP','SELF_STUDY') AND st.status='IN_PROGRESS' AND clock_timestamp()>=st.started_at+s.group_activity_seconds*interval '1 second') AS expired
+            (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type IN ('INTEGRATION_MAP','SELF_STUDY') AND st.status='IN_PROGRESS'
+              AND (st.stage_type <> 'INTEGRATION_MAP' OR NOT integration_is_manual_only(s.id)) AND clock_timestamp()>=st.started_at+s.group_activity_seconds*interval '1 second') AS expired
            FROM maps m JOIN session_stages st ON st.id=m.session_stage_id JOIN sessions s ON s.id=st.session_id WHERE m.id=$1::uuid`,[resolvedMapId]);
         if(lockedOwner.rows[0]?.expired) reasonCode="DEADLINE";
         else if(lockedOwner.rows[0]?.mapStatus==="SUBMITTED"||lockedOwner.rows[0]?.status==="COMPLETED"||lockedOwner.rows[0]?.stageStatus==="COMPLETED") reasonCode="PERMISSION";
@@ -2203,7 +2206,7 @@ app.post("/api/research/stage1/sessions/:sessionId/learner-token", async (reques
 async function currentLearnerMapState(sessionId: string) {
   const result = await pool.query<{ id: string; status: string; type: string; expired: boolean; autoSubmittedAt: Date | null }>(
     `SELECT m.id, m.status, m.type, m.auto_submitted_at AS "autoSubmittedAt",
-       (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type = 'INTEGRATION_MAP' AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second') AS expired
+       (s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type = 'INTEGRATION_MAP' AND NOT integration_is_manual_only(s.id) AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second') AS expired
      FROM sessions s
      JOIN LATERAL (
        SELECT id, status, stage_type, started_at FROM session_stages
@@ -2434,7 +2437,7 @@ const integrationMapReference = (mapType: "PRIOR" | "KB") => async (request: Req
              OR (s.protocol_key = 'STAGE1_6' AND s.study_group = 'EXPERIMENTAL'))
            AND target.id = (SELECT id FROM session_stages WHERE session_id = s.id
              AND status <> 'COMPLETED' ORDER BY order_index LIMIT 1)
-           AND (s.protocol_key = 'STAGE1_4'
+           AND (s.protocol_key = 'STAGE1_4' OR integration_is_manual_only(s.id)
              OR clock_timestamp() < target.started_at + s.group_activity_seconds * interval '1 second')
          LIMIT 2`, [sessionId, mapType],
       );
@@ -2641,6 +2644,7 @@ app.post("/api/session-stages/:stageId/start", async (request, response) => {
         {
           const expired = await client.query(`SELECT 1 FROM session_stages st JOIN sessions s ON s.id=st.session_id
             WHERE st.id=$1::uuid AND s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND st.stage_type IN ('INTEGRATION_MAP','SELF_STUDY')
+              AND (st.stage_type <> 'INTEGRATION_MAP' OR NOT integration_is_manual_only(s.id))
               AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second'`, [stageId]);
           if (expired.rowCount) return { kind: "time_expired" as const };
         }
@@ -3401,7 +3405,7 @@ app.post(["/api/maps/:priorMapId/integration", "/api/session-stages/:stageId/int
           ) {
             integrationStageSessionId = validation.stage.sessionId;
             {
-              const expired = await client.query(`SELECT 1 FROM session_stages st JOIN sessions s ON s.id=st.session_id WHERE st.id=$1::uuid AND s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second'`, [sessionStageId]);
+              const expired = await client.query(`SELECT 1 FROM session_stages st JOIN sessions s ON s.id=st.session_id WHERE st.id=$1::uuid AND s.protocol_key IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND NOT integration_is_manual_only(s.id) AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second'`, [sessionStageId]);
               if (expired.rowCount) return { kind: "time_expired" };
               deadlineContext.getStore()?.stageIds.add(sessionStageId);
             }
@@ -7114,6 +7118,7 @@ async function submitExpiredIntegrationMaps() {
         AND (s.protocol_key<>'SBKB_INTEGRATION_V1' OR EXISTS(SELECT 1 FROM experiment_run_sessions p JOIN experiment_runs r ON r.id=p.run_id WHERE p.session_id=s.id AND r.state='RUNNING'))
         AND st.id=(SELECT current_stage.id FROM session_stages current_stage
           WHERE current_stage.session_id=s.id AND current_stage.status <> 'COMPLETED' ORDER BY current_stage.order_index LIMIT 1)
+        AND NOT integration_is_manual_only(s.id)
         AND clock_timestamp() >= st.started_at + s.group_activity_seconds * interval '1 second'`);
     for (const candidate of candidates.rows) {
       try {
@@ -7130,6 +7135,7 @@ async function submitExpiredIntegrationMaps() {
               AND (s.protocol_key IN ('STAGE1_5','SBKB_INTEGRATION_V1') OR (s.protocol_key='STAGE1_6' AND s.study_group='EXPERIMENTAL')) AND s.status='IN_PROGRESS'
               AND st.stage_type='INTEGRATION_MAP' AND st.status='IN_PROGRESS' AND st.started_at IS NOT NULL
               AND st.id=(SELECT current_stage.id FROM session_stages current_stage WHERE current_stage.session_id=s.id AND current_stage.status <> 'COMPLETED' ORDER BY current_stage.order_index LIMIT 1)
+              AND NOT integration_is_manual_only(s.id)
               AND clock.submitted_at >= st.started_at + s.group_activity_seconds * interval '1 second' RETURNING m.id`, [candidate.id]);
           if (!updated.rowCount) return;
           await appendMapOperationLog(client, { mapId: candidate.id, operationType: "MAP_AUTO_SUBMIT", targetType: "MAP", targetId: candidate.id, before: null, after: null, clientTimestamp: null });

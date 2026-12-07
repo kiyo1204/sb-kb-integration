@@ -74,7 +74,7 @@ const fields: Array<[Field, string, Section, string]> = [
   ],
   ["kitId", "ゴールマップ・キット", "kit", "material-kit"],
   ["seedConceptItemIds", "初期概念", "seeds", "material-seeds"],
-  ["integrationSeconds", "統合制限時間", "integration", "material-time"],
+  ["integrationSeconds", "期限ありの場合の統合制限時間", "integration", "material-time"],
 ];
 function localIssues(b: Body, assets: Asset[], rawTime: string): Issue[] {
   const issues: Issue[] = [];
