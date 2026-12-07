@@ -1638,13 +1638,36 @@ try {
         await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
         await tutorialPage.getByRole("heading", { name: "Kit-Buildの練習" }).waitFor();
       };
+      const kitKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:KB`;
       const assertPartialKitRestored = async (linkId: string) => {
-        assert.deepEqual(await activeTutorialPanel.locator(".concept-node h3").allTextContents(), ["植物", "光合成"]);
+        const saved = await tutorialPage.evaluate((key) => {
+          const record = JSON.parse(sessionStorage.getItem(key) ?? "null") as {
+            value?: {
+              placedConcepts: Array<{ concept: { id: string; label: string } }>;
+              placedLinks: Array<{ link: { id: string; label: string; sourceConceptId: string; targetConceptId: string } }>;
+            };
+          } | null;
+          return record?.value;
+        }, kitKey);
+        assert.ok(saved, "Kit-Build progress is present in session storage");
+        assert.deepEqual(saved.placedConcepts.map(({ concept }) => concept.label), ["植物", "光合成"]);
+        assert.equal(saved.placedLinks.length, 1, "session storage has one saved Kit link");
+        const [{ link }] = saved.placedLinks;
+        assert.equal(link.id, linkId);
+        assert.equal(link.label, "行う");
+        assert.equal(link.sourceConceptId, saved.placedConcepts[0].concept.id);
+        assert.equal(link.targetConceptId, saved.placedConcepts[1].concept.id);
+
         const links = activeTutorialPanel.locator(".link-connector:not(.is-temporary)");
+        const restoredLink = links.and(activeTutorialPanel.locator(`[data-connector-id="${linkId}"]`));
+        await restoredLink.waitFor();
+        const restoredEdge = activeTutorialPanel.locator(".concept-edge-hit-target")
+          .and(activeTutorialPanel.getByRole("button", { name: `リンク ${linkId}: 植物 → 行う → 光合成`, exact: true }));
+        await restoredEdge.waitFor({ state: "attached" });
+        assert.deepEqual(await activeTutorialPanel.locator(".concept-node h3").allTextContents(), ["植物", "光合成"]);
         assert.equal(await links.count(), 1);
-        assert.equal(await links.getAttribute("data-connector-id"), linkId);
-        assert.equal(await links.locator(".link-connector-label").innerText(), "行う");
-        assert.match(await activeTutorialPanel.locator(".concept-edge-hit-target").getAttribute("aria-label") ?? "", /植物 → 行う → 光合成/);
+        assert.equal(await restoredLink.locator(".link-connector-label").innerText(), link.label);
+        assert.equal(await activeTutorialPanel.locator(".concept-edge-hit-target").count(), 1);
         assert.deepEqual(await activeTutorialPanel.locator(".kit-palette-part.is-concept:not(:disabled) > span").allTextContents(), ["二酸化炭素"]);
         assert.deepEqual(await activeTutorialPanel.locator(".kit-palette-part.is-link:not(:disabled) > span").allTextContents(), ["必要とする"]);
       };
@@ -1652,7 +1675,6 @@ try {
       await reopenKit();
       await assertPartialKitRestored(performLinkId);
       await returnToGuide();
-      const kitKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:KB`;
       await tutorialPage.evaluate(({ key, sessionId, conceptItems, linkItems }) => {
         const legacyProgress = {
           placedConcepts: [

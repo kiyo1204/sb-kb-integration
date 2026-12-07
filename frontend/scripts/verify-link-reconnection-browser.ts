@@ -192,6 +192,26 @@ try {
         };
       else if (path.endsWith("/events"))
         body = { logSaved: true, eventId: id(99), sequenceNumber: "1" };
+      else if (path === `/api/maps/${mid}/kit-feedback` || path === `/api/maps/${mid}/kit-graph-signature`) {
+        const byId = (a: { id: string }, b: { id: string }) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        const mapSignature = JSON.stringify([
+          mid,
+          map.kitDefinitionId,
+          [...map.concepts].sort(byId).map(({ id, label }) => [id, label]),
+          [...map.links].sort(byId).map(({ id, label, sourceConceptId, targetConceptId }) => [id, label, sourceConceptId, targetConceptId]),
+        ]);
+        body = path.endsWith("/kit-graph-signature") ? { mapSignature } : {
+          configurationComplete: true,
+          matched: false,
+          message: "Synthetic connection preview",
+          concepts: { matched: 3, total: 3 },
+          relations: { matched: 0, total: 1 },
+          linkResults: [],
+          missingPairs: [{ from: "MOCK 0", to: "MOCK 1" }],
+          mapSignature,
+          logSaved: null,
+        };
+      }
       else if (path === `/api/links/${lid}/position`) {
         positionWrites++;
         if (positionReject)
@@ -769,7 +789,6 @@ try {
     assert.equal(await page.locator(root + ".is-reconnecting").count(), 1);
     assert.equal(await kitPart.isDisabled(), true, "saved Kit part must stay used during draft");
     assert.match(await kitPart.innerText(), /使用済み/);
-    assert.equal(await page.getByRole("button", { name: "一時提出", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: "最終提出", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: "元に戻す", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("button", { name: "やり直す", exact: true }).isDisabled(), true);
@@ -777,7 +796,34 @@ try {
     assert.equal(patches, kbInitialPatches, "detach must not write the saved link");
     await drag(page, "source", id(5));
     assert.equal(patches, kbInitialPatches, "one-sided KB draft must not PATCH");
+    const submitsBeforePreview = submits;
+    const previewResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/maps/${mid}/kit-feedback`,
+    );
+    await page.getByRole("button", { name: "一時提出", exact: true }).click();
+    const preview = await previewResponse;
+    assert.equal(preview.status(), 200);
+    assert.equal(preview.request().method(), "GET");
+    const previewParams = new URL(preview.url()).searchParams;
+    assert.equal(previewParams.get("preview"), "1");
+    assert.equal(previewParams.get("excludedLinkId"), lid);
+    const feedback = page.getByRole("region", { name: "Kit-Buildの判定結果" });
+    await feedback.getByText("接続編集中のヒントです。最終提出の判定には反映されません。", { exact: true }).waitFor();
+    await feedback.getByText("関係 0/1", { exact: true }).waitFor();
+    await feedback.getByText("MOCK relation：片側接続", { exact: true }).waitFor();
+    await feedback.getByText("不足する関係：MOCK 0 → MOCK 1", { exact: true }).waitFor();
+    assert.equal(await page.locator(root + ".is-reconnecting").count(), 1);
+    for (const name of ["最終提出", "元に戻す", "やり直す"]) {
+      assert.equal(await page.getByRole("button", { name, exact: true }).isDisabled(), true);
+    }
+    assert.equal(patches, kbInitialPatches);
+    assert.equal(submits, submitsBeforePreview);
+    assert.deepEqual(map.links, [kitOriginal], "preview must preserve the saved Kit link");
+    assert.deepEqual(map.kitLinks, [{ kitLinkItemId: kbPartId, label: kitOriginal.label, used: true }]);
+    assert.equal(await kitPart.isDisabled(), true);
+    assert.match(await kitPart.innerText(), /使用済み/);
     await cancel();
+    await feedback.waitFor({ state: "hidden" });
     assert.deepEqual(map.links[0], kitOriginal, "cancel restores the same saved Kit link");
     assert.equal(await kitPart.isDisabled(), true);
     await begin();
