@@ -990,14 +990,6 @@ function KitPracticeCanvas({
         {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
         {visibleFeedback && (
           <section aria-label="接続のヒント" aria-live="polite">
-            {photosynthesisKitLinks.map((part) => {
-              const placement = placedLinks.find(({ kitLinkItemId }) => kitLinkItemId === part.kitLinkItemId);
-              const draft = reconnectionDraft && placement?.link.id === reconnectionDraft.id
-                ? reconnectionDraft
-                : kitDrafts.find(({ kitLinkItemId }) => kitLinkItemId === part.kitLinkItemId);
-              if (placement && !draft) return null;
-              return <p key={part.kitLinkItemId}>{part.label}：{draft?.sourceConceptId || draft?.targetConceptId ? "片側接続" : "未接続"}</p>;
-            })}
             {visibleFeedback.missingPairs.map(({ from, to }, index) =>
               <p key={index}>不足する関係：{from} → {to}</p>
             )}

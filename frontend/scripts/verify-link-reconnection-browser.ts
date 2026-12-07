@@ -810,7 +810,7 @@ try {
     const feedback = page.getByRole("region", { name: "Kit-Buildの判定結果" });
     await feedback.getByText("接続編集中のヒントです。最終提出の判定には反映されません。", { exact: true }).waitFor();
     await feedback.getByText("関係 0/1", { exact: true }).waitFor();
-    await feedback.getByText("MOCK relation：片側接続", { exact: true }).waitFor();
+    assert.doesNotMatch(await feedback.innerText(), /MOCK relation：(?:未接続|片側接続)/);
     await feedback.getByText("不足する関係：MOCK 0 → MOCK 1", { exact: true }).waitFor();
     assert.equal(await page.locator(root + ".is-reconnecting").count(), 1);
     for (const name of ["最終提出", "元に戻す", "やり直す"]) {
