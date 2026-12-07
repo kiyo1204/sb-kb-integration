@@ -1054,7 +1054,7 @@ learnerFlow: try {
   assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 0/1");
   assert.doesNotMatch(await inlineFeedback.innerText(), /概念 \d+\/\d+/);
   assert.equal(await page.getByRole("dialog").count(), 0);
-  await inlineFeedback.getByText(/：未接続$/).waitFor();
+  assert.doesNotMatch(await inlineFeedback.innerText(), /：(?:未接続|片側接続)/);
   await inlineFeedback.getByText("不足する関係：TEST ONLY seed → TEST ONLY second", { exact: true }).waitFor();
   await page.screenshot({ path: join(dir, "kb-mismatch.png"), fullPage: true });
   await clearFeedback.click();
@@ -1275,7 +1275,7 @@ learnerFlow: try {
   await page.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
   assert.equal(await reconnect.locator(".is-source.is-connected").count(), 1);
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
-  await inlineFeedback.getByText(/：片側接続$/).waitFor();
+  assert.doesNotMatch(await inlineFeedback.innerText(), /：(?:未接続|片側接続)/);
   await inlineFeedback.getByText("不足する関係：TEST ONLY seed → TEST ONLY second", { exact: true }).waitFor();
   await inlineFeedback.getByText(/接続編集中のヒントです/).waitFor();
   assert.ok(await page.getByRole("button", { name: "最終提出", exact: true }).isDisabled());

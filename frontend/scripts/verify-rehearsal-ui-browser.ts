@@ -1578,7 +1578,11 @@ try {
     const initialDraftCheck = checkResponse();
     await checkButton.click();
     assert.deepEqual((await (await initialDraftCheck).json()).relations, { matched: 0, total: 2 });
-    await activeTutorialPanel.getByText("行う：片側接続", { exact: true }).waitFor();
+    const initialFeedbackHints = activeTutorialPanel.getByRole("region", { name: "接続のヒント" });
+    assert.match(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), /関係 0\/2/);
+    assert.doesNotMatch(await initialFeedbackHints.innerText(), /：(?:未接続|片側接続)/);
+    await initialFeedbackHints.getByText("不足する関係：植物 → 光合成", { exact: true }).waitFor();
+    await initialFeedbackHints.getByText("不足する関係：光合成 → 二酸化炭素", { exact: true }).waitFor();
     await performTemporaryLink.getByRole("button", { name: "行うをキャンセル" }).click();
     await performTemporaryLink.waitFor({ state: "detached" });
     await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 290, y: 205 });
@@ -1881,20 +1885,20 @@ try {
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects a saved Kit link source");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "double-click disconnects a saved Kit link target");
     const hints = activeTutorialPanel.getByRole("region", { name: "接続のヒント" });
-    async function checkDraftState(state: "未接続" | "片側接続") {
+    async function checkDraftState() {
       const checked = checkResponse();
       const progressBefore = await activeTutorialPanel.locator(".tutorial-task-progress").innerText();
       await checkButton.click();
       const result = await (await checked).json();
       assert.deepEqual(result.relations, { matched: 1, total: 2 });
       assert.ok(!(tutorialPracticeBodies.at(-1) as { links: Array<{ id: string }> }).links.some((link: { id: string }) => link.id === requiredLinkId));
-      await hints.getByText(`必要とする：${state}`, { exact: true }).waitFor();
+      assert.doesNotMatch(await hints.innerText(), /：(?:未接続|片側接続)/);
       await hints.getByText("不足する関係：光合成 → 二酸化炭素", { exact: true }).waitFor();
       assert.equal(await requiredReconnect.locator(".kit-practice-feedback").count(), 0);
       assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress").innerText(), progressBefore);
     }
     const checksBeforeReconnect = tutorialPracticeBodies.length;
-    await checkDraftState("未接続");
+    await checkDraftState();
     await activeTutorialPanel.getByRole("button", { name: "フィードバックを消す" }).click();
     await hints.waitFor({ state: "detached" });
     assert.equal(await judgedLinks.count(), 0);
@@ -1934,7 +1938,7 @@ try {
     await requiredReconnect.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
     assert.equal(await requiredReconnect.locator(".is-source.is-connected").count(), 1);
     assert.equal(await requiredReconnect.locator(".is-target.is-connected").count(), 0);
-    await checkDraftState("片側接続");
+    await checkDraftState();
     await requiredReconnect.locator(".link-connector-label").dblclick();
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "repeating the action disconnects an already restored Kit end");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "repeating the action clears both Kit ends");

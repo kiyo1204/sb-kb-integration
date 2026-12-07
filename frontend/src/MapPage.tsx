@@ -3927,11 +3927,6 @@ function MapEditorShell({
           </div>
           <KitLinkFeedbackLegend mismatchLabel="誤接続" />
           <section aria-label="接続のヒント">
-            {map.kitLinks.map((part) => {
-              const draft = kitDraftConnections.find(({ kitLinkItemId }) => kitLinkItemId === part.kitLinkItemId);
-              if (part.used && !draft) return null;
-              return <p key={part.kitLinkItemId}>{part.label}：{draft?.sourceConceptId || draft?.targetConceptId ? "片側接続" : "未接続"}</p>;
-            })}
             {visibleKitFeedback.result.missingPairs?.map(({ from, to }, index) =>
               <p key={index}>不足する関係：{uiText(from)} → {uiText(to)}</p>
             )}
