@@ -488,6 +488,7 @@ type SessionFlowResponse = {
     status: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
     protocolKey: string;
     groupActivitySeconds: number | null;
+    integrationDeadlineMode?: "timed" | "manual_only";
   };
   serverNow: string;
   currentMapSubmitted: boolean;
@@ -2232,6 +2233,7 @@ export default function MapPage({
             ) &&
             flow.currentStage?.id === map.sessionStageId &&
             flow.currentStage.startedAt &&
+            flow.session.integrationDeadlineMode !== "manual_only" &&
             flow.session.groupActivitySeconds !== null
           ) {
             const deadline =

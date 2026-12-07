@@ -171,6 +171,7 @@ function sheetsFor(run: Record<string, unknown>, sessions: SessionRawExport[], e
     ["protocolKey", "SBKB_INTEGRATION_V1"],
     ["runId", run.id], ["runState", run.state],
     ["materialVersionId", run.materialVersionId], ["sampledAt", sampledAt],
+    ["integrationDeadlineMode", run.integrationDeadlineMode],
     ["sessionCount", sessions.length], ["eventCount", events.length],
     ["payloadWarnings", events.filter((e) => !["EXPORTED", "NO_PAYLOAD"].includes(e.payload_status)).length],
     ["boundaryWarnings", events.filter((e) => ["MISSING_BOUNDARY", "INVALID_AFTER_BOUNDARY"].includes(e.boundary_status)).length],

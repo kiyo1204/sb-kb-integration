@@ -81,6 +81,45 @@ function tracePractice(testCase: string, phase: string, kind: string) {
   if (practiceTrace.length >= 40) return;
   practiceTrace.push({ case: testCase, phase, kind });
 }
+async function verifyManualIntegrationAfterDeadline(page: import("playwright").Page) {
+  const mapUrl = page.url();
+  const readFlow = () => page.waitForResponse((response) =>
+    response.request().method() === "GET" &&
+    new URL(response.url()).pathname === `/api/sessions/${sid}/flow` &&
+    response.ok(),
+  );
+  const returning = readFlow();
+  await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
+  const flow = await (await returning).json();
+  assert.equal(flow.session.integrationDeadlineMode, "manual_only");
+  assert.equal(flow.currentStage.stageType, "INTEGRATION_MAP");
+  assert.equal(flow.currentMapSubmitted, false);
+  const oldDeadline = Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, oldDeadline - Date.parse(flow.serverNow)) + 2200));
+  const refreshed = readFlow();
+  await page.reload();
+  const after = await (await refreshed).json();
+  assert.ok(Date.parse(after.serverNow) > oldDeadline);
+  assert.equal(after.currentMapSubmitted, false);
+  assert.equal(after.currentMapAutoSubmittedAt, null);
+  assert.ok(await page.getByRole("button", { name: "次へ", exact: true }).isDisabled());
+  await page.getByRole("button", { name: "続ける", exact: true }).click();
+  await page.waitForURL(mapUrl);
+
+  const label = "TEST ONLY saved past former deadline";
+  await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+  await page.getByLabel("概念名", { exact: true }).fill(label);
+  const saved = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    /^\/api\/maps\/[^/]+\/concepts$/.test(new URL(response.url()).pathname),
+  );
+  await page.getByRole("button", { name: "概念を追加", exact: true }).click();
+  assert.equal((await saved).status(), 201);
+  await page.reload();
+  await page.getByRole("heading", { name: label, exact: true }).waitFor();
+  console.log("Manual integration browser: saved and reopened after former deadline PASS");
+}
+
 learnerFlow: try {
   const webUrl = vite.resolvedUrls!.network[0] ?? vite.resolvedUrls!.local[0];
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
@@ -1012,6 +1051,7 @@ learnerFlow: try {
     await page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" })
       .locator(".concept-node").first().waitFor();
     await page.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
+    await verifyManualIntegrationAfterDeadline(page);
     await page.getByRole("button", { name: "キット一覧に戻る", exact: true }).click();
     await page.locator(".kit-palette").waitFor();
     await page.getByRole("button", { name: "最終提出", exact: true }).click();
@@ -1415,6 +1455,24 @@ learnerFlow: try {
   assert.ok(kbConceptIds.length > 0);
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
+  if (process.env.VERIFY_TIMED_INTEGRATION_BROWSER === "1") {
+    const created = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/integration-map") &&
+      response.ok(),
+    );
+    await page.getByRole("button", { name: "開始する", exact: true }).click();
+    await created;
+    await page.waitForURL("**/maps/*");
+    await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
+    const next = page.getByRole("button", { name: "次へ", exact: true });
+    await page.getByText("統合マップは提出済みです。", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "続ける", exact: true }).count(), 0);
+    await next.click();
+    await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
+    console.log("Timed integration browser: automatic submission and existing progression PASS");
+    break learnerFlow;
+  }
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page
     .getByRole("heading", { name: "統合マップ", exact: true })
@@ -1425,6 +1483,7 @@ learnerFlow: try {
   );
   assert.equal(await page.getByRole("timer").count(), 0);
   assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
+  await verifyManualIntegrationAfterDeadline(page);
   const sbReference = page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" });
   const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
   await sbReference.locator(".concept-node").first().waitFor();
@@ -1439,10 +1498,12 @@ learnerFlow: try {
   await page.setViewportSize({ width: 390, height: 844 });
   await assertReferenceMapFits(sbReference, "stacked production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "stacked production Kit-Build reference at 100%");
-  const stackedSbReference = await sbReference.boundingBox();
-  const stackedKbReference = await kbReference.boundingBox();
-  assert.ok(stackedSbReference && stackedKbReference);
-  assert.ok(stackedSbReference.y + stackedSbReference.height <= stackedKbReference.y);
+  // Read both bounds in the same frame while resize and scroll anchoring settle.
+  await page.waitForFunction(() => {
+    const sb = document.querySelector('[aria-label="本人が提出したScratch-Buildマップ"]')?.getBoundingClientRect();
+    const kb = document.querySelector('[aria-label="本人が提出したKit-Buildマップ"]')?.getBoundingClientRect();
+    return Boolean(sb && kb && sb.height > 0 && kb.height > 0 && sb.bottom <= kb.top);
+  });
   await page.setViewportSize({ width: 1366, height: 1200 });
   const referenceZoom = kbReference.locator(".map-study-controls");
   await referenceZoom.getByRole("button", { name: "本人が提出したKit-Buildマップを拡大" }).click();

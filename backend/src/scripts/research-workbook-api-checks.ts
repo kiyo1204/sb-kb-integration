@@ -188,6 +188,10 @@ export async function assertWorkbookApiConsistency(
   const overview = Object.fromEntries(rows("Overview").map((row) => [row.key, row.value]));
   assert.equal(overview.runId, runId);
   assert.equal(overview.protocolKey, "SBKB_INTEGRATION_V1");
+  assert.match(overview.integrationDeadlineMode ?? "", /^(timed|manual_only)$/);
+  for (const session of sessions) {
+    assert.equal(session.experiment?.integrationDeadlineMode, overview.integrationDeadlineMode);
+  }
   assert.equal(Number(overview.sessionCount), sessions.length);
 
   const events = rows("Events");

@@ -36,6 +36,7 @@ type View = {
     materialVersion: number;
     catalogVersionId: string;
     runKind: "normal" | "rehearsal";
+    integrationDeadlineMode?: "timed" | "manual_only";
     plannedParticipants: number;
     registeredSessions: number;
     state: string;
@@ -272,7 +273,7 @@ export default function ExperimentParticipantsPage({
                     : r.state === "RUNNING"
                       ? "実施中"
                       : "準備中"}{" "}
-                  / 統合制限時間：{r.integrationSeconds}秒
+                  / 統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : `${r.integrationSeconds}秒`}
                 </p>
               </div>
               <div className="material-actions">

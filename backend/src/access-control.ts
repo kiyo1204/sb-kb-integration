@@ -86,7 +86,8 @@ export async function learnerMayAccessMap(
             OR (m.type = 'KB' AND st.stage_type = 'KB_MAP')
             OR (m.type = 'INTEGRATION' AND st.stage_type = 'INTEGRATION_MAP'))
           AND (s.protocol_key NOT IN ('STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') OR st.stage_type <> 'INTEGRATION_MAP'
-            OR ((s.protocol_key IN ('STAGE1_5','SBKB_INTEGRATION_V1') OR s.study_group = 'EXPERIMENTAL') AND clock_timestamp() < st.started_at + s.group_activity_seconds * interval '1 second')))
+            OR ((s.protocol_key IN ('STAGE1_5','SBKB_INTEGRATION_V1') OR s.study_group = 'EXPERIMENTAL')
+              AND (integration_is_manual_only(s.id) OR clock_timestamp() < st.started_at + s.group_activity_seconds * interval '1 second'))))
          OR ($3::boolean AND m.status = 'SUBMITTED'
           AND s.protocol_key = 'STAGE1_6' AND s.study_group = 'CONTROL'
           AND current_stage.stage_type = 'SELF_STUDY'

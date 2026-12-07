@@ -23,6 +23,7 @@ import { createServer } from "node:net";
 import { Pool } from "pg";
 import { writeFile } from "node:fs/promises";
 import { verifyMockTestUrl, verificationReportPath } from "./mock-db.js";
+import { createExperimentRunInTransaction } from "../experiment-foundation.js";
 import { assertPracticeLabelsAbsentFromWorkbook } from "./research-workbook-api-checks.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
@@ -128,6 +129,43 @@ async function undo(id: string, action = "UNDO") {
     idempotencyKey: randomUUID(),
   });
 }
+// The pre-change writer omitted the mode. Use the same insert shape on the
+// verified synthetic DB to exercise the timed default and late registration.
+async function createTimedRunFixture(catalogVersionId: string, kbFeedbackMode = "kit_feedback_v2") {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const material = (await client.query(
+      "SELECT foundation_version_id FROM material_catalog_versions WHERE id=$1",
+      [catalogVersionId],
+    )).rows[0];
+    const runId = await createExperimentRunInTransaction(client, { role: "researcher" }, {
+      requestKey: randomUUID(), materialVersionId: material.foundation_version_id, plannedParticipants: 0,
+    });
+    await client.query(
+      "INSERT INTO experiment_run_catalog(run_id,catalog_version_id,name,request_hash,kb_link_feedback_mode) VALUES($1,$2,$3,$4,$5)",
+      [runId, catalogVersionId, "TEST ONLY pre-change timed run", "a".repeat(64), kbFeedbackMode],
+    );
+    await client.query("COMMIT");
+    return runId;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function waitPastOldIntegrationDeadline(stageId: string) {
+  const deadline = await pool.query<{ until: number }>(
+    `SELECT (1000 * extract(epoch FROM (st.started_at + s.group_activity_seconds * interval '1 second' -
+      clock_timestamp())))::float8 AS until FROM session_stages st JOIN sessions s ON s.id=st.session_id
+      WHERE st.id=$1 AND st.status='IN_PROGRESS'`, [stageId],
+  );
+  assert.equal(deadline.rowCount, 1);
+  await sleep(Math.max(0, deadline.rows[0]!.until) + 2200);
+}
+
 async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   async function fixtureRun(label: string, rehearsal = true) {
     return (await research(root, "POST", {
@@ -299,6 +337,9 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   assert.equal(repeated.filter(({ response }) => response.status === 201).length, 1);
   const created = repeated[0].data;
   assert.ok(repeated.every(({ data }) => data.id === created.id));
+  await waitPastOldIntegrationDeadline(target.integration);
+  await call(`/session-stages/${target.integration}/start`, "POST", {});
+  assert.equal((await call(target.path)).data.currentMapAutoSubmittedAt, null);
   assert.equal((await call(`/maps/${created.id}`)).data.kitDefinitionId, kitId);
   const reference = `/sessions/${skipped.sessionId}/integration-`;
   assert.equal((await call(reference + "prior-reference")).data.mapId, target.sb);
@@ -323,6 +364,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   await research(`/research/sessions/${skipped.sessionId}/export`, "GET", undefined, 404);
   const output = (await research(`${root}/${skipRun}/research.json`)).data;
   assert.deepEqual(output.sessions, []);
+  assert.equal(output.run.integrationDeadlineMode, "manual_only");
   assert.equal(output.run.registeredSessions, 0);
   const normalOutput = (await research(`${root}/${normalRun}/research.json`)).data;
   assert.deepEqual(normalOutput.sessions.map((entry: { session: { id: string } }) => entry.session.id),
@@ -507,6 +549,9 @@ learnerVerification: try {
     plannedParticipants: 1,
   };
   const run = (await research(root, "POST", runRequest, 201, requestKey)).data;
+  assert.equal(run.integrationDeadlineMode, "manual_only");
+  await assert.rejects(pool.query("UPDATE experiment_run_catalog SET integration_deadline_mode='timed' WHERE run_id=$1", [run.id]));
+  await research(root, "POST", { ...runRequest, integrationDeadlineMode: "timed" }, 400);
   await research(root, "POST", { ...runRequest, kbLinkFeedbackMode: "summary_only" }, 400);
 
   if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1") {
@@ -646,11 +691,13 @@ learnerVerification: try {
   await call(`/sessions/${late.sessionId}/integration-kb-reference`, "GET", undefined, 404);
   await call(`${root}/${run.id}/participants`, "GET", undefined, 403);
 
+  let firstParticipantToken = p.issuedCode;
   async function buildParticipant(
     sessionId: string,
     token: string,
     manual: boolean,
     endAfterAutomatic = false,
+    checkAfterDeadline = false,
   ) {
     await claim(token);
     const csvRunId = process.env.EXPERIMENT_RESEARCH_CHECKS==="1" ? (await pool.query("SELECT run_id FROM experiment_run_sessions WHERE session_id=$1",[sessionId])).rows[0].run_id : undefined;
@@ -751,7 +798,7 @@ learnerVerification: try {
     }, 422);
     await undo(sb.id);
     await undo(sb.id, "REDO");
-    if (manual) {
+    if (manual && !checkAfterDeadline) {
       const faultKey = randomUUID(),
         before = (
           await pool.query(
@@ -1010,6 +1057,31 @@ learnerVerification: try {
       await checkBackgroundEndOrder(pool,base,sessionId,int.id);
       return {sb:sb.id,kb:kb.id,int:int.id};
     }
+    if (checkAfterDeadline) {
+      const stageId = st("INTEGRATION_MAP");
+      await waitPastOldIntegrationDeadline(stageId);
+      const flow = (await call(`/sessions/${sessionId}/flow`)).data;
+      assert.equal(flow.session.integrationDeadlineMode, "manual_only");
+      assert.equal(flow.currentStage.mapId, int.id);
+      assert.equal(flow.currentMapAutoSubmittedAt, null);
+      await call(`/session-stages/${stageId}/complete`, "POST", {}, 409);
+      await call(`/session-stages/${stageId}/start`, "POST", {});
+      const resumed = await call(`/session-stages/${stageId}/integration-map`, "POST", {});
+      assert.equal(resumed.data.id, int.id);
+      const previous = extra;
+      extra = { ...extra, "X-Experiment-Client": randomBytes(32).toString("base64url") };
+      try {
+        await call(`/maps/${int.id}`, "GET", undefined, 409);
+      } finally {
+        extra = previous;
+      }
+      await claim(firstParticipantToken);
+      try {
+        await call(`/maps/${int.id}`, "GET", undefined, 404);
+      } finally {
+        await claim(token);
+      }
+    }
     if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1" && manual) await checkMapStateCsv({pool,base,token:researcher,runId:csvRunId,sessionId});
     let m = (await call(`/maps/${int.id}`)).data;
     if (!m.kitDefinitionId) {
@@ -1103,7 +1175,18 @@ learnerVerification: try {
       assert.equal(editing.integrationStates.submission.reason,"NOT_SUBMITTED");
       assert.equal(editing.integrationStates.submission.state,null);
     }
-    if (manual) await call(`/maps/${int.id}/submit`, "POST", {});
+    if (manual) {
+      await call(`/maps/${int.id}/submit`, "POST", {});
+      if (checkAfterDeadline) {
+        const row = (await pool.query(
+          `SELECT m.status, m.auto_submitted_at,
+             EXISTS(SELECT 1 FROM research_events WHERE map_id=m.id AND event_type='MAP_AUTO_SUBMIT') AS auto_event
+           FROM maps m WHERE id=$1`, [int.id],
+        )).rows[0];
+        assert.deepEqual(row, { status: "SUBMITTED", auto_submitted_at: null, auto_event: false });
+        await call(`/maps/${int.id}/concepts`, "POST", { label: "blocked", positionX: 20, positionY: 20 }, 404);
+      }
+    }
     else {
       let done = false;
       for (let i = 0; i < 150; i++) {
@@ -1115,6 +1198,8 @@ learnerVerification: try {
         ).rows[0];
         if (row.status === "SUBMITTED") {
           assert.ok(row.auto_submitted_at);
+          await call(`/maps/${int.id}`, "GET", undefined, 404);
+          await call(`/session-stages/${st("INTEGRATION_MAP")}/start`, "POST", {}, 409);
           done = true;
           break;
         }
@@ -1138,18 +1223,27 @@ learnerVerification: try {
     const end = (await call(`/sessions/${sessionId}/flow`)).data;
     assert.equal(end.session.status, "COMPLETED");
     assert.equal(end.stages.length, 4);
+    if (sessionId === p.sessionId) firstParticipantToken = token;
     return { sb: sb.id, kb: kb.id, int: int.id };
   }
   const maps = await buildParticipant(p.sessionId, p.issuedCode, true);
-  await buildParticipant(late.sessionId, late.issuedCode, false);
-  const automaticEndRun=(await research(root,"POST",{name:"TEST ONLY automatic end race",catalogVersionId:mat.id,plannedParticipants:0},201)).data;
-  assert.equal(automaticEndRun.kbLinkFeedbackMode, "kit_feedback_v2");
+  await buildParticipant(late.sessionId, late.issuedCode, true, false, true);
+  const timedRunId = await createTimedRunFixture(mat.id);
+  const automaticEndRun = (await research(`${root}/${timedRunId}`)).data;
+  assert.equal(automaticEndRun.integrationDeadlineMode, "timed");
+  assert.equal(automaticEndRun.materialVersionId, run.materialVersionId);
   if (enabledVerification) {
     await research(root, "POST", { name: "TEST ONLY closed intake", catalogVersionId: mat.id, plannedParticipants: 0, kbLinkFeedbackMode: "link_colors_v1" }, 400);
   }
   const automaticEndParticipant=(await research(`${root}/${automaticEndRun.id}/participants`,"POST",{participantLabel:"TEST ONLY auto end"},201)).data;
+  const timedParticipant = (await research(`${root}/${timedRunId}/participants`,"POST",{participantLabel:"TEST ONLY timed"},201)).data;
   await research(`${root}/${automaticEndRun.id}/start`,"POST",{});
+  await buildParticipant(timedParticipant.sessionId, timedParticipant.issuedCode, false);
+  const timedOutput = (await research(`${root}/${timedRunId}/research.json`)).data;
+  assert.equal(timedOutput.run.integrationDeadlineMode, "timed");
+  assert.equal(timedOutput.sessions.find((entry: { session: { id: string } }) => entry.session.id === timedParticipant.sessionId)?.experiment.integrationDeadlineMode, "timed");
   await buildParticipant(automaticEndParticipant.sessionId,automaticEndParticipant.issuedCode,false,true);
+  console.log("Integration deadlines: same material, manual-only past cutoff and timed auto-submit PASS");
 
   assert.equal(
     (
@@ -1160,8 +1254,12 @@ learnerVerification: try {
     ).rows[0].n,
     0,
   );
+  const manualOutput = (await research(`${root}/${run.id}/research.json`)).data;
+  assert.equal(manualOutput.run.integrationDeadlineMode, "manual_only");
+  assert.equal(manualOutput.sessions.length, 2);
+  assert.ok(manualOutput.sessions.every((entry: { experiment: { integrationDeadlineMode: string } }) => entry.experiment.integrationDeadlineMode === "manual_only"));
   if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1") {
-    const result=await checkExperimentResearch({pool,base,token:researcher,learner:late.issuedCode,runId:run.id,versionId:mat.id,sessionIds:[p.sessionId,late.sessionId]});
+    const result=await checkExperimentResearch({pool,base,token:researcher,learner:late.issuedCode,runId:run.id,timedRunId,timedSessionId:timedParticipant.sessionId,versionId:mat.id,sessionIds:[p.sessionId,late.sessionId]});
     await writeFile(verificationReportPath("invariants").replace(/invariants\.json$/,"experiment-research.json"),JSON.stringify(result,null,2)+"\n");
     if(process.env.RESEARCH_BROWSER_CHECKS==="1") {
       // TEST ONLY: verified disposable DB, remove only this fixture's initial row.
@@ -1292,24 +1390,10 @@ learnerVerification: try {
     const endingBrowser=spawn(process.execPath,[cli,"run","test:experiment-end-browser"],{cwd:"../frontend",env:{...process.env,API_BASE_URL:base,EXPERIMENT_BROWSER_TOKEN:endParticipant.issuedCode,EXPERIMENT_BROWSER_SESSION:endParticipant.sessionId,EXPERIMENT_BROWSER_RUN:browserRun.id,EXPERIMENT_BROWSER_B_TOKEN:bParticipant.issuedCode,EXPERIMENT_BROWSER_B_RUN:bRun.id},stdio:"inherit",windowsHide:true});
     assert.equal((await once(endingBrowser,"exit"))[0],0,"end browser");
 
-    const summaryRun = (await research(root, "POST", {
-      name: "TEST ONLY summary feedback browser",
-      catalogVersionId: mat.id,
-      plannedParticipants: 1,
-    }, 201)).data;
-    // Fixture only: reproduce a persisted pre-migration value in the dedicated mock DB.
-    const legacyMode = await pool.connect();
-    try {
-      await legacyMode.query("BEGIN");
-      await legacyMode.query("ALTER TABLE experiment_run_catalog DISABLE TRIGGER experiment_run_catalog_immutable");
-      await legacyMode.query("UPDATE experiment_run_catalog SET kb_link_feedback_mode='summary_only' WHERE run_id=$1", [summaryRun.id]);
-      await legacyMode.query("ALTER TABLE experiment_run_catalog ENABLE TRIGGER experiment_run_catalog_immutable");
-      await legacyMode.query("COMMIT");
-    } finally {
-      await legacyMode.query("ROLLBACK");
-      legacyMode.release();
-    }
-    assert.equal((await research(root + "/" + summaryRun.id)).data.kbLinkFeedbackMode, "summary_only");
+    const summaryRunId = await createTimedRunFixture(mat.id, "summary_only");
+    const summaryRun = (await research(`${root}/${summaryRunId}`)).data;
+    assert.equal(summaryRun.kbLinkFeedbackMode, "summary_only");
+    assert.equal(summaryRun.integrationDeadlineMode, "timed");
     const summaryParticipant = (await research(`${root}/${summaryRun.id}/participants`, "POST", {
       participantLabel: "TEST ONLY summary feedback",
     }, 201)).data;
@@ -1321,6 +1405,7 @@ learnerVerification: try {
         EXPERIMENT_BROWSER_TOKEN: summaryParticipant.issuedCode,
         EXPERIMENT_BROWSER_SESSION: summaryParticipant.sessionId,
         EXPERIMENT_BROWSER_RUN: summaryRun.id,
+        VERIFY_TIMED_INTEGRATION_BROWSER: "1",
         EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString(),
       },
       stdio: "inherit",
