@@ -126,7 +126,7 @@ try {
   await save.click();
   const renamed = concept("変更後の概念");
   await renamed.waitFor();
-  await drawer.getByRole("button", { name: /閉じる/ }).click();
+  await drawer.waitFor({ state: "hidden" });
 
   await renamed.scrollIntoViewIfNeeded();
   const bounds = await renamed.boundingBox();
