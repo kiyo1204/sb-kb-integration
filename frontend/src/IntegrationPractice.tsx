@@ -15,6 +15,7 @@ import {
   isPracticeStepComplete,
   isValidIntegrationPracticeProgress,
   photosynthesisKitConcepts,
+  photosynthesisKitLinks,
   practiceIntegrationMapId,
   practiceSbPhotosynthesisId,
   practiceKbPhotosynthesisId,
@@ -82,6 +83,7 @@ export default function IntegrationPractice({
   const [drawer, setDrawer] = useState<PracticeDrawer>({ kind: "closed" });
   const [conceptLabel, setConceptLabel] = useState("");
   const [linkLabel, setLinkLabel] = useState("");
+  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
   const [editLabel, setEditLabel] = useState("");
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
   const activeConcept = drawer.kind === "edit-concept" ? concepts.find(({ id }) => id === drawer.conceptId) : undefined;
@@ -194,7 +196,7 @@ export default function IntegrationPractice({
   function saveSelection(event: FormEvent) {
     event.preventDefault();
     const label = editLabel.trim();
-    if (!label || (!activeConcept && !activeLink)) return;
+    if (!label || (!activeConcept && !activeLink) || activeLink?.kitLinkItemId) return;
     if (editMap((current) => ({
       ...current,
       concepts: current.concepts.map((concept) => concept.id === activeConcept?.id ? { ...concept, label } : concept),
@@ -427,12 +429,14 @@ export default function IntegrationPractice({
                 })),
                 links: kbProgress.placedLinks.map(({ link }) => link),
               } : null }}
-              kitConceptsOnly
               kitConcepts={photosynthesisKitConcepts.map((item) => ({
                 ...item,
                 imported: concepts.some(({ kitConceptItemId }) => kitConceptItemId === item.kitConceptItemId),
               }))}
-              kitLinks={[]}
+              kitLinks={photosynthesisKitLinks.map((item) => ({
+                ...item,
+                used: links.some((link) => link.kitLinkItemId === item.kitLinkItemId),
+              }))}
               readOnly={storageBlocked}
               canEditConceptStructure
               canEditLinkLabel
@@ -464,13 +468,27 @@ export default function IntegrationPractice({
                 setEditLabel(link.label);
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
-              enablePracticeReconnection
+              learnerConnectionGestures
+              selectedMapConceptId={activeConcept?.id}
+              fitRef={canvasTools}
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
               onReconnectionUpdate={handleReconnectionUpdate}
               onReconnectionCancel={() => setReconnectionDraft(null)}
               onKitConceptDrop={importKitConcept}
-              onKitLinkCreate={async () => undefined}
+              onKitLinkCreate={async (_mapId, kitLinkItemId, sourceConceptId, targetConceptId) => {
+                const item = photosynthesisKitLinks.find((part) => part.kitLinkItemId === kitLinkItemId);
+                if (!item || valueRef.current.links?.some((link) => link.kitLinkItemId === kitLinkItemId)) {
+                  throw new Error("このリンクは取り込めません。");
+                }
+                const id = `practice-integration-link-${newClientId()}`;
+                if (!editMap((current) => ({
+                  ...current,
+                  links: [...current.links, { id, mapId: practiceIntegrationMapId,
+                    sourceConceptId, targetConceptId, label: item.label, kitLinkItemId }],
+                }))) throw new Error("取り込んだリンクを保存できませんでした。");
+                return id;
+              }}
               onDragStart={() => undefined}
               onLinkPositionSave={async (id, { x, y }) => update((current) => ({
                 ...current,
@@ -502,6 +520,7 @@ export default function IntegrationPractice({
               links={links}
               addConcept={addConcept}
               startLinkCreation={startLinkCreation}
+              editConnection={() => { if (activeLink) canvasTools.current?.editConnection?.(activeLink); }}
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
             />

@@ -1485,6 +1485,13 @@ try {
     assert.equal(await sbTaskCount.innerText(), "6 / 6 件達成");
     assert.equal(await activeTutorialPanel.getByRole("heading", { name: "削除する概念", exact: true }).count(), 0);
     assert.equal(await tutorialPage.getByText("通常の学習Sessionとは別の練習", { exact: true }).count(), 0);
+    const sbNodes = activeTutorialPanel.locator(".concept-node");
+    const readNodes = (nodes: typeof sbNodes) => nodes.evaluateAll((elements) => elements.map((element) => ({
+      label: element.querySelector("h3")?.textContent,
+      position: [(element as HTMLElement).style.left, (element as HTMLElement).style.top],
+    })));
+    const sbSnapshot = await readNodes(sbNodes);
+    const sbLinkPosition = await activeTutorialPanel.locator(`.link-connector[data-connector-id="${sbLinkId}"]`).getAttribute("style");
     if (inlineP02) {
       const priorKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:PRIOR`;
       const savedDirection = await tutorialPage.evaluate(({ key, id }) => {
@@ -2102,13 +2109,6 @@ try {
       await assertNoHorizontalOverflow(tutorialPage, "mobile kit after gestures", 390);
       await tutorialPage.setViewportSize({ width, height });
     }
-    const sbNodes = tutorialPage.locator(".tutorial-practice-panel").first().locator(".concept-node");
-    const readNodes = (nodes: typeof sbNodes) => nodes.evaluateAll((elements) => elements.map((element) => ({
-      label: element.querySelector("h3")?.textContent,
-      position: [(element as HTMLElement).style.left, (element as HTMLElement).style.top],
-    })));
-    const sbSnapshot = await readNodes(sbNodes);
-    const sbLinkPosition = await tutorialPage.locator(`.link-connector[data-connector-id="${sbLinkId}"]`).getAttribute("style");
     await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).click();
     await tutorialPage.getByRole("heading", { name: "統合マップの練習" }).waitFor();
     assert.equal(
@@ -2241,7 +2241,7 @@ try {
     await plantPart.dispatchEvent("dragstart", { dataTransfer: await tutorialPage.evaluateHandle(() => new DataTransfer()) });
     await plantPart.dispatchEvent("dragend");
     assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "0 / 4 件達成");
-    await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "植物", { x: 310, y: 150 });
+    await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "植物", { x: 650, y: 255 });
     const importedPlant = activeTutorialPanel.locator(".concept-node").filter({ hasText: "植物" });
     await importedPlant.waitFor();
     assert.ok(await plantPart.isDisabled());
@@ -2253,6 +2253,21 @@ try {
     await tutorialPage.mouse.down();
     await tutorialPage.mouse.move(copiedBox.x + 57, copiedBox.y + 40, { steps: 4 });
     await tutorialPage.mouse.up();
+    const integrationCanvas = activeTutorialPanel.locator(".is-map-editor-canvas .concept-canvas");
+    const importedLinkPart = kit.locator(".kit-palette-part.is-link").filter({ hasText: "行う" });
+    await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 475, y: 340 });
+    const integrationConnector = integrationCanvas.locator(".link-connector.is-temporary");
+    await integrationConnector.locator(".is-target").dragTo(importedPlant);
+    await integrationConnector.locator(".is-source").dragTo(copiedNodes.first());
+    await integrationConnector.waitFor({ state: "detached" });
+    assert.ok(await importedLinkPart.isDisabled(), "an imported relation is no longer available");
+    const savedIntegrationLink = integrationCanvas.locator(".link-connector-label").getByText("行う", { exact: true });
+    await savedIntegrationLink.click();
+    const integrationDrawer = activeTutorialPanel.getByRole("complementary", { name: "マップ編集" });
+    await integrationDrawer.getByText("キット由来のリンク名称：").waitFor();
+    await integrationDrawer.getByRole("button", { name: "Linkを削除", exact: true }).click();
+    await savedIntegrationLink.waitFor({ state: "detached" });
+    assert.ok(await importedLinkPart.isEnabled(), "removing the imported relation makes the kit item available again");
     const editedCopy = await readNodes(copiedNodes);
     assert.notDeepEqual(editedCopy, sbSnapshot, "the copied concept is editable in integration");
 

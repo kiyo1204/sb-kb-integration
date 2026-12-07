@@ -1356,6 +1356,7 @@ learnerFlow: try {
     const label = status ? coloredLinks.first() : page.locator(".is-kb-canvas .link-connector-label").first();
     await label.click();
     const connector = label.locator("..");
+    await connector.and(page.locator(".is-selected")).waitFor();
     assert.equal(await connector.evaluate((element) =>
       getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
     if (status) {
@@ -1525,6 +1526,51 @@ learnerFlow: try {
   await kbReference.locator(".concept-node").first().waitFor();
   await page.getByRole("button", { name: "キット一覧に戻る" }).click();
   await page.locator(".kit-palette").waitFor();
+  const integrationEditor = page.locator(".is-map-editor-canvas .concept-canvas");
+  const relationPart = page.locator(".kit-palette-part.is-link:not(:disabled)").first();
+  await relationPart.scrollIntoViewIfNeeded();
+  const kitTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await relationPart.dispatchEvent("dragstart", { dataTransfer: kitTransfer });
+  await integrationEditor.evaluate((element, dataTransfer) => {
+    const bounds = element.getBoundingClientRect();
+    element.dispatchEvent(new DragEvent("drop", {
+      bubbles: true,
+      cancelable: true,
+      clientX: bounds.left + 315,
+      clientY: bounds.top + 180,
+      dataTransfer,
+    }));
+  }, kitTransfer);
+  await kitTransfer.dispose();
+  const importedDraft = integrationEditor.locator(".link-connector.is-temporary");
+  const integrationNodes = integrationEditor.locator(".concept-node");
+  const source = integrationNodes.first();
+  const target = integrationNodes.last();
+  const sourceId = await source.getAttribute("data-concept-id");
+  const targetId = await target.getAttribute("data-concept-id");
+  assert.ok(sourceId && targetId && sourceId !== targetId);
+  await importedDraft.locator(".is-target").dragTo(source);
+  const imported = page.waitForResponse((r) =>
+    r.request().method() === "POST" && /\/kit-links\/[^/]+\/import$/.test(new URL(r.url()).pathname),
+  );
+  await importedDraft.locator(".is-source").dragTo(target);
+  const importResponse = await imported;
+  assert.equal(importResponse.status(), 201);
+  const importedLink = await importResponse.json();
+  assert.equal(importedLink.sourceConceptId, sourceId);
+  assert.equal(importedLink.targetConceptId, targetId);
+  await importedDraft.waitFor({ state: "detached" });
+  await page.reload();
+  await integrationEditor.locator(`[data-connector-id="${importedLink.id}"]`).waitFor();
+  const savedKitLink = await page.evaluate(async ({ mapId, id }) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(`/api/maps/${mapId}`);
+    if (!response.ok) throw new Error("integration map reload failed: " + response.status);
+    return (await response.json()).links.find((link: { id: string }) => link.id === id);
+  }, importedLink);
+  assert.equal(savedKitLink.sourceConceptId, sourceId);
+  assert.equal(savedKitLink.targetConceptId, targetId);
+  assert.equal(savedKitLink.kitLinkItemId, importedLink.kitLinkItemId);
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("button", { name: "次へ", exact: true }).click();
   await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
