@@ -313,6 +313,14 @@ try {
           const canvasBounds = await canvas.boundingBox();
           assert.ok(materialBounds && canvasBounds && materialBounds.x + materialBounds.width <= canvasBounds.x);
           assert.ok(canvasBounds.width > materialBounds.width);
+          const size = materials.getByRole("slider", { name: "資料の表示サイズ" });
+          await size.press("End");
+          const expanded = await materials.boundingBox();
+          const remaining = await canvas.boundingBox();
+          assert.ok(expanded && remaining && expanded.width > materialBounds.width);
+          assert.ok(expanded.x + expanded.width <= remaining.x);
+          assert.ok(remaining.width > 0);
+          await size.press("Home");
         }
         const kit = tabs.getByRole("button", { name: "キット一覧", exact: true });
         await kit.focus();

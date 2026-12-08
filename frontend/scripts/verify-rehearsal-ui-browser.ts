@@ -2185,6 +2185,18 @@ try {
     const editBounds = await activeTutorialPanel.locator(".has-integration-sources > .concept-canvas-viewport").boundingBox();
     assert.ok(materialsBounds && editBounds && materialsBounds.x + materialsBounds.width <= editBounds.x);
     assert.ok(editBounds.width > materialsBounds.width);
+    const materialSize = sources.getByRole("slider", { name: "資料の表示サイズ" });
+    const referenceViewport = sbReference.locator(".concept-canvas-viewport");
+    const initialReferenceBounds = await referenceViewport.boundingBox();
+    await materialSize.press("End");
+    const widerMaterials = await sources.boundingBox();
+    const tallerReference = await referenceViewport.boundingBox();
+    assert.ok(initialReferenceBounds && widerMaterials && tallerReference);
+    assert.ok(widerMaterials.width > materialsBounds.width);
+    assert.ok(tallerReference.height > initialReferenceBounds.height);
+    await assertReferenceMapFits(sbReference, "enlarged practice Scratch-Build reference at 100%");
+    await assertReferenceMapFits(practiceReference, "enlarged practice Kit-Build reference at 100%");
+    await materialSize.press("Home");
     await tutorialPage.setViewportSize({ width: 390, height: 844 });
     const openMaterials = sources.getByRole("button", { name: "資料を開く" });
     await openMaterials.waitFor();
@@ -2197,6 +2209,14 @@ try {
     const stackedKbReference = await practiceReference.boundingBox();
     assert.ok(stackedSbReference && stackedKbReference);
     assert.ok(stackedSbReference.y + stackedSbReference.height <= stackedKbReference.y);
+    const mobileReferenceBounds = await referenceViewport.boundingBox();
+    await materialSize.press("End");
+    const enlargedMobileReference = await referenceViewport.boundingBox();
+    assert.ok(mobileReferenceBounds && enlargedMobileReference);
+    assert.equal(enlargedMobileReference.width, mobileReferenceBounds.width);
+    assert.ok(enlargedMobileReference.height > mobileReferenceBounds.height);
+    await assertNoHorizontalOverflow(tutorialPage, "enlarged practice reference at 390px", 390);
+    await materialSize.press("Home");
     await tutorialPage.setViewportSize({ width, height });
     const referenceZoom = practiceReference.locator(".map-study-controls");
     await referenceZoom.getByRole("button", { name: "本人のKit-Build練習マップを拡大" }).click();
@@ -2311,10 +2331,23 @@ try {
     const importedLinkPart = kit.locator(".kit-palette-part.is-link").filter({ hasText: "行う" });
     await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 475, y: 340 });
     const integrationConnector = integrationCanvas.locator(".link-connector.is-temporary");
+    await importedLinkPart.getByText("接続中", { exact: true }).waitFor();
+    const connectingFits = await importedLinkPart.evaluate((part) =>
+      part.scrollHeight <= part.clientHeight && part.scrollWidth <= part.clientWidth,
+    );
+    assert.equal(connectingFits, true, "the connecting label fits inside the kit part");
     await integrationConnector.locator(".is-target").dragTo(importedPlant);
     await integrationConnector.locator(".is-source").dragTo(copiedNodes.first());
     await integrationConnector.waitFor({ state: "detached" });
     assert.ok(await importedLinkPart.isDisabled(), "an imported relation is no longer available");
+    await importedLinkPart.getByText("使用済み", { exact: true }).waitFor();
+    await tutorialPage.setViewportSize({ width: 390, height: 844 });
+    const usedFits = await importedLinkPart.evaluate((part) =>
+      part.clientHeight > 0 && part.scrollHeight <= part.clientHeight && part.scrollWidth <= part.clientWidth,
+    );
+    assert.equal(usedFits, true, "the used label fits inside the portable kit part");
+    await assertNoHorizontalOverflow(tutorialPage, "mobile practice kit with a used relation", 390);
+    await tutorialPage.setViewportSize({ width, height });
     const savedIntegrationLink = integrationCanvas.locator(".link-connector-label").getByText("行う", { exact: true });
     await savedIntegrationLink.click();
     const integrationDrawer = activeTutorialPanel.getByRole("complementary", { name: "マップ編集" });

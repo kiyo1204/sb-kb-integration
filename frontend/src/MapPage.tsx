@@ -4813,6 +4813,7 @@ export function ConceptCanvas({
   const japanesePractice = mapType === "KB" && kitPaletteCopy === "kits";
   const [showKbReference, setShowKbReference] = useState(() => Boolean(integrationKbReference && "sessionId" in integrationKbReference));
   const [materialsOpen, setMaterialsOpen] = useState(false);
+  const [materialsSize, setMaterialsSize] = useState(0);
   const materialsId = useId();
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
@@ -6464,6 +6465,10 @@ export function ConceptCanvas({
     <section
       className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}`}
       aria-label="マップ表示領域"
+      style={integrationKbReference ? {
+        "--integration-materials-width": `${25 + materialsSize * 8}%`,
+        "--integration-reference-height": `${144 + materialsSize * 48}px`,
+      } as React.CSSProperties : undefined}
     >
       <div className={integrationKbReference ? "integration-materials" : "canvas-palette-slot"}
         role={integrationKbReference ? "region" : undefined}
@@ -6480,12 +6485,20 @@ export function ConceptCanvas({
         )}
         <div id={materialsId} className="integration-materials-content" data-open={materialsOpen}>
           {integrationKbReference && (
-            <div className="integration-source-tabs" role="group" aria-label="表示する資料">
-              <button type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
-                disabled={!canShowKbReference} onClick={() => setShowKbReference(true)}>参照マップ</button>
-              <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
-                onClick={() => setShowKbReference(false)}>キット一覧</button>
-            </div>
+            <>
+              <div className="integration-source-tabs" role="group" aria-label="表示する資料">
+                <button type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
+                  disabled={!canShowKbReference} onClick={() => setShowKbReference(true)}>参照マップ</button>
+                <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
+                  onClick={() => setShowKbReference(false)}>キット一覧</button>
+              </div>
+              <label className={`integration-materials-size${kbReferenceVisible ? "" : " is-width-only"}`}>
+                表示サイズ
+                <input type="range" min={0} max={4} value={materialsSize}
+                  aria-label="資料の表示サイズ" aria-valuetext={`${materialsSize + 1} / 5`}
+                  onChange={(event) => setMaterialsSize(event.currentTarget.valueAsNumber)} />
+              </label>
+            </>
           )}
           {integrationKbReference && kbReferenceVisible && (
             <section className="integration-reference-maps" aria-label="参照マップ">
