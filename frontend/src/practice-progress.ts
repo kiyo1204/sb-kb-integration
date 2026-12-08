@@ -90,7 +90,7 @@ export const photosynthesisKitLinks = [
 
 export const practiceIntegrationMapId = "practice-integration";
 export const practiceSbPhotosynthesisId = "practice-sb-photosynthesis";
-export const practiceKbPhotosynthesisId = "practice-kb-photosynthesis";
+const practiceKbPhotosynthesisId = "practice-kb-photosynthesis";
 
 const storagePrefix = "sbkb-practice-progress-v1:";
 const maxSerializedLength = 1_000_000;
@@ -126,28 +126,20 @@ export function createInitialKitPracticeProgress(): KitPracticeProgress {
   };
 }
 
-export function createIntegrationExerciseConcepts(concepts: PracticeConcept[]): IntegrationPracticeConcept[] {
+export function createIntegrationExerciseConcept(
+  concepts: PracticeConcept[],
+  id = practiceSbPhotosynthesisId,
+): IntegrationPracticeConcept {
   const exerciseY = Math.min(999_800, Math.max(100, ...concepts.map(({ positionY }) => positionY + 130)));
-  return [
-    {
-      id: practiceSbPhotosynthesisId,
-      label: "光合成",
-      positionX: 100,
-      positionY: exerciseY,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-      practiceOrigin: "SB",
-    },
-    {
-      id: practiceKbPhotosynthesisId,
-      label: "光合成",
-      positionX: 440,
-      positionY: exerciseY + 70,
-      createdAt: "2026-01-02T00:00:00.000Z",
-      updatedAt: "2026-01-02T00:00:00.000Z",
-      practiceOrigin: "KB",
-    },
-  ];
+  return {
+    id,
+    label: "光合成",
+    positionX: 100,
+    positionY: exerciseY,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    practiceOrigin: "SB",
+  };
 }
 
 export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress): IntegrationPracticeProgress {
@@ -158,7 +150,8 @@ export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress
     practiceOrigin: "SB_COPY",
   })) ?? [];
   return {
-    taskSetVersion: 3,
+    taskSetVersion: 4,
+    linkCreation: null,
     links: sb?.links.map((link, index) => ({
       ...link,
       id: `practice-integration-link-${index}`,
@@ -166,7 +159,9 @@ export function createInitialIntegrationPracticeProgress(sb?: SbPracticeProgress
       sourceConceptId: copiedIds.get(link.sourceConceptId)!,
       targetConceptId: copiedIds.get(link.targetConceptId)!,
     })) ?? [],
-    concepts: [...copiedConcepts, ...createIntegrationExerciseConcepts(copiedConcepts)],
+    concepts: copiedConcepts.some(({ label }) => label === "光合成")
+      ? copiedConcepts
+      : [...copiedConcepts, createIntegrationExerciseConcept(copiedConcepts)],
     completed: [],
     submitted: false,
   };
