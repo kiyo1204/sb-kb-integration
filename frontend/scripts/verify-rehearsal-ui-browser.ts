@@ -1806,9 +1806,12 @@ try {
           status: group.dataset.practiceLinkResult,
           stroke: getComputedStyle(path).stroke,
           arrow: getComputedStyle(document.getElementById(markerId)!.querySelector("path")!).fill,
+          width: Number.parseFloat(getComputedStyle(path).strokeWidth),
         };
       });
-      assert.deepEqual(actual, expected);
+      const { width: strokeWidth, ...colors } = actual;
+      assert.ok(strokeWidth >= 4, "judged links use a heavier stroke");
+      assert.deepEqual(colors, expected);
       const symbol = requiredEdge.locator(`.kit-practice-feedback.is-${status}`);
       const [color, content] = await symbol.evaluate((element) => {
         const style = getComputedStyle(element, "::before");
@@ -2117,6 +2120,11 @@ try {
     assert.equal(await activeTutorialPanel.getByRole("note").count(), 0);
     const practiceReference = activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" });
     const sbReference = activeTutorialPanel.getByRole("region", { name: "本人のScratch-Build練習マップ" });
+    const sources = activeTutorialPanel.getByRole("region", { name: "統合に使う資料" });
+    const referencesButton = sources.getByRole("button", { name: "参照マップ", exact: true });
+    assert.equal(await sources.getByRole("button", { name: "キット一覧", exact: true }).getAttribute("aria-pressed"), "true");
+    await referencesButton.focus();
+    await referencesButton.press("Enter");
     await sbReference.waitFor();
     await assertReferenceMapFits(sbReference, "practice Scratch-Build reference at 100%");
     assert.deepEqual(await readNodes(sbReference.locator(".concept-node")), sbSnapshot);
@@ -2128,9 +2136,17 @@ try {
     const leftReference = await sbReference.boundingBox();
     const rightReference = await practiceReference.boundingBox();
     assert.ok(leftReference && rightReference);
-    assert.ok(leftReference.x + leftReference.width <= rightReference.x);
-    assert.ok(Math.abs(leftReference.y - rightReference.y) < 2);
+    assert.ok(leftReference.y + leftReference.height <= rightReference.y);
+    const materialsBounds = await sources.boundingBox();
+    const editBounds = await activeTutorialPanel.locator(".has-integration-sources > .concept-canvas-viewport").boundingBox();
+    assert.ok(materialsBounds && editBounds && materialsBounds.x + materialsBounds.width <= editBounds.x);
+    assert.ok(editBounds.width > materialsBounds.width);
     await tutorialPage.setViewportSize({ width: 390, height: 844 });
+    const openMaterials = sources.getByRole("button", { name: "資料を開く" });
+    await openMaterials.waitFor();
+    assert.equal(await sbReference.isVisible(), false, "materials start collapsed on mobile");
+    await openMaterials.focus();
+    await openMaterials.press("Enter");
     await assertReferenceMapFits(sbReference, "stacked practice Scratch-Build reference at 100%");
     await assertReferenceMapFits(practiceReference, "stacked practice Kit-Build reference at 100%");
     const stackedSbReference = await sbReference.boundingBox();
@@ -2149,7 +2165,7 @@ try {
     assert.deepEqual(await readKitLinkPosition(practiceRequiredLink), kitPositionAfterReconnect);
     assert.equal(await practiceReference.locator(".concept-node").count(), 3);
     assert.equal(await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(), 0);
-    await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
     await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
     assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress ol li").count(), 4);
     const integrationTasks = await activeTutorialPanel.locator(".tutorial-task-progress ol li").allInnerTexts();
@@ -2406,8 +2422,9 @@ try {
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
       await tutorialPage.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
       assert.equal(await tutorialPage.getByRole("button", { name: "統合マップの練習", exact: true }).getAttribute("aria-pressed"), "true", "P02 resumes the unfinished integration mode");
+      await activeTutorialPanel.getByRole("button", { name: "参照マップ", exact: true }).click();
       await activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" }).waitFor();
-      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
       await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2, "the merged practice map is restored");
       assert.deepEqual(await readNodes(copiedNodes), editedCopy, "the edited integration copy is restored");
@@ -2479,7 +2496,7 @@ try {
 
       await tutorialPage.getByRole("button", { name: "統合マップの練習", exact: true }).click();
       assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "4 / 4 件達成");
-      await activeTutorialPanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
       await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       assert.deepEqual(await readNodes(copiedNodes), editedCopy, "P02 re-entry restores integration edits without changing the SB map");
       await activeTutorialPanel.locator(".link-connector-label").getByText("統合側リンク", { exact: true }).waitFor();
@@ -2638,7 +2655,7 @@ try {
       await resumePage.getByRole("button", { name: "統合マップの練習", exact: true }).click();
       assert.equal(await resumePage.getByRole("button", { name: /やり直し|初期化/ }).count(), 0, "integration practice has no reset action");
       assert.equal(await resumePanel.locator(".tutorial-task-progress [role='status']").innerText(), "4 / 4 件達成");
-      await resumePanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await resumePanel.getByRole("button", { name: "キット一覧", exact: true }).click();
       await resumePanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       await resumePanel.getByText("統合側リンク", { exact: true }).waitFor();
       await resumePage.reload();
@@ -2646,7 +2663,7 @@ try {
       await openResumedPractice();
       await resumePage.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
       assert.equal(await resumePanel.locator(".tutorial-task-progress [role='status']").innerText(), "4 / 4 件達成", "same-tab reload restores completed integration tasks");
-      await resumePanel.getByRole("button", { name: "キット一覧に戻る" }).click();
+      await resumePanel.getByRole("button", { name: "キット一覧", exact: true }).click();
       await resumePanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       await resumePanel.getByText("統合側リンク", { exact: true }).waitFor();
       await resumeContext.close();
@@ -2763,8 +2780,9 @@ try {
           await page.getByRole("button", { name: "統合マップの練習", exact: true }).click();
           const panel = page.locator(".tutorial-practice-panel:not([hidden])");
           await panel.getByRole("heading", { name: "統合マップの練習" }).waitFor();
+          await panel.getByRole("button", { name: "参照マップ", exact: true }).click();
           await panel.getByRole("region", { name: "本人のKit-Build練習マップ" }).waitFor();
-          await panel.getByRole("button", { name: "キット一覧に戻る" }).click();
+          await panel.getByRole("button", { name: "キット一覧", exact: true }).click();
           await panel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
           const readRecord = () => page.evaluate((key) => sessionStorage.getItem(key), integrationKey);
           const setWriteFailure = (blocked: boolean) => page.evaluate((blocked) => {
@@ -2815,8 +2833,9 @@ try {
           const submitted = (await readRecord())!;
           await page.getByRole("button", { name: "練習を終了", exact: true }).click();
           await open.click();
+          await panel.getByRole("button", { name: "参照マップ", exact: true }).click();
           await panel.getByRole("region", { name: "本人のKit-Build練習マップ" }).waitFor();
-          await panel.getByRole("button", { name: "キット一覧に戻る" }).click();
+          await panel.getByRole("button", { name: "キット一覧", exact: true }).click();
           await panel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
           await panel.getByRole("button", { name: "練習内で提出済み", exact: true }).waitFor();
           assert.equal(await progress.innerText(), "4 / 4 件達成");
@@ -3563,19 +3582,19 @@ try {
     await submissionPage.getByText("参照できる提出済みKit-Buildマップがありません。").waitFor();
     const submissionSbReference = submissionPage.getByRole("region", { name: "本人が提出したScratch-Buildマップ" });
     await submissionSbReference.getByText("提出済みSBの合成概念").waitFor();
-    await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await submissionPage.getByRole("button", { name: "キット一覧", exact: true }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     kbReferenceAvailable = "error";
-    await submissionPage.getByRole("button", { name: "Kit-Buildマップを参照" }).click();
+    await submissionPage.getByRole("button", { name: "参照マップ", exact: true }).click();
     await submissionPage.getByRole("alert").getByText("Kit-Buildマップを取得できませんでした。接続を確認してください。").waitFor();
-    await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await submissionPage.getByRole("button", { name: "キット一覧", exact: true }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     kbReferenceAvailable = "available";
-    await submissionPage.getByRole("button", { name: "Kit-Buildマップを参照" }).click();
+    await submissionPage.getByRole("button", { name: "参照マップ", exact: true }).click();
     const submittedReference = submissionPage.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
     await submittedReference.getByText("提出済みKBの合成概念").waitFor();
     assert.equal(await submissionPage.locator(".kit-palette").count(), 0);
-    await submissionPage.getByRole("button", { name: "キット一覧に戻る" }).click();
+    await submissionPage.getByRole("button", { name: "キット一覧", exact: true }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     await submissionPage.locator(".map-editor-history-actions").waitFor();
     await waitForDeadlineLayoutToSettle(submissionPage, "before-deadline");
@@ -3597,7 +3616,7 @@ try {
     if (width === 1366) await observeMapAccessDenial();
     assert.equal(await submissionLabel.innerText(), "提出状態を確認中", "access denial does not confirm submission");
     await assertIntegrationTimerHidden(submissionPage);
-    assert.equal(await submissionPage.getByRole("button", { name: "Kit-Buildマップを参照" }).isDisabled(), true);
+    assert.equal(await submissionPage.getByRole("button", { name: "参照マップ", exact: true }).isDisabled(), true);
     assert.equal(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled(), true);
     assert.equal(
       submissionFixture.snapshot().status,

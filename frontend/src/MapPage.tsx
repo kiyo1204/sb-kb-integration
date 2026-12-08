@@ -1,3 +1,4 @@
+import { LearnerMapActions } from "./LearnerMapControls";
 import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId} from "./client-identity";
@@ -3952,7 +3953,7 @@ function MapEditorShell({
             {skipWarning && <p role="alert">{skipWarning}</p>}
           </form>
         )}
-        <div className="map-editor-header-actions">
+        <LearnerMapActions>
           {experimentLayout && creationTools}
           {experimentLayout && !isLearner && (
             <button
@@ -4098,7 +4099,7 @@ function MapEditorShell({
               {submitFeedback.message}
             </p>
           )}
-        </div>
+        </LearnerMapActions>
       </header>
 
       {reserveIntegrationDeadlineLayout && (
@@ -4161,7 +4162,7 @@ function MapEditorShell({
                     {map.type === "KB"
                       ? "部品をマップへドラッグし、リンクの両端を概念へ接続します。"
                       : "概念とリンクを追加し、リンクの両端を概念へドラッグして接続します。"}{" "}
-                    リンクをクリックすると編集・削除できます。
+                    リンクを選択して編集します。
                     {reconnectionAllowed && " 線またはラベルのダブルクリック、または選択欄の「接続を編集」で両端を接続し直せます。"}
                     {canEditConceptStructure && " 概念もクリックすると編集・削除できます（初期概念は保護されます）。"}
                   </>}
@@ -4808,7 +4809,9 @@ export function ConceptCanvas({
 }) {
   const integrationMap = mapType === "INTEGRATION";
   const japanesePractice = mapType === "KB" && kitPaletteCopy === "kits";
-  const [showKbReference, setShowKbReference] = useState(true);
+  const [showKbReference, setShowKbReference] = useState(() => Boolean(integrationKbReference && "sessionId" in integrationKbReference));
+  const [materialsOpen, setMaterialsOpen] = useState(false);
+  const materialsId = useId();
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
@@ -6457,170 +6460,189 @@ export function ConceptCanvas({
 
   return (
     <section
-      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}`}
+      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}`}
       aria-label="マップ表示領域"
     >
-      {integrationKbReference && (
-        <button type="button" disabled={!canShowKbReference} onClick={() => setShowKbReference((visible) => !visible)}>
-          {kbReferenceVisible ? "キット一覧に戻る" : "Kit-Buildマップを参照"}
-        </button>
-      )}
-      {integrationKbReference && kbReferenceVisible && (
-        <section className="integration-reference-maps" aria-label="参照マップ">
-          {"sessionId" in integrationKbReference ? (
-            <>
-              <SubmittedMapReference key={`prior:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="PRIOR" />
-              <SubmittedMapReference key={`kb:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="KB" />
-            </>
-          ) : (
-            <>
-              {integrationKbReference.priorSnapshot
-                ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.priorSnapshot} title="本人のScratch-Build練習マップ" allowZoom />
-                : <p role="status">このタブに参照できるScratch-Build練習マップがありません。</p>}
-              {integrationKbReference.snapshot
-                ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
-                : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>}
-            </>
-          )}
-        </section>
-      )}
-      {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
-        <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
-          <div className="kit-palette-heading">
-            <div>
-              {mapType !== "KB" && <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>}
-              <h2>{mapType === "KB" ? "キット一覧" : kitDefinitionName}</h2>
-            </div>
-            <p>{kitPaletteCopy === "kits" ? "キット一覧から概念またはリンクをマップへドラッグしてください。" : "概念またはリンク部品をマップへドラッグしてください。"}</p>
+      <div className={integrationKbReference ? "integration-materials" : "canvas-palette-slot"}
+        role={integrationKbReference ? "region" : undefined}
+        aria-label={integrationKbReference ? "統合に使う資料" : undefined}>
+        {integrationKbReference && (
+          <div className="integration-materials-heading">
+            <h2>統合に使う資料</h2>
+            <button type="button" className="session-secondary-button integration-materials-toggle"
+              aria-controls={materialsId} aria-expanded={materialsOpen}
+              onClick={() => setMaterialsOpen((open) => !open)}>
+              {materialsOpen ? "資料を閉じる" : "資料を開く"}
+            </button>
           </div>
-          <label className="kit-palette-search">
-            <span>{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}</span>
-            <input
-              type="search"
-              value={kitPartQuery}
-              onChange={(event) => setKitPartQuery(event.target.value)}
-              placeholder="概念名・関係語"
-              aria-label={kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}
-            />
-          </label>
-          <div className="kit-palette-groups">
-            <div className="kit-palette-concepts">
-              <h3>
-                概念パレット ({visibleKitConcepts.length}/{kitConcepts.length})
-              </h3>
-              <ul className="kit-palette-list" aria-label="概念パレット">
-                {visibleKitConcepts.map((item) => {
-                  const part: KitPalettePart = {
-                    kind: "concept",
-                    itemId: item.kitConceptItemId,
-                    label: item.label,
-                  };
-                  return (
-                    <li key={item.kitConceptItemId}>
-                      <button
-                        type="button"
-                        className="kit-palette-part is-concept"
-                        draggable={!readOnly && !item.imported}
-                        disabled={
-                          readOnly ||
-                          item.imported ||
-                          kitConceptSavingId === item.kitConceptItemId
-                        }
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "copy";
-                          event.dataTransfer.setData(
-                            KIT_PALETTE_MIME,
-                            JSON.stringify(part),
-                          );
-                        }}
-                        onPointerDown={(event) =>
-                          beginTouchPaletteDrag(event, part)
-                        }
-                        onPointerUp={finishTouchPaletteDrag}
-                      >
-                        <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
-                        <small>
-                          {kitConceptSavingId === item.kitConceptItemId
-                            ? "配置中"
-                            : item.imported
-                              ? "使用済み"
-                              : "未使用"}
-                        </small>
-                      </button>
-                    </li>
-                  );
-                })}
-                {visibleKitConcepts.length === 0 && (
-                  <li className="kit-palette-empty" role="status">
-                    {kitPaletteCopy === "kits" || integrationMap ? "該当する概念はありません。" : "該当するConcept部品はありません。"}
-                  </li>
-                )}
-              </ul>
+        )}
+        <div id={materialsId} className="integration-materials-content" data-open={materialsOpen}>
+          {integrationKbReference && (
+            <div className="integration-source-tabs" role="group" aria-label="表示する資料">
+              <button type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
+                disabled={!canShowKbReference} onClick={() => setShowKbReference(true)}>参照マップ</button>
+              <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
+                onClick={() => setShowKbReference(false)}>キット一覧</button>
             </div>
-            <div className="kit-palette-links">
-              <h3>
-                リンクパレット ({visibleKitLinks.length}/{kitLinks.length})
-              </h3>
-              <ul className="kit-palette-list" aria-label="リンクパレット">
-                {visibleKitLinks.map((item) => {
-                  const temporary = temporaryConnectors.some(
-                    (connector) =>
-                      connector.kitLinkItemId === item.kitLinkItemId,
-                  );
-                  const part: KitPalettePart = {
-                    kind: "link",
-                    itemId: item.kitLinkItemId,
-                    label: item.label,
-                  };
-                  return (
-                    <li key={item.kitLinkItemId}>
-                      <button
-                        type="button"
-                        className="kit-palette-part is-link"
-                        draggable={!readOnly && !item.used}
-                        disabled={readOnly || item.used}
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "copy";
-                          event.dataTransfer.setData(
-                            KIT_PALETTE_MIME,
-                            JSON.stringify(part),
-                          );
-                        }}
-                        onPointerDown={(event) =>
-                          beginTouchPaletteDrag(event, part)
-                        }
-                        onPointerUp={finishTouchPaletteDrag}
-                      >
-                        <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
-                        <small>
-                          {item.used
-                            ? "使用済み"
-                            : temporary
-                              ? "接続中"
-                              : "未使用"}
-                        </small>
-                      </button>
-                    </li>
-                  );
-                })}
-                {visibleKitLinks.length === 0 && (
-                  <li className="kit-palette-empty" role="status">
-                    {kitPaletteCopy === "kits" ? "該当するリンクはありません。" : "該当するLinking Word部品はありません。"}
-                  </li>
-                )}
-              </ul>
-            </div>
-          </div>
-          {paletteFeedback && (
-            <p
-              className={`kit-palette-feedback is-${paletteFeedback.type}`}
-              role={paletteFeedback.type === "error" ? "alert" : "status"}
-            >
-              {paletteFeedback.message}
-            </p>
           )}
-        </section>
-      )}
+          {integrationKbReference && kbReferenceVisible && (
+            <section className="integration-reference-maps" aria-label="参照マップ">
+              {"sessionId" in integrationKbReference ? (
+                <>
+                  <SubmittedMapReference key={`prior:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="PRIOR" />
+                  <SubmittedMapReference key={`kb:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="KB" />
+                </>
+              ) : (
+                <>
+                  {integrationKbReference.priorSnapshot
+                    ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.priorSnapshot} title="本人のScratch-Build練習マップ" allowZoom />
+                    : <p role="status">このタブに参照できるScratch-Build練習マップがありません。</p>}
+                  {integrationKbReference.snapshot
+                    ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
+                    : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>}
+                </>
+              )}
+            </section>
+          )}
+          {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
+            <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
+              <div className="kit-palette-heading">
+                <div>
+                  {mapType !== "KB" && <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>}
+                  <h2>{mapType === "KB" ? "キット一覧" : kitDefinitionName}</h2>
+                </div>
+              </div>
+              <p className="kit-palette-instructions">キットから部品をドラッグして配置します。</p>
+              <label className="kit-palette-search">
+                <span>{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}</span>
+                <input
+                  type="search"
+                  value={kitPartQuery}
+                  onChange={(event) => setKitPartQuery(event.target.value)}
+                  placeholder="概念名・関係語"
+                  aria-label={kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}
+                />
+              </label>
+              <div className="kit-palette-groups">
+                <div className="kit-palette-concepts">
+                  <h3>
+                    概念パレット ({visibleKitConcepts.length}/{kitConcepts.length})
+                  </h3>
+                  <ul className="kit-palette-list" aria-label="概念パレット">
+                    {visibleKitConcepts.map((item) => {
+                      const part: KitPalettePart = {
+                        kind: "concept",
+                        itemId: item.kitConceptItemId,
+                        label: item.label,
+                      };
+                      return (
+                        <li key={item.kitConceptItemId}>
+                          <button
+                            type="button"
+                            className="kit-palette-part is-concept"
+                            draggable={!readOnly && !item.imported}
+                            disabled={
+                              readOnly ||
+                              item.imported ||
+                              kitConceptSavingId === item.kitConceptItemId
+                            }
+                            onDragStart={(event) => {
+                              event.dataTransfer.effectAllowed = "copy";
+                              event.dataTransfer.setData(
+                                KIT_PALETTE_MIME,
+                                JSON.stringify(part),
+                              );
+                            }}
+                            onPointerDown={(event) =>
+                              beginTouchPaletteDrag(event, part)
+                            }
+                            onPointerUp={finishTouchPaletteDrag}
+                          >
+                            <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
+                            <small>
+                              {kitConceptSavingId === item.kitConceptItemId
+                                ? "配置中"
+                                : item.imported
+                                  ? "使用済み"
+                                  : "未使用"}
+                            </small>
+                          </button>
+                        </li>
+                      );
+                    })}
+                    {visibleKitConcepts.length === 0 && (
+                      <li className="kit-palette-empty" role="status">
+                        {kitPaletteCopy === "kits" || integrationMap ? "該当する概念はありません。" : "該当するConcept部品はありません。"}
+                      </li>
+                    )}
+                  </ul>
+                </div>
+                <div className="kit-palette-links">
+                  <h3>
+                    リンクパレット ({visibleKitLinks.length}/{kitLinks.length})
+                  </h3>
+                  <ul className="kit-palette-list" aria-label="リンクパレット">
+                    {visibleKitLinks.map((item) => {
+                      const temporary = temporaryConnectors.some(
+                        (connector) =>
+                          connector.kitLinkItemId === item.kitLinkItemId,
+                      );
+                      const part: KitPalettePart = {
+                        kind: "link",
+                        itemId: item.kitLinkItemId,
+                        label: item.label,
+                      };
+                      return (
+                        <li key={item.kitLinkItemId}>
+                          <button
+                            type="button"
+                            className="kit-palette-part is-link"
+                            draggable={!readOnly && !item.used}
+                            disabled={readOnly || item.used}
+                            onDragStart={(event) => {
+                              event.dataTransfer.effectAllowed = "copy";
+                              event.dataTransfer.setData(
+                                KIT_PALETTE_MIME,
+                                JSON.stringify(part),
+                              );
+                            }}
+                            onPointerDown={(event) =>
+                              beginTouchPaletteDrag(event, part)
+                            }
+                            onPointerUp={finishTouchPaletteDrag}
+                          >
+                            <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
+                            <small>
+                              {item.used
+                                ? "使用済み"
+                                : temporary
+                                  ? "接続中"
+                                  : "未使用"}
+                            </small>
+                          </button>
+                        </li>
+                      );
+                    })}
+                    {visibleKitLinks.length === 0 && (
+                      <li className="kit-palette-empty" role="status">
+                        {kitPaletteCopy === "kits" ? "該当するリンクはありません。" : "該当するLinking Word部品はありません。"}
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+              {paletteFeedback && (
+                <p
+                  className={`kit-palette-feedback is-${paletteFeedback.type}`}
+                  role={paletteFeedback.type === "error" ? "alert" : "status"}
+                >
+                  {paletteFeedback.message}
+                </p>
+              )}
+            </section>
+          )}
+        </div>
+      </div>
       {(!readOnly || reserveReadOnlyConnectionArea) && (
         <div className="canvas-connection-area">
           <div
