@@ -1,4 +1,5 @@
 import {withExperimentMapRead} from "./experiment-map-read.js";
+import { registerCompletedSessionMapRoutes } from "./completed-session-maps.js";
 import {registerExperimentEndRoutes} from "./experiment-end.js";
 import {registerExperimentResearchRoutes} from "./experiment-research.js";
 import {readKitBuildFeedbackWithSignature,readKitBuildMapSignature,type KitBuildFeedbackWithSignature} from "./kit-build-feedback.js";
@@ -1644,6 +1645,7 @@ registerExperimentParticipantRoutes(app, pool);
 registerExperimentSessionWithdrawalRoutes(app, pool);
 registerExperimentExecutionRoutes(app,pool);
 registerExperimentEndRoutes(app,pool);
+registerCompletedSessionMapRoutes(app,pool);
 app.use("/api", async (request, response, next) => {
   if (!["POST", "PATCH"].includes(request.method) || !/^\/(maps|concepts|links)\//.test(request.path) || !request.body || typeof request.body.label !== "string") return next();
   const label = request.body.label as string;
