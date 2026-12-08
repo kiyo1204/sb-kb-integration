@@ -65,12 +65,12 @@ function CompletedMaps({ sessionId, revision }: { sessionId: string; revision: n
   }
 
   return (
-    <section aria-label="提出済みマップ">
+    <section className="completed-map-list" aria-label="提出済みマップ">
       <h3>提出済みマップ</h3>
       {availability === null && <p role="status">提出状況を確認しています…</p>}
       {availability === "error" && (
         <>
-          <p role="alert">提出済みマップを確認できませんでした。</p>
+          <p className="learner-notice is-error" role="alert">提出済みマップを確認できませんでした。</p>
           <button type="button" className="session-secondary-button" onClick={() => {
             setAvailability(null);
             setRetry((value) => value + 1);
@@ -83,16 +83,17 @@ function CompletedMaps({ sessionId, revision }: { sessionId: string; revision: n
             {mapTypes.map((type) => {
               const status = availability.find((map) => map.mapType === type)?.status;
               return <li key={type}>
-                {status === "submitted" ? (
+                <div><strong>{titles[type]}</strong>
+                  <span>{status === "submitted" ? "提出済み・閲覧のみ" : status === "skipped"
+                    ? "スキップしたため提出済みマップはありません"
+                    : "提出済みマップはありません"}</span>
+                </div>
+                {status === "submitted" && (
                   <button type="button" className="session-secondary-button"
                     aria-pressed={selected === type}
                     onClick={() => select(selected === type ? null : type)}>
                     {titles[type]}を開く
                   </button>
-                ) : (
-                  <span>{titles[type]}：{status === "skipped"
-                    ? "スキップしたため提出済みマップはありません"
-                    : "提出済みマップはありません"}</span>
                 )}
               </li>;
             })}

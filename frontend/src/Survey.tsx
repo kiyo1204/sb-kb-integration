@@ -207,7 +207,8 @@ export function Survey({
     [answers, setAnswers] = useState<Record<string, string | number>>({}),
     [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
-    [loaded, setLoaded] = useState(false);
+    [loaded, setLoaded] = useState(false),
+    [saved, setSaved] = useState(false);
   useEffect(() => {
     let active = true;
     void apiFetch(`/api/session-stages/${stageId}/survey`)
@@ -240,6 +241,7 @@ export function Survey({
   async function save(submit: boolean) {
     if (busy) return;
     setError(null);
+    setSaved(false);
     const missing = questions.filter(
       (q) =>
         q.required &&
@@ -279,7 +281,7 @@ export function Survey({
         );
       }
       if (submit) await onSubmitted();
-      else setError("回答を保存しました。");
+      else setSaved(true);
     } catch (e) {
       setError(
         e instanceof Error
@@ -291,7 +293,7 @@ export function Survey({
     }
   }
   return (
-    <section className="stage1-form" aria-label="アンケート">
+    <section className="stage1-form learner-survey" aria-label="アンケート">
       <p>
         各設問に回答し、最後に提出してください。任意の設問は空欄でも提出できます。
       </p>
@@ -350,9 +352,12 @@ export function Survey({
           )}
         </label>
       ))}
-      {error && <p role="status">{error}</p>}
-      <div>
-        <button disabled={busy || !loaded} onClick={() => void save(false)}>
+      {error && <p className="learner-notice is-error" role="alert">{error}</p>}
+      {saved && <p className="learner-notice" role="status">回答を保存しました。</p>}
+      {busy && <p role="status">回答を送信しています…</p>}
+      {!loaded && !error && <p role="status">設問を読み込んでいます…</p>}
+      <div className="learner-survey-actions">
+        <button className="session-secondary-button" disabled={busy || !loaded} onClick={() => void save(false)}>
           回答を保存
         </button>
         <button

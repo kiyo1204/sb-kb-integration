@@ -1,0 +1,162 @@
+/* Non-map learner pages share the map screens' type scale and controls. */
+.home-page.is-signed-out,
+.session-page.is-learner.learner-non-map {
+  font-family: "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.home-page.is-signed-out .home-header,
+.learner-screen-header {
+  background: #214b3b;
+  color: #fff;
+}
+
+.home-page.is-signed-out .home-header-inner,
+.learner-screen-header {
+  padding: 12px 24px;
+}
+
+.learner-screen-header {
+  display: grid;
+  width: 100%;
+  box-sizing: border-box;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.learner-screen-header strong { font-size: 17px; }
+
+.home-page.is-signed-out .home-main { padding: 24px; }
+.home-page.is-signed-out .home-top-grid.is-entry { width: 100%; max-width: 600px; }
+.home-page.is-signed-out .home-entry-card { min-height: 0; padding: 24px; gap: 12px; }
+.home-page.is-signed-out .home-top-grid h1,
+.session-page.learner-non-map .session-card > h1 {
+  margin: 0 0 16px;
+  font-size: 24px;
+  line-height: 1.5;
+}
+
+.home-page.is-signed-out .home-access-form { margin-top: 12px; }
+.home-page.is-signed-out .home-access-form > label { margin-bottom: 4px; }
+.home-page.is-signed-out .home-access-control { gap: 12px; }
+.home-page.is-signed-out .home-access-control input { min-height: 44px; }
+.home-page.is-signed-out .home-access-control .home-primary-button {
+  justify-self: start;
+  width: fit-content;
+  min-width: 0;
+}
+.home-page.is-signed-out .home-access-note { margin: 0; padding: 0; font-size: 14px; }
+
+.session-page.is-learner.learner-non-map {
+  display: block;
+  max-width: none;
+  padding: 0 0 32px;
+}
+
+.session-page.is-learner.learner-non-map > .session-card {
+  display: grid;
+  gap: 16px;
+  width: min(976px, calc(100% - 48px));
+  max-width: none;
+  margin: 24px auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.session-page.is-learner.learner-non-map.is-study-comparison > .session-card {
+  width: min(1220px, calc(100% - 48px));
+}
+
+.learner-non-map .session-card > :is(.session-current-panel, .session-stage-list, section[aria-label="P08 完了・待機"]) {
+  min-width: 0;
+  margin: 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.learner-non-map .session-card :is(h2, h3) { font-size: 17px; line-height: 1.5; }
+.learner-non-map .session-current-label { margin: 0; }
+.learner-non-map .session-card p { margin-block: 0 12px; }
+.learner-non-map .session-timed-activity { margin-top: 12px; }
+
+.learner-survey { display: grid; min-width: 0; gap: 16px; }
+.learner-survey label { display: grid; min-width: 0; gap: 4px; }
+.learner-survey :is(select, textarea) { width: 100%; min-width: 0; }
+.learner-survey textarea { min-height: 72px; resize: vertical; }
+.learner-survey-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.learner-survey small { font-size: 14px; }
+
+.completed-map-list { margin-top: 20px; }
+.completed-map-list ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.completed-map-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.completed-map-list li span { display: block; color: var(--ink-soft); font-size: 14px; }
+.completed-map-list button[aria-pressed="true"] { background: var(--accent-soft); }
+
+:is(.learner-non-map, .learner-survey) :is(button, .session-secondary-button),
+.home-page.is-signed-out .home-primary-button { min-height: 44px; max-width: 100%; }
+:is(.learner-non-map, .learner-survey) button:disabled { cursor: not-allowed; }
+:is(.learner-non-map, .learner-survey, .home-page.is-signed-out)
+  :is(button, input, select, textarea, a):focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.learner-notice,
+.home-page.is-signed-out .home-action-error {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.learner-notice.is-error,
+.home-page.is-signed-out .home-action-error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.home-page.is-signed-out input[aria-invalid="true"] { border-color: var(--danger); }
+
+@media (max-width: 600px) {
+  .home-page.is-signed-out .home-main,
+  .home-page.is-signed-out .home-header-inner,
+  .learner-screen-header { padding-inline: 16px; }
+  .home-page.is-signed-out .home-entry-card,
+  .learner-non-map .session-card > :is(.session-current-panel, .session-stage-list, section[aria-label="P08 完了・待機"]) { padding: 16px; }
+  .session-page.is-learner.learner-non-map > .session-card,
+  .session-page.is-learner.learner-non-map.is-study-comparison > .session-card { width: calc(100% - 32px); }
+  .learner-survey-actions { display: grid; justify-items: start; }
+}
+
+.home-page.is-signed-out .home-top-grid.is-entry { gap: 12px; }
+.home-page.is-signed-out .home-top-grid h1 { margin: 0; }
+.home-page.is-signed-out .home-entry-card .home-card-description { margin: 0; }
+.home-page.is-signed-out .home-access-control .home-action-error { margin: 0; }
+
+.home-page.is-signed-out .home-access-control input:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.learner-survey .learner-survey-actions .session-secondary-button {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+.learner-survey .learner-survey-actions .session-secondary-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}

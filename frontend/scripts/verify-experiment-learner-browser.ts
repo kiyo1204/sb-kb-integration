@@ -1110,8 +1110,14 @@ learnerFlow: try {
     await page.getByRole("button", { name: "次へ", exact: true }).click();
     await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
     const completed = page.getByRole("region", { name: "提出済みマップ", exact: true });
-    await completed.getByText("Kit-Build：スキップしたため提出済みマップはありません", { exact: true }).waitFor();
-    assert.equal(await completed.getByRole("button", { name: "Kit-Buildを開く", exact: true }).count(), 0);
+    const skippedKitBuild = completed.getByRole("listitem").filter({
+      has: page.getByText("Kit-Build", { exact: true }),
+    });
+    await skippedKitBuild.getByText("Kit-Build", { exact: true }).waitFor();
+    await skippedKitBuild.getByText("スキップしたため提出済みマップはありません", { exact: true }).waitFor();
+    assert.equal(await skippedKitBuild.getByRole("button").count(), 0);
+    assert.equal(await skippedKitBuild.getByRole("link").count(), 0);
+    await openCompletedMap(page, "Scratch-Build");
     await openCompletedMap(page, "統合マップ");
     await verifyCompletedMapAfterEnd(page);
     console.log("Rehearsal Kit-Build skip browser: PASS (reload, references, palette, integration submission)");

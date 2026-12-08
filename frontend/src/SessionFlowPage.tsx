@@ -548,19 +548,23 @@ function SessionDashboard({
     }
     return stageLabels[stage.stageType];
   };
+  const showLearnerProgress = conciseLearnerFlow && flow.session.status === "IN_PROGRESS" && current?.stageType !== "SURVEY";
+  const learnerTitle = flow.session.status === "COMPLETED" ? "セッション完了"
+    : current?.stageType === "SURVEY" ? "アンケート" : "学習活動";
   const hasActivityControls = ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) && (current?.stageType === "SELF_STUDY" || current?.stageType === "INTEGRATION_MAP");
   const timed = hasActivityControls && !(current?.stageType === "INTEGRATION_MAP" && manualIntegration);
   const remaining = timed && current?.startedAt && flow.session.groupActivitySeconds !== null
     ? Math.max(0, Math.ceil((Date.parse(current.startedAt) + flow.session.groupActivitySeconds * 1000 - (clock + serverOffset)) / 1000)) : null;
 
   return (
-    <main className={`page session-page${isLearner ? " is-learner" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
+    <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
+      {isLearner && <header className="learner-screen-header"><strong>SB・KB統合システム</strong><span>学習者</span></header>}
       <section
         className="session-card"
         aria-labelledby={conciseLearnerFlow ? undefined : "session-title"}
         aria-label={conciseLearnerFlow ? "学習活動" : undefined}
       >
-        {!conciseLearnerFlow && <h1 id="session-title">学習・再構成フロー</h1>}
+        <h1 id="session-title">{isLearner && (conciseLearnerFlow || current?.stageType === "SURVEY") ? learnerTitle : "学習・再構成フロー"}</h1>
         {!isLearner && (
           <p className="session-id">セッション ID: {flow.session.id}</p>
         )}
@@ -569,7 +573,7 @@ function SessionDashboard({
           <div className="session-current-panel">
             <h2>{flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? "活動の案内" : "セッションを開始してください"}</h2>
             {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && <p>授業・動画、Scratch-Build、Kit-Build、統合マップの順に操作します。各画面の案内を確認して進んでください。</p>}
-            <p>開始後、最初の活動から順番に進みます。</p>
+            {!conciseLearnerFlow && <p>開始後、最初の活動から順番に進みます。</p>}
             {isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? (
               <section
                 className="session-practice-card"
@@ -611,7 +615,7 @@ function SessionDashboard({
         {flow.session.status === "IN_PROGRESS" && current && (
           <div className="session-current-panel">
             <p className="session-current-label">現在の活動</p>
-            <h2>{label(current)}</h2>
+            {!(isLearner && current.stageType === "SURVEY") && <h2>{label(current)}</h2>}
             {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && current.stageType!=="LESSON" && <section aria-label="P04 課題説明"><h3>課題説明</h3><p style={{whiteSpace:"pre-wrap"}}>{instructions?.[current.stageType] ?? "説明を読み込めません。開始せず研究者へ連絡してください。"}</p></section>}
             {isLearner && current.status === "PENDING" && <p>{current.stageType === "LESSON" ? "開始後に動画を視聴し、視聴したことを確認してください。" : current.stageType === "SELF_STUDY" ? "開始すると提出済みの2枚のマップを確認できます。" : current.stageType === "PRE_ASSESSMENT" || current.stageType === "POST_ASSESSMENT" || current.stageType === "SURVEY" ? "開始して、表示される問題に回答してください。" : "開始してマップを操作してください。"}</p>}
             {!isLearner && flow.nextStage && (
@@ -689,7 +693,7 @@ function SessionDashboard({
             </a>
           </p>
         )}
-        {flow.session.status === "COMPLETED" && (
+        {flow.session.status === "COMPLETED" && !conciseLearnerFlow && (
           <div className="session-completed-panel" role="status">
             <h2>セッション完了</h2>
             {!isLearner && flow.session.completedAt && (
@@ -709,8 +713,8 @@ function SessionDashboard({
         {error && <p className="session-error" role="alert">{error}</p>}
         {activityLogWarning && <p className="session-error" role="status">一部の操作記録の保存を確認できていません。送信状態を確認してください。</p>}
 
-        {!isLearner && <section className="session-stage-list" aria-label="活動一覧">
-          <h2>活動一覧</h2>
+        {(!isLearner || showLearnerProgress) && <section className="session-stage-list" aria-label={isLearner ? "進行状況" : "活動一覧"}>
+          <h2>{isLearner ? "進行状況" : "活動一覧"}</h2>
           <ol>
             {flow.stages.map((stage) => {
               const state =
