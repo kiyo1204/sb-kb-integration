@@ -1916,7 +1916,7 @@ span.kit-practice-feedback.is-mismatch::before {
 
 .concept-canvas-section.has-integration-sources {
   display: grid;
-  grid-template-columns: clamp(250px, 25%, 350px) minmax(0, 1fr);
+  grid-template-columns: clamp(min(250px, 40%), var(--integration-materials-width), 58%) minmax(0, 1fr);
   gap: 8px 16px;
 }
 
@@ -1967,6 +1967,23 @@ span.kit-practice-feedback.is-mismatch::before {
   color: white;
 }
 
+.integration-materials-size {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  font-size: 0.875rem;
+}
+
+.integration-materials-size input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .integration-materials .integration-materials-toggle {
   display: none;
 }
@@ -1976,8 +1993,9 @@ span.kit-practice-feedback.is-mismatch::before {
 }
 
 .integration-materials .integration-reference-maps .map-study-preview .concept-canvas-viewport {
-  height: 112px;
-  max-height: 112px;
+  height: var(--integration-reference-height);
+  min-height: 0;
+  max-height: none;
 }
 
 .is-experiment .integration-materials .kit-palette {
@@ -2006,6 +2024,20 @@ span.kit-practice-feedback.is-mismatch::before {
   max-width: 100%;
 }
 
+.is-experiment .integration-materials .kit-palette-part {
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.is-experiment .integration-materials .kit-palette-part :is(span, small) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .concept-canvas-section.has-integration-sources {
     grid-template-columns: minmax(0, 1fr);
@@ -2021,6 +2053,10 @@ span.kit-practice-feedback.is-mismatch::before {
 
   .integration-materials .integration-materials-toggle {
     display: inline-flex;
+  }
+
+  .integration-materials .integration-materials-size.is-width-only {
+    display: none;
   }
 
   .integration-materials > .integration-materials-content[data-open="false"] {
