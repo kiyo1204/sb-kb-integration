@@ -329,6 +329,9 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   assert.equal(resumed.currentStage.id, target.integration);
   await call(skip, "POST", { requestKey: key });
   await call(`/session-stages/${target.integration}/start`, "POST", {});
+  const completedMapsPath = `/sessions/${skipped.sessionId}/completed-maps`;
+  await call(completedMapsPath, "GET", undefined, 404);
+  await call(completedMapsPath + "/PRIOR", "GET", undefined, 404);
   const integrationPath = `/session-stages/${target.integration}/integration-map`;
   const repeated = await Promise.all([
     call(integrationPath, "POST", undefined, [200, 201]),
@@ -350,6 +353,33 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   await call(`/maps/${created.id}/submit`, "POST", {});
   await call(`/session-stages/${target.integration}/complete`, "POST", {});
   assert.equal((await call(target.path)).data.session.status, "COMPLETED");
+  const completedMaps = await call(completedMapsPath);
+  assert.equal(completedMaps.response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(Object.fromEntries(completedMaps.data.maps.map(
+    (map: { mapType: string; status: string }) => [map.mapType, map.status],
+  )), { PRIOR: "submitted", KB: "skipped", INTEGRATION: "submitted" });
+  assert.ok(!JSON.stringify(completedMaps.data).includes(draftId));
+  await call(completedMapsPath + "/KB", "GET", undefined, 404);
+  await call(completedMapsPath + "/GOAL", "GET", undefined, 404);
+  assert.equal((await call(completedMapsPath + "/PRIOR")).data.mapId, target.sb);
+  const completedIntegrationPath = completedMapsPath + "/INTEGRATION";
+  const submittedIntegration = (await call(completedIntegrationPath)).data;
+  assert.equal(submittedIntegration.mapId, created.id);
+  await call(`/maps/${created.id}/concepts`, "POST", { label: "TEST ONLY disallowed edit", positionX: 0, positionY: 0 }, 404);
+  await call(`/maps/${created.id}/submit`, "POST", {}, 404);
+  assert.deepEqual((await call(completedIntegrationPath)).data, submittedIntegration);
+
+  const owningHeaders = extra;
+  extra = { ...owningHeaders, "X-Experiment-Client": randomBytes(32).toString("base64url") };
+  assert.equal((await call(completedIntegrationPath, "GET", undefined, 409)).data.error, "experiment_client_stale");
+  extra = { ...owningHeaders, "X-Experiment-Generation": String(Number(owningHeaders["X-Experiment-Generation"]) - 1) };
+  assert.equal((await call(completedIntegrationPath, "GET", undefined, 409)).data.error, "experiment_client_stale");
+  await claim(started.issuedCode);
+  await call(completedMapsPath, "GET", undefined, 404);
+  await call(completedIntegrationPath, "GET", undefined, 404);
+  await claim(skipped.issuedCode);
+  console.log("Completed map API: submitted scope, skip draft, writes, other learner, device and generation PASS");
+
   const counts = (await pool.query(
     `SELECT
        (SELECT count(*)::int FROM experiment_rehearsal_kb_skips WHERE stage_id=$1) AS skips,

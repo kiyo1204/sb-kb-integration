@@ -120,6 +120,58 @@ async function verifyManualIntegrationAfterDeadline(page: import("playwright").P
   console.log("Manual integration browser: saved and reopened after former deadline PASS");
 }
 
+async function openCompletedMap(page: import("playwright").Page, label: string) {
+  const submitted = page.getByRole("region", { name: "提出済みマップ", exact: true });
+  await submitted.getByRole("button", { name: label + "を開く", exact: true }).click();
+  const map = submitted.getByRole("region", { name: label + "（読み取り専用）", exact: true });
+  await map.locator(".concept-canvas.is-read-only .concept-node").first().waitFor();
+  assert.equal(await map.getByRole("button", { name: /保存|提出|編集|削除/ }).count(), 0);
+  assert.equal(await map.locator("input, textarea, [draggable=true]").count(), 0);
+  return map;
+}
+
+async function verifyCompletedMapAfterEnd(page: import("playwright").Page) {
+  const path = `**/api/sessions/${sid}/completed-maps/PRIOR`;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  let acknowledge!: () => void;
+  const captured = new Promise<void>((resolve) => { acknowledge = resolve; });
+  let settled = Promise.resolve();
+  await page.route(path, (route) => {
+    settled = (async () => {
+      const response = await route.fetch();
+      assert.ok(response.ok(), "the delayed map response was authorized before the run ended");
+      acknowledge();
+      await hold;
+      // Unmount may abort the original browser request before delivery.
+      await route.fulfill({ response }).catch(() => undefined);
+    })();
+    return settled;
+  }, { times: 1 });
+  try {
+    await page.getByRole("button", { name: "Scratch-Buildを開く", exact: true }).click();
+    await Promise.race([captured, settled.then(async () => {
+      await page.getByText("マップを読み込んでいます…", { exact: true }).waitFor();
+      return captured;
+    })]);
+    const ended = await page.request.post(`${base}/api/research/experiment-runs/${runId}/end`, {
+      headers: { Authorization: "Bearer " + process.env.RESEARCHER_API_TOKEN,
+        "Idempotency-Key": crypto.randomUUID() },
+      data: { confirmed: true },
+    });
+    assert.equal(ended.status(), 200);
+    await page.getByRole("heading", { name: "実施は終了しました", exact: true }).waitFor();
+  } finally {
+    release();
+    await settled;
+  }
+  assert.equal(await page.getByRole("region", { name: "提出済みマップ", exact: true }).count(), 0);
+  await page.reload();
+  await page.getByRole("heading", { name: "実施は終了しました", exact: true }).waitFor();
+  assert.equal(await page.locator(".concept-canvas").count(), 0);
+  console.log("Completed map browser: run end hides viewer and discards delayed response");
+}
+
 learnerFlow: try {
   const webUrl = vite.resolvedUrls!.network[0] ?? vite.resolvedUrls!.local[0];
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
@@ -1057,6 +1109,11 @@ learnerFlow: try {
     await page.getByRole("button", { name: "最終提出", exact: true }).click();
     await page.getByRole("button", { name: "次へ", exact: true }).click();
     await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
+    const completed = page.getByRole("region", { name: "提出済みマップ", exact: true });
+    await completed.getByText("Kit-Build：スキップしたため提出済みマップはありません", { exact: true }).waitFor();
+    assert.equal(await completed.getByRole("button", { name: "Kit-Buildを開く", exact: true }).count(), 0);
+    await openCompletedMap(page, "統合マップ");
+    await verifyCompletedMapAfterEnd(page);
     console.log("Rehearsal Kit-Build skip browser: PASS (reload, references, palette, integration submission)");
     break learnerFlow;
   }
@@ -1574,7 +1631,15 @@ learnerFlow: try {
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("button", { name: "次へ", exact: true }).click();
   await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
+  await openCompletedMap(page, "Scratch-Build");
+  await openCompletedMap(page, "Kit-Build");
+  const completedIntegration = await openCompletedMap(page, "統合マップ");
+  await completedIntegration.locator(`[data-connector-id="${importedLink.id}"]`).waitFor();
+  await page.reload();
+  const reopened = page.getByRole("region", { name: "統合マップ（読み取り専用）", exact: true });
+  await reopened.locator(`[data-connector-id="${importedLink.id}"]`).waitFor();
   await page.screenshot({ path: join(dir, "p08.png"), fullPage: true });
+  console.log("Completed map browser: three submitted maps and same-tab reload PASS");
   console.log(
     "Experiment learner browser: PASS (real waiting/claim/conflict/start, transport faults separately, P01–P08, offline submit guard, palette mouse/Undo, neutral flow, no survey/feedback during integration)",
   );
