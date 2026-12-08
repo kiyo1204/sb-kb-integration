@@ -3349,30 +3349,6 @@ function MapEditorShell({
     isLearner &&
     map.type === "INTEGRATION" &&
     integrationDeadlineLabel !== null;
-  // KB: avoid shifting the canvas between the two clicks of a double-click.
-  const kbLinkEditorTimerRef = useRef<number | null>(null);
-
-  function cancelPendingKbLinkEditor() {
-    if (kbLinkEditorTimerRef.current !== null) {
-      window.clearTimeout(kbLinkEditorTimerRef.current);
-      kbLinkEditorTimerRef.current = null;
-    }
-  }
-
-  useEffect(() => {
-    if ((readOnly || deadlineReached) && kbLinkEditorTimerRef.current !== null) {
-      window.clearTimeout(kbLinkEditorTimerRef.current);
-      kbLinkEditorTimerRef.current = null;
-    }
-  }, [readOnly, deadlineReached]);
-
-  useEffect(() => {
-    return () => {
-      if (kbLinkEditorTimerRef.current !== null) {
-        window.clearTimeout(kbLinkEditorTimerRef.current);
-      }
-    };
-  }, []);
   const [reconnectionDraft, setReconnectionDraft] = useState<ReconnectionDraft | null>(null);
   const [reconnectionNotice, setReconnectionNotice] = useState<string | null>(null);
   const reconnectionRef = useRef<ReconnectionDraft | null>(null);
@@ -3419,7 +3395,6 @@ function MapEditorShell({
       setReconnectionNotice("接続編集中のリンクを完成または取消してから、別の接続を編集してください。");
       return;
     }
-    cancelPendingKbLinkEditor();
     const draft: ReconnectionDraft = { id: link.id, mapId: map.id, original: { ...link }, originalPosition: { ...position }, context: captureObservationContext(map.sessionId ?? "", true),
       kind: "reconnect", kitLinkItemId: link.kitLinkItemId ?? null, label: link.label,
       position, sourceConceptId: null, targetConceptId: null, saving: false, error: null };
@@ -3551,14 +3526,14 @@ function MapEditorShell({
   }
 
   function openAddConcept() {
-    if (!canCreateConcept) return;
+    if (!canCreateConcept || drawerSaving) return;
     setConceptLabel("");
     setDrawerFeedback(null);
     setDrawer({ kind: "add-concept" });
   }
 
   function openAddLink() {
-    if (!canCreateLink || reconnectionRef.current) return;
+    if (!canCreateLink || drawerSaving || reconnectionRef.current) return;
     setLinkCreation(null);
     setLinkCreationFeedback(null);
     setLinkLabel("");
@@ -3588,33 +3563,19 @@ function MapEditorShell({
   }
 
   function openConceptEditor(concept: Concept) {
-    if (interactionLocked || (!canEditConceptStructure && !canReturnKitParts) || linkCreation) return;
+    if (interactionLocked || drawerSaving || (!canEditConceptStructure && !canReturnKitParts) || linkCreation) return;
     setConceptLabel(concept.label);
     setDrawerFeedback(null);
     setDrawer({ kind: "edit-concept", conceptId: concept.id });
   }
 
   function openLinkEditor(link: MapLink) {
-    if (interactionLocked || linkCreation) return;
+    if (interactionLocked || drawerSaving || linkCreation) return;
     if (reconnectionRef.current) return;
 
-    cancelPendingKbLinkEditor();
-
-    const showEditor = () => {
-      setLinkLabel(link.label);
-      setDrawerFeedback(null);
-      setDrawer({ kind: "edit-link", linkId: link.id });
-    };
-
-    if (map.type === "KB" && reconnectionAllowed) {
-      kbLinkEditorTimerRef.current = window.setTimeout(() => {
-        kbLinkEditorTimerRef.current = null;
-        showEditor();
-      }, 400);
-      return;
-    }
-
-    showEditor();
+    setLinkLabel(link.label);
+    setDrawerFeedback(null);
+    setDrawer({ kind: "edit-link", linkId: link.id });
   }
 
 
@@ -3660,7 +3621,7 @@ function MapEditorShell({
     setDrawerFeedback(null);
     try {
       await onSaveConceptLabel(activeConcept.id, label);
-      setDrawerFeedback({ type: "success", message: "概念名を保存しました。" });
+      setDrawer({ kind: "closed" });
     } catch (error) {
       setDrawerFeedback({
         type: "error",
@@ -3887,12 +3848,12 @@ function MapEditorShell({
             <div className="map-editor-tools" aria-label="マップ操作">
               <span>追加</span>
               {canCreateConcept && (
-                <button type="button" disabled={interactionLocked} onClick={openAddConcept}>
+                <button type="button" disabled={interactionLocked || drawerSaving} onClick={openAddConcept}>
                   ＋ 概念
                 </button>
               )}
               {canCreateLink && (
-                <button type="button" disabled={interactionLocked || validReconnection !== null} onClick={openAddLink}>
+                <button type="button" disabled={interactionLocked || drawerSaving || validReconnection !== null} onClick={openAddLink}>
                   ＋ リンク
                 </button>
               )}
@@ -4279,6 +4240,8 @@ function MapEditorShell({
             practiceLinkResults={visibleKitLinkResults}
             kitMismatchLabel="誤接続"
             onPracticeKitDraftsChange={map.type === "KB" ? setKitDrafts : undefined}
+            learnerConnectionGestures={reconnectionAllowed}
+            selectedMapConceptId={activeConcept?.id}
             reconnectionDraft={validReconnection}
             onReconnectionStart={reconnectionAllowed ? beginReconnection : undefined}
             onReconnectionUpdate={updateReconnection}
@@ -4725,7 +4688,6 @@ export function ConceptCanvas({
   participantJapaneseCopy = false,
   kitPaletteCopy = "parts",
   integrationKbReference,
-  kitConceptsOnly = false,
   readOnly,
   snapshotZoom,
   showZoomControls = false,
@@ -4748,7 +4710,8 @@ export function ConceptCanvas({
   onMapLinkSelect,
   reconnectionDraft = null,
   practiceReconnectionDraft = null, onPracticeKitDraftsChange,
-  enablePracticeReconnection = false,
+  learnerConnectionGestures = false,
+  selectedMapConceptId,
   onReconnectionStart,
   onReconnectionUpdate,
   onReconnectionCancel,
@@ -4778,7 +4741,6 @@ export function ConceptCanvas({
   /** Tutorial-only wording; keep production and legacy Map terminology unchanged. */
   kitPaletteCopy?: "parts" | "kits";
   integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
-  kitConceptsOnly?: boolean;
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
@@ -4826,7 +4788,8 @@ export function ConceptCanvas({
   reconnectionDraft?: ReconnectionDraft | null;
   practiceReconnectionDraft?: PracticeReconnectionDraft | null;
   onPracticeKitDraftsChange?: (drafts: readonly PracticeReconnectionConnector[]) => void;
-  enablePracticeReconnection?: boolean;
+  learnerConnectionGestures?: boolean;
+  selectedMapConceptId?: string;
   onReconnectionStart?: (link: MapLink, position: Point) => void;
   onReconnectionUpdate?: (connector: PracticeReconnectionConnector) => void | Promise<void>;
   onReconnectionCancel?: () => void;
@@ -5576,8 +5539,7 @@ export function ConceptCanvas({
     // Keep the occupied handle in place while only one end is attached.
     // When the other end is attached, the previously occupied end is the source.
     if (
-      enablePracticeReconnection &&
-      (connector.kind !== "reconnect" || practiceReconnectionDraft?.id === connector.id) &&
+      learnerConnectionGestures &&
       !connector.sourceConceptId && connector.targetConceptId &&
       connection.endpoint === "source"
     ) {
@@ -6261,14 +6223,14 @@ export function ConceptCanvas({
       window.clearTimeout(practiceLinkClickTimerRef.current);
       practiceLinkClickTimerRef.current = null;
     }
-    if (enablePracticeReconnection && practiceReconnectionDraft?.id === link.id) {
-      onReconnectionUpdate?.({ ...practiceReconnectionDraft, sourceConceptId: null, targetConceptId: null, error: null });
+    if (learnerConnectionGestures && activeReconnectionDraft?.id === link.id) {
+      onReconnectionUpdate?.({ ...activeReconnectionDraft, sourceConceptId: null, targetConceptId: null, error: null });
       return;
     }
     editConnection(link);
   }
   function handleLinkClick(link: MapLink) {
-    if (!enablePracticeReconnection) {
+    if (!learnerConnectionGestures) {
       selectLink(link);
       return;
     }
@@ -6328,7 +6290,7 @@ export function ConceptCanvas({
   ) {
     if (kind === "temporary") {
       const connector = temporaryConnectors.find((item) => item.id === id);
-      if (connector?.kind === "reconnect" && (mapType === "PRIOR" || practiceReconnectionDraft?.id === id)) {
+      if (connector?.kind === "reconnect" && (mapType === "PRIOR" || learnerConnectionGestures)) {
         onReconnectionUpdate?.({ ...connector, position });
         return;
       }
@@ -6362,7 +6324,7 @@ export function ConceptCanvas({
       event.button !== 0 ||
       (kind === "temporary" &&
         (temporaryConnectors.find((connector) => connector.id === id)?.saving ||
-          (temporaryConnectors.find((connector) => connector.id === id)?.kind === "reconnect" && mapType !== "PRIOR" && practiceReconnectionDraft?.id !== id)))
+          (temporaryConnectors.find((connector) => connector.id === id)?.kind === "reconnect" && mapType !== "PRIOR" && !learnerConnectionGestures)))
     ) {
       return;
     }
@@ -6529,7 +6491,7 @@ export function ConceptCanvas({
               {mapType !== "KB" && <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>}
               <h2>{mapType === "KB" ? "キット一覧" : kitDefinitionName}</h2>
             </div>
-            <p>{kitConceptsOnly ? "取り込む概念をマップへドラッグしてください。" : kitPaletteCopy === "kits" ? "キット一覧から概念またはリンクをマップへドラッグしてください。" : "概念またはリンク部品をマップへドラッグしてください。"}</p>
+            <p>{kitPaletteCopy === "kits" ? "キット一覧から概念またはリンクをマップへドラッグしてください。" : "概念またはリンク部品をマップへドラッグしてください。"}</p>
           </div>
           <label className="kit-palette-search">
             <span>{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}</span>
@@ -6537,7 +6499,7 @@ export function ConceptCanvas({
               type="search"
               value={kitPartQuery}
               onChange={(event) => setKitPartQuery(event.target.value)}
-              placeholder={kitConceptsOnly ? "概念名" : "概念名・関係語"}
+              placeholder="概念名・関係語"
               aria-label={kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}
             />
           </label>
@@ -6595,7 +6557,7 @@ export function ConceptCanvas({
                 )}
               </ul>
             </div>
-            {!kitConceptsOnly && <div className="kit-palette-links">
+            <div className="kit-palette-links">
               <h3>
                 リンクパレット ({visibleKitLinks.length}/{kitLinks.length})
               </h3>
@@ -6647,7 +6609,7 @@ export function ConceptCanvas({
                   </li>
                 )}
               </ul>
-            </div>}
+            </div>
           </div>
           {paletteFeedback && (
             <p
@@ -6920,7 +6882,7 @@ export function ConceptCanvas({
               );
             })}
             {temporaryConnectors.map((connector) => {
-              const directionPending = enablePracticeReconnection &&
+              const directionPending = learnerConnectionGestures &&
                 (!connector.sourceConceptId || !connector.targetConceptId);
               const source = temporaryEndpoint(
                 connector.sourceConceptId,
@@ -7004,7 +6966,7 @@ export function ConceptCanvas({
                   };
                   return `M ${from.x} ${from.y} L ${middle.x} ${middle.y} L ${to.x} ${to.y}`;
                 })()}
-                markerMid={enablePracticeReconnection && connectionPreview.kind === "temporary"
+                markerMid={learnerConnectionGestures && connectionPreview.kind === "temporary"
                   ? undefined : `url(#${arrowMarkerId}-normal)`}
                 aria-hidden="true"
               />
@@ -7140,7 +7102,7 @@ export function ConceptCanvas({
                   )
                 }
                 onDoubleClick={(event) => {
-                  if (!enablePracticeReconnection || connector.kind !== "reconnect") return;
+                  if (!learnerConnectionGestures || connector.kind !== "reconnect") return;
                   event.preventDefault();
                   event.stopPropagation();
                   onReconnectionUpdate?.({ ...connector, sourceConceptId: null, targetConceptId: null, error: null });
@@ -7204,7 +7166,7 @@ export function ConceptCanvas({
 
             return (
               <article
-                className={`concept-node${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
+                className={`concept-node${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
                 key={concept.id}
                 role="listitem"
                 tabIndex={canOpenConceptDrawer ? 0 : undefined}

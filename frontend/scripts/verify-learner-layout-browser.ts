@@ -492,6 +492,8 @@ try {
           ),
           `${screen} at ${width}: toolbar link clipped`,
         );
+        assert.ok(metrics.buttons.filter((button) => button.visible).every((button) => button.height >= 44),
+          `${screen} at ${width}: learner toolbar buttons must have a 44px target`);
         assert.ok(
           metrics.saveStatus?.visible,
           `${screen} at ${width}: save state must be visible`,

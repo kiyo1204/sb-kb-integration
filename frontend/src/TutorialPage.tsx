@@ -313,6 +313,7 @@ function SbPracticeCanvas({
     if (allTasksComplete && (status === "ready" || status === "disabled")) onComplete("PRIOR");
   }, [allTasksComplete, onComplete, status]);
 
+  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
   const activeConcept = drawer.kind === "edit-concept"
     ? concepts.find((concept) => concept.id === drawer.conceptId)
     : undefined;
@@ -613,7 +614,9 @@ function SbPracticeCanvas({
                 setEditLabel(link.label);
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
-              enablePracticeReconnection
+              learnerConnectionGestures
+              selectedMapConceptId={activeConcept?.id}
+              fitRef={canvasTools}
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
               onReconnectionUpdate={handleReconnectionUpdate}
@@ -636,6 +639,7 @@ function SbPracticeCanvas({
               links={links}
               addConcept={addConcept}
               startLinkCreation={startLinkCreation}
+              editConnection={() => { if (activeLink) canvasTools.current?.editConnection?.(activeLink); }}
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
             />
@@ -1103,7 +1107,7 @@ function KitPracticeCanvas({
                   if (current.placedConcepts.length === 3 && nextLinks.length === 2) completed.add("kit.place");
                   return { ...current, placedLinks: nextLinks, completedTasks: [...completed] as KitPracticeProgress["completedTasks"] };
                 });
-                if (!saved) return;
+                if (!saved) throw new Error("リンクの配置を保存できませんでした。");
                 invalidateResult();
                 return linkId;
               }}
@@ -1137,7 +1141,8 @@ function KitPracticeCanvas({
                 setSelectedLinkId(null);
                 setReturnError(null);
               }}
-              enablePracticeReconnection
+              learnerConnectionGestures
+              selectedMapConceptId={selectedConcept?.id}
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
               onReconnectionUpdate={handleReconnectionUpdate}
@@ -1146,25 +1151,30 @@ function KitPracticeCanvas({
           </div>
           {selectedConcept && (
             <aside className="map-editor-drawer" aria-label="概念の操作">
-              <p>選択中の概念：<strong>{selectedConcept.label}</strong></p>
-              <button type="button" onClick={() => {
-                const conceptId = selectedConcept.id;
-                if (links.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId) ||
-                    kitDrafts.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)) {
-                  setReturnError("この概念に接続しているリンクを先にパレットに戻してください。");
-                  return;
-                }
-                if (update((current) => ({
-                  ...current,
-                  placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
-                  lastResult: null,
-                }))) {
-                  invalidateResult();
-                  setSelectedConceptId(null);
-                }
-              }}>パレットに戻す</button>
-              <button type="button" onClick={() => setSelectedConceptId(null)}>閉じる</button>
-              {returnError && <p role="alert">{returnError}</p>}
+              <div className="map-editor-drawer-heading">
+                <h2>概念を編集</h2>
+                <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedConceptId(null)}>×</button>
+              </div>
+              <div className="map-editor-drawer-form">
+                <p>選択中の概念：<strong>{selectedConcept.label}</strong></p>
+                <button type="button" onClick={() => {
+                  const conceptId = selectedConcept.id;
+                  if (links.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId) ||
+                      kitDrafts.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)) {
+                    setReturnError("この概念に接続しているリンクを先にパレットに戻してください。");
+                    return;
+                  }
+                  if (update((current) => ({
+                    ...current,
+                    placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
+                    lastResult: null,
+                  }))) {
+                    invalidateResult();
+                    setSelectedConceptId(null);
+                  }
+                }}>パレットに戻す</button>
+                {returnError && <p role="alert">{returnError}</p>}
+              </div>
             </aside>
           )}
           {selectedLink && (
@@ -1174,18 +1184,20 @@ function KitPracticeCanvas({
                 <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedLinkId(null)}>×</button>
               </div>
               <div className="map-editor-drawer-form">
-                <button type="button" onClick={() => {
-                  if (update((current) => ({
-                    ...current,
-                    placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
-                    lastResult: null,
-                  }))) {
-                    invalidateResult();
-                    setSelectedLinkId(null);
-                  }
-                }}>パレットに戻す</button>
-                <p className="link-label-fixed">キット由来のリンク名称：<strong>{selectedLink.label}</strong></p>
                 <button type="button" onClick={() => canvasTools.current?.editConnection?.(selectedLink)}>接続を編集</button>
+                <p className="link-label-fixed">キット由来のリンク名称：<strong>{selectedLink.label}</strong></p>
+                <div className="map-editor-drawer-actions">
+                  <button type="button" className="is-danger" onClick={() => {
+                    if (update((current) => ({
+                      ...current,
+                      placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
+                      lastResult: null,
+                    }))) {
+                      invalidateResult();
+                      setSelectedLinkId(null);
+                    }
+                  }}>パレットに戻す</button>
+                </div>
               </div>
             </aside>
           )}

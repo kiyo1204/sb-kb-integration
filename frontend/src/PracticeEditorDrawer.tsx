@@ -3,7 +3,7 @@ import type { PracticeConcept, PracticeLink } from "./practice-progress";
 
 export default function PracticeEditorDrawer({
   drawer, close, conceptLabel, setConceptLabel, linkLabel, setLinkLabel, editLabel, setEditLabel,
-  activeConcept, activeLink, links, addConcept, startLinkCreation, saveSelection, deleteSelection,
+  activeConcept, activeLink, links, addConcept, startLinkCreation, editConnection, saveSelection, deleteSelection,
 }: {
   drawer: { kind: "add-concept" | "add-link" | "edit-concept" | "edit-link" };
   close: () => void;
@@ -18,6 +18,7 @@ export default function PracticeEditorDrawer({
   links: PracticeLink[];
   addConcept: (event: FormEvent) => void;
   startLinkCreation: (event: FormEvent) => void;
+  editConnection: () => void;
   saveSelection: (event: FormEvent) => void;
   deleteSelection: () => void;
 }) {
@@ -114,17 +115,24 @@ export default function PracticeEditorDrawer({
               <p className="map-editor-drawer-hint">
                 選択中のリンク：<strong>{activeLink.label}</strong>
               </p>
-              <label htmlFor={fieldId}>リンクラベル</label>
-              <input
-                id={fieldId}
-                type="text"
-                autoComplete="off"
-                value={editLabel}
-                onChange={(event) => setEditLabel(event.target.value)}
-                required
-              />
+              <button type="button" className="is-secondary" onClick={editConnection}>接続を編集</button>
+              {activeLink.kitLinkItemId ? (
+                <p className="link-label-fixed">キット由来のリンク名称：<strong>{activeLink.label}</strong></p>
+              ) : (
+                <>
+                  <label htmlFor={fieldId}>リンクラベル</label>
+                  <input
+                    id={fieldId}
+                    type="text"
+                    autoComplete="off"
+                    value={editLabel}
+                    onChange={(event) => setEditLabel(event.target.value)}
+                    required
+                  />
+                </>
+              )}
               <p className="map-editor-drawer-hint">
-                接続元・接続先はCanvas上のLink handleをドラッグして変更できます。
+                接続を編集すると、マップ上の丸をドラッグして両端をつなぎ直せます。
               </p>
             </>
           ) : null}
@@ -132,9 +140,9 @@ export default function PracticeEditorDrawer({
             <button type="button" className="is-danger" onClick={deleteSelection}>
               {drawer.kind === "edit-concept" ? "削除" : "Linkを削除"}
             </button>
-            <button type="submit" disabled={!editLabel.trim()}>
-              保存
-            </button>
+            {!activeLink?.kitLinkItemId && (
+              <button type="submit" disabled={!editLabel.trim()}>保存</button>
+            )}
           </div>
         </form>
       )}

@@ -1326,6 +1326,26 @@ learnerVerification: try {
       } catch { console.log("scroll-coordinate-db diagnostic unavailable; browser exit retained"); }
     }
     assert.equal(browserExit, 0, "learner browser");
+    const importedRelations = await pool.query(
+      `SELECT link.id, provenance.relation_type, EXISTS (
+         SELECT 1 FROM kit_link_items item
+         JOIN links kit_source ON kit_source.id = item.source_link_id
+         WHERE item.kit_definition_id = map.kit_definition_id
+           AND item.source_link_id = provenance.source_link_id
+           AND kit_source.label = link.label
+       ) AS source_matches_kit
+       FROM maps map
+       JOIN session_stages stage ON stage.id = map.session_stage_id
+       JOIN links link ON link.map_id = map.id
+       JOIN link_provenance provenance ON provenance.target_link_id = link.id
+       WHERE stage.session_id = $1 AND map.type = 'INTEGRATION' AND map.status = 'SUBMITTED'
+         AND provenance.relation_type = 'IMPORTED_FROM'`,
+      [bp.sessionId],
+    );
+    assert.equal(importedRelations.rowCount, 1, "the participant's submitted map retains one kit relation");
+    assert.equal(importedRelations.rows[0].relation_type, "IMPORTED_FROM");
+    assert.equal(importedRelations.rows[0].source_matches_kit, true);
+    console.log("PASS integration kit relation provenance in the submitted map");
 
     // This exact text was entered into local rehearsal Map/Link controls.
     // The real browser continues into normal learning afterwards; only this

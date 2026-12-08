@@ -142,9 +142,11 @@ try {
     assert.ok(h);
     await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
     await page.mouse.down();
-    await page
-      .locator(".connection-preview-path[marker-mid]")
-      .waitFor({ state: "attached" });
+    const preview = editorCanvas.locator(".connection-preview-path:not(.connection-handle-guide)");
+    await preview.waitFor({ state: "attached" });
+    if (await handle.evaluate((element) => !!element.closest(".is-temporary, .is-reconnecting"))) {
+      assert.equal(await preview.getAttribute("marker-mid"), null, "a draft does not show a direction while dragging");
+    }
     await target.scrollIntoViewIfNeeded();
     const t = await target.boundingBox();
     assert.ok(t);
@@ -310,8 +312,25 @@ try {
     (r) => r.request().method() === "POST" && r.url().endsWith("/concepts"),
   );
   await page.getByRole("button", { name: "概念を追加", exact: true }).click();
-  assert.equal((await nodeResponse).status(), 201);
+  const createdNode = await nodeResponse;
+  assert.equal(createdNode.status(), 201);
+  const { id: newConceptId } = await createdNode.json();
   await page.locator(".map-editor-drawer-form").waitFor({ state: "hidden" });
+  const addedNode = editorCanvas.locator(`[data-concept-id="${newConceptId}"]`);
+  await addedNode.press("Enter");
+  const nodeDrawer = page.getByRole("complementary", { name: "マップ編集" });
+  const nodeName = nodeDrawer.getByLabel("概念名", { exact: true });
+  const newNodeLabel = `MOCK changed node ${newConceptId.slice(0, 8)}`;
+  await nodeName.fill(newNodeLabel);
+  await page.route(`**/api/concepts/${newConceptId}/label`, (route) =>
+    route.fulfill({ status: 500, json: { message: "テスト用の保存失敗" } }),
+  { times: 1 });
+  await nodeDrawer.getByRole("button", { name: "保存", exact: true }).click();
+  await nodeDrawer.getByRole("alert").filter({ hasText: "テスト用の保存失敗" }).waitFor();
+  assert.equal(await nodeName.inputValue(), newNodeLabel);
+  await nodeDrawer.getByRole("button", { name: "保存", exact: true }).click();
+  await nodeDrawer.waitFor({ state: "hidden" });
+  await addedNode.getByRole("heading", { name: newNodeLabel, exact: true }).waitFor();
   assert.deepEqual(
     await snapshot(),
     savedBeforeNode,

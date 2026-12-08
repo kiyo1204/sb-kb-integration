@@ -1810,3 +1810,63 @@ span.kit-practice-feedback.is-mismatch::before {
 .is-map-editor-canvas .canvas-feedback.is-error {
   color: var(--map-error);
 }
+
+/* Controls shared by the practice and participant editors. */
+.map-editor-page.is-learner {
+  --learner-control-border: #75857b;
+  --learner-secondary-bg: #f5f8f5;
+  --learner-disabled-bg: #e9eeea;
+  --learner-disabled-ink: #56645b;
+  font-size: 1rem;
+}
+
+.map-editor-page.is-learner.has-integration-deadline .map-editor-operation-hint {
+  line-height: 1.6;
+  min-height: 3.2em;
+}
+
+.map-editor-page.is-learner :is(.map-editor-drawer-hint, .kit-palette p, .kit-palette-part small, .tutorial-task-result) {
+  color: #46574c;
+  font-size: 0.9375rem;
+}
+
+.map-editor-page.is-learner :is(.map-editor-tools, .map-editor-drawer-actions, .map-editor-history-actions, .concept-canvas-view-controls, .tutorial-practice-submit) button,
+.map-editor-page.is-learner :is(.map-editor-submit-button, .map-editor-drawer-form > button, .kit-palette-part, .kit-feedback-check-button) {
+  min-height: 44px;
+  font-size: 0.9375rem;
+}
+
+.map-editor-page.is-learner :is(.map-editor-tools button, .map-editor-history-actions button, .map-editor-drawer button.is-secondary) {
+  border-color: var(--learner-control-border);
+  background: var(--learner-secondary-bg);
+  color: var(--ink);
+}
+
+.map-editor-page.is-learner :is(.map-editor-submit-button, .map-editor-drawer-actions button[type="submit"], .tutorial-practice-submit button):enabled {
+  background: var(--accent-hover);
+  color: #fff;
+}
+
+.map-editor-page.is-learner :is(.map-editor-tools, .map-editor-drawer, .map-editor-history-actions, .concept-canvas-view-controls, .tutorial-practice-submit) button:disabled,
+.map-editor-page.is-learner :is(.map-editor-submit-button, .kit-palette-part, .kit-feedback-check-button):disabled {
+  border-color: #a5b1a8;
+  background: var(--learner-disabled-bg);
+  color: var(--learner-disabled-ink);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.map-editor-page.is-learner .concept-canvas:not(.is-read-only) .concept-node {
+  border: 3px solid #65778b;
+}
+
+.map-editor-page.is-learner .concept-canvas:not(.is-read-only) .concept-node.is-editing {
+  border-color: var(--map-selected);
+  background: var(--map-selected-background);
+  box-shadow: 0 0 0 2px var(--map-selected-ring);
+}
+
+.map-editor-page.is-learner .concept-canvas:not(.is-read-only) .concept-node.is-connection-target {
+  outline: 3px dashed var(--map-draft);
+  outline-offset: 2px;
+}

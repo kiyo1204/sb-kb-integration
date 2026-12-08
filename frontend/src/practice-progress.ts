@@ -15,6 +15,7 @@ export type PracticeConcept = {
 };
 
 export type PracticeLink = {
+  kitLinkItemId?: string;
   id: string;
   mapId: string;
   sourceConceptId: string;
@@ -331,10 +332,18 @@ function isEditableIntegrationProgress(value: Record<string, unknown>): boolean 
       Object.hasOwn(item, "isMergeResult") || Object.hasOwn(item, "mergedSourceIds")) return false;
   }
   const linkIds = new Set<string>();
+  const importedLinkItems = new Set<string>();
   for (const link of value.links) {
-    if (!isPracticeLink(link, practiceIntegrationMapId) || linkIds.has(link.id) ||
-      !ids.has(link.sourceConceptId) || !ids.has(link.targetConceptId)) return false;
-    linkIds.add(link.id);
+    if (!isRecord(link)) return false;
+    const { kitLinkItemId, ...base } = link;
+    if (!isPracticeLink(base, practiceIntegrationMapId) || linkIds.has(base.id) ||
+        !ids.has(base.sourceConceptId) || !ids.has(base.targetConceptId)) return false;
+    if (Object.hasOwn(link, "kitLinkItemId")) {
+      if (typeof kitLinkItemId !== "string" || linkItems.get(kitLinkItemId) !== base.label ||
+          importedLinkItems.has(kitLinkItemId)) return false;
+      importedLinkItems.add(kitLinkItemId);
+    }
+    linkIds.add(base.id);
   }
   const draft = value.linkCreation;
   if (draft !== null && (!isRecord(draft) || !hasKeys(draft, ["id", "label"]) ||

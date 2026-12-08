@@ -415,7 +415,7 @@ try {
       assert.equal(await page.locator(".is-reconnecting").count(),0);assert.equal(await page.locator(".map-editor-drawer").count(),0);
     }
     assert.equal(positionWrites,2);assert.equal(map.links[0].labelPositionX,450);
-    // No timer advancement is allowed between a click and selection/panel visibility.
+    // The shared click delay leaves time to double-click without opening the drawer first.
     const label = page.locator(root + " .link-connector-label");
     await label.scrollIntoViewIfNeeded();
     const beforeClick = await label.boundingBox();
@@ -423,6 +423,9 @@ try {
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 1000));
     await label.click();
+    assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+    await page.clock.runFor(300);
+    await page.locator(root + ".is-selected").waitFor();
     assert.equal(await page.locator(root + ".is-selected").count(), 1);
     assert.equal(
       await page
