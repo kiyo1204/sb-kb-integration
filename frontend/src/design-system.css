@@ -1870,3 +1870,166 @@ span.kit-practice-feedback.is-mismatch::before {
   outline: 3px dashed var(--map-draft);
   outline-offset: 2px;
 }
+
+/* Shared learner editor, including the rehearsal workspace. */
+.map-editor-page.is-learner,
+.tutorial-practice-panel {
+  font-family: "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  font-size: 16px;
+}
+
+.map-editor-page.is-learner .map-editor-title h1,
+.tutorial-practice-panel #tutorial-practice-heading {
+  font-size: 24px;
+}
+
+.map-editor-page.is-learner :is(.kit-palette-heading h2, .integration-materials h2, .map-editor-drawer h2),
+.tutorial-practice-panel .tutorial-task-progress h3 {
+  font-size: 17px;
+}
+
+.tutorial-practice-panel .tutorial-task-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 15px;
+}
+
+.tutorial-practice-panel .tutorial-task-progress :is(h3, p, ol) {
+  margin-block: 0;
+}
+
+.tutorial-practice-panel .tutorial-task-progress ol {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0 16px;
+}
+
+.is-map-editor-canvas .concept-edge-path.kit-practice-feedback {
+  stroke-width: 4;
+}
+
+.is-map-editor-canvas .concept-edge-path.kit-practice-feedback.is-selected {
+  stroke-width: 5;
+}
+
+.canvas-palette-slot,
+.canvas-palette-slot > .integration-materials-content {
+  display: contents;
+}
+
+.concept-canvas-section.has-integration-sources {
+  display: grid;
+  grid-template-columns: clamp(250px, 25%, 350px) minmax(0, 1fr);
+  gap: 8px 16px;
+}
+
+.has-integration-sources > :not(.integration-materials) {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.has-integration-sources > .integration-materials {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  align-self: start;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.integration-materials-heading,
+.integration-source-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.integration-materials-heading {
+  justify-content: space-between;
+}
+
+.integration-materials-heading h2 {
+  margin: 0;
+}
+
+.integration-source-tabs {
+  margin-block: 8px;
+}
+
+.integration-source-tabs button {
+  flex: 1;
+  min-height: 44px;
+  white-space: normal;
+}
+
+.integration-source-tabs button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+}
+
+.integration-materials .integration-materials-toggle {
+  display: none;
+}
+
+.integration-materials .integration-reference-maps {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.integration-materials .integration-reference-maps .map-study-preview .concept-canvas-viewport {
+  height: 112px;
+  max-height: 112px;
+}
+
+.is-experiment .integration-materials .kit-palette {
+  max-height: min(46vh, 390px);
+  overflow: auto;
+  margin: 0;
+}
+
+.is-experiment .integration-materials .kit-palette-groups {
+  grid-template-rows: auto;
+}
+
+.is-experiment .integration-materials .kit-palette-groups > div {
+  display: grid;
+  height: auto;
+  gap: 4px;
+}
+
+.is-experiment .integration-materials .kit-palette-list {
+  flex-wrap: wrap;
+  max-height: none;
+}
+
+.is-experiment .integration-materials .kit-palette-list li {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+@media (max-width: 720px) {
+  .concept-canvas-section.has-integration-sources {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .has-integration-sources > :not(.integration-materials) {
+    grid-column: 1;
+  }
+
+  .has-integration-sources > .integration-materials {
+    grid-row: auto;
+  }
+
+  .integration-materials .integration-materials-toggle {
+    display: inline-flex;
+  }
+
+  .integration-materials > .integration-materials-content[data-open="false"] {
+    display: none;
+  }
+}

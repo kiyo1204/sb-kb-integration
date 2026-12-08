@@ -1104,7 +1104,7 @@ learnerFlow: try {
       .locator(".concept-node").first().waitFor();
     await page.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
     await verifyManualIntegrationAfterDeadline(page);
-    await page.getByRole("button", { name: "キット一覧に戻る", exact: true }).click();
+    await page.getByRole("button", { name: "キット一覧", exact: true }).click();
     await page.locator(".kit-palette").waitFor();
     await page.getByRole("button", { name: "最終提出", exact: true }).click();
     await page.getByRole("button", { name: "次へ", exact: true }).click();
@@ -1551,9 +1551,9 @@ learnerFlow: try {
   const leftReference = await sbReference.boundingBox();
   const rightReference = await kbReference.boundingBox();
   assert.ok(leftReference && rightReference);
-  assert.ok(leftReference.x + leftReference.width <= rightReference.x);
-  assert.ok(Math.abs(leftReference.y - rightReference.y) < 2);
+  assert.ok(leftReference.y + leftReference.height <= rightReference.y);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "資料を開く" }).click();
   await assertReferenceMapFits(sbReference, "stacked production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "stacked production Kit-Build reference at 100%");
   // Read both bounds in the same frame while resize and scroll anchoring settle.
@@ -1573,15 +1573,15 @@ learnerFlow: try {
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
   ), kbConceptIds);
   assert.equal(await page.locator(".kit-palette").count(), 0);
-  await page.getByRole("button", { name: "キット一覧に戻る" }).click();
+  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await page.locator(".kit-palette").waitFor();
   await page.route(`**/api/sessions/${sid}/integration-prior-reference`, (route) =>
     route.fulfill({ status: 500, json: { error: "test_only_failure" } }),
   );
-  await page.getByRole("button", { name: "Kit-Buildマップを参照", exact: true }).click();
+  await page.getByRole("button", { name: "参照マップ", exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "Scratch-Buildマップを取得できませんでした。" }).waitFor();
   await kbReference.locator(".concept-node").first().waitFor();
-  await page.getByRole("button", { name: "キット一覧に戻る" }).click();
+  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await page.locator(".kit-palette").waitFor();
   const integrationEditor = page.locator(".is-map-editor-canvas .concept-canvas");
   const relationPart = page.locator(".kit-palette-part.is-link:not(:disabled)").first();

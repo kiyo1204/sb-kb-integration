@@ -58,7 +58,7 @@ try {
       process.env.LEARNER_LAYOUT_SCREEN === screen,
   );
   for (const width of [1366, 1440, 390]) {
-    const screensAtWidth = width === 390 ? (["kb"] as const) : screens;
+    const screensAtWidth = width === 390 ? (["prior", "kb", "integration"] as const) : screens;
     for (const screen of screensAtWidth) {
       const context = await activeBrowser.newContext({
         viewport: { width, height: 768 },
@@ -298,7 +298,32 @@ try {
           "Scratch-Build and Kit-Build hide the redundant operation paragraph; integration retains guidance",
         );
       }
-      // The 390px addition targets KB palette scrolling; keep delivery reflow assertions on the existing desktop widths.
+      if (screen === "integration") {
+        const materials = page.getByRole("region", { name: "統合に使う資料" });
+        const tabs = materials.getByRole("group", { name: "表示する資料" });
+        const canvas = page.locator(".has-integration-sources > .concept-canvas-viewport");
+        if (width === 390) {
+          assert.equal(await tabs.isVisible(), false);
+          const open = materials.getByRole("button", { name: "資料を開く" });
+          await open.focus();
+          await open.press("Enter");
+          await tabs.waitFor();
+        } else {
+          const materialBounds = await materials.boundingBox();
+          const canvasBounds = await canvas.boundingBox();
+          assert.ok(materialBounds && canvasBounds && materialBounds.x + materialBounds.width <= canvasBounds.x);
+          assert.ok(canvasBounds.width > materialBounds.width);
+        }
+        const kit = tabs.getByRole("button", { name: "キット一覧", exact: true });
+        await kit.focus();
+        await kit.press("Space");
+        assert.equal(await kit.getAttribute("aria-pressed"), "true");
+        if (width === 390) {
+          await materials.getByRole("button", { name: "資料を閉じる" }).click();
+          assert.equal(await tabs.isVisible(), false);
+        }
+      }
+      // Delivery status reflow is measured at desktop widths.
       if (screen !== "lesson" && width !== 390) {
         // Synthetic outbox only: control the actual delivery component without
         // changing the production sender, acknowledgements, or log definitions.

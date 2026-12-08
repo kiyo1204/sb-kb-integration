@@ -1,3 +1,4 @@
+import { LearnerMapActions, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { readKitLinkResults } from "./kit-link-results";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -486,7 +487,7 @@ function SbPracticeCanvas({
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
 
       <div className="map-editor-page is-experiment is-prior is-learner tutorial-map-editor">
-        <div className="map-editor-header-actions">
+        <LearnerMapActions>
           <div className="map-editor-tools" aria-label="マップ操作">
             <span>追加</span>
             <button
@@ -510,25 +511,13 @@ function SbPracticeCanvas({
               ＋ リンク
             </button>
           </div>
-        </div>
+        </LearnerMapActions>
 
-        <section className="tutorial-task-progress" aria-label="操作練習の課題">
-          <h3>練習する操作</h3>
-          <p role="status">
-            {tasks.filter((task) => achievements.has(task.key)).length} / {tasks.length} 件達成
-          </p>
-          <ol>
-            {tasks.map((task) => (
-              <li key={task.key}>
-                <span aria-hidden="true">{achievements.has(task.key) ? "✓" : "○"}</span>{" "}
-                {task.label}
-                <span className="tutorial-task-result">
-                  {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <PracticeTaskProgress tasks={tasks.map((task) => ({
+          ...task,
+          achieved: achievements.has(task.key),
+          completed: completedTasks.includes(task.key),
+        }))} />
 
         {linkCreation && (
           <div className="map-editor-link-creation-status" role="status">
@@ -752,9 +741,6 @@ function KitPracticeCanvas({
       ? progress.lastResult.result
       : null
   );
-  const completedCount = photosynthesisPracticeTasks.filter((task) =>
-    achievements.has(task.key),
-  ).length;
 
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
     if (reconnectionDraft) return;
@@ -938,14 +924,13 @@ function KitPracticeCanvas({
     <>
       <h2 id="tutorial-practice-heading">Kit-Buildの練習</h2>
       <p className="tutorial-practice-description">
-        光合成キットの部品を配置し、一致状況を確認します。不一致の結果を見てリンクの向きを修正し、もう一度判定してください。配置位置は判定に含まれません。
+        光合成キットの部品を配置し、一致状況を確認します。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
 
       <div className="map-editor-page is-experiment is-kb is-learner tutorial-map-editor">
-        <div className="map-editor-header-actions">
+        <LearnerMapActions>
           <section className="kit-feedback-actions" aria-label="キットの一致確認">
-            <p>配置した部品の一致状況を確認できます。判定はこの練習用キットに対して行います。</p>
             <KitBuildFeedbackCheckButton
               disabled={checking || storageBlocked || Boolean(reconnectionDraft?.saving)}
               loading={checking}
@@ -958,24 +943,12 @@ function KitPracticeCanvas({
               setFeedbackHidden(true);
             }}>フィードバックを消す</button>}
           </section>
-        </div>
-        <section className="tutorial-task-progress" aria-label="操作練習の課題">
-          <h3>練習する操作</h3>
-          <p role="status">{completedCount} / {photosynthesisPracticeTasks.length} 件達成</p>
-          <ol>
-            {photosynthesisPracticeTasks.map((task) => (
-              <li key={task.key}>
-                <span aria-hidden="true">
-                  {achievements.has(task.key) ? "✓" : "○"}
-                </span>{" "}
-                {task.label}
-                <span className="tutorial-task-result">
-                  {completedTasks.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
+        </LearnerMapActions>
+        <PracticeTaskProgress tasks={photosynthesisPracticeTasks.map((task) => ({
+          ...task,
+          achieved: achievements.has(task.key),
+          completed: completedTasks.includes(task.key),
+        }))} />
         {checking && <p role="status">練習用キットを確認しています…</p>}
         {error && <p role="alert">{error}</p>}
         {result && (
@@ -990,7 +963,6 @@ function KitPracticeCanvas({
           </div>
         )}
 
-        <p className="map-editor-operation-hint">キットから部品をキャンバスにドラッグして配置します。</p>
         {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
         {visibleFeedback && (
           <section aria-label="接続のヒント" aria-live="polite">

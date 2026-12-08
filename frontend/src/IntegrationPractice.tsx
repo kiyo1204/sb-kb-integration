@@ -1,3 +1,4 @@
+import { LearnerMapActions, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
@@ -111,7 +112,6 @@ export default function IntegrationPractice({
         ? "練習の変更を保存できませんでした。表示と達成状況は保存前のままです。保存領域を確認してもう一度操作してください。"
         : null;
   const displayLabelsByConceptId = buildDuplicateConceptDisplayLabels(concepts);
-  const completedCount = tasks.filter((task) => achievements.has(task.key)).length;
   useEffect(() => {
     if (isPracticeStepComplete("INTEGRATION", progress) && (status === "ready" || status === "disabled")) onComplete("INTEGRATION");
   }, [onComplete, progress, status]);
@@ -332,7 +332,7 @@ export default function IntegrationPractice({
       ) : null}
 
       <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
-        <div className="map-editor-header-actions">
+        <LearnerMapActions>
           <div className="map-editor-tools" aria-label="マップ操作">
             <span>追加</span>
             <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
@@ -340,24 +340,12 @@ export default function IntegrationPractice({
             <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
               onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
           </div>
-        </div>
-        <section className="tutorial-task-progress" aria-label="操作練習の課題">
-          <h3>練習する操作</h3>
-          <p role="status">{completedCount} / {tasks.length} 件達成</p>
-          <ol>
-            {tasks.map((task) => (
-              <li key={task.key}>
-                <span aria-hidden="true">
-                  {achievements.has(task.key) ? "✓" : "○"}
-                </span>{" "}
-                {task.label}
-                <span className="tutorial-task-result">
-                  {completed.includes(task.key) ? "完了" : achievements.has(task.key) ? "以前に達成" : "未完了"}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
+        </LearnerMapActions>
+        <PracticeTaskProgress tasks={tasks.map((task) => ({
+          ...task,
+          achieved: achievements.has(task.key),
+          completed: completed.includes(task.key),
+        }))} />
         {!merged && !submitted && !sbPhotosynthesis && (
           <div>
             <p>Scratch-Build由来の「光合成」がありません。</p>
@@ -396,7 +384,6 @@ export default function IntegrationPractice({
             <button type="button" onClick={() => editMap((current) => ({ ...current, linkCreation: null }))}>キャンセル</button>
           </div>
         )}
-        <p className="map-editor-operation-hint">キットから概念をキャンバスにドラッグして取り込みます。</p>
         <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${drawer.kind === "edit-link" ? " is-integration-link-selection" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
