@@ -470,6 +470,34 @@ async function assertIntegrationTimerHidden(page: Page) {
   assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
 }
 
+async function assertPracticeWireframe(panel: Locator, title: string, toolbarAction?: string) {
+  const heading = panel.locator(".tutorial-map-heading");
+  const toolbar = panel.locator(".map-editor-header-actions");
+  const tasks = panel.locator(".tutorial-task-progress");
+  assert.equal(await heading.locator("h1").innerText(), title);
+  const layout = await panel.evaluate((element) => {
+    const [heading, toolbar, tasks, workspace] = [
+      ".tutorial-map-heading",
+      ".map-editor-header-actions",
+      ".tutorial-task-progress",
+      ".map-editor-workspace",
+    ].map((selector) => {
+      const part = element.querySelector(selector)!;
+      const { top, bottom, width } = part.getBoundingClientRect();
+      return { top, bottom, width, background: getComputedStyle(part).backgroundColor };
+    });
+    return { heading, toolbar, tasks, workspace, width: element.getBoundingClientRect().width };
+  });
+  assert.equal(layout.heading.background, "rgb(33, 75, 59)");
+  assert.equal(layout.tasks.background, "rgb(233, 241, 234)");
+  assert.equal(layout.heading.width, layout.width, "the green heading spans the practice screen");
+  assert.equal(layout.toolbar.width, layout.width, "the toolbar spans the practice screen");
+  assert.equal(layout.toolbar.top, layout.heading.bottom, "the toolbar sits directly below the heading");
+  assert.ok(layout.tasks.top >= layout.toolbar.bottom && layout.tasks.bottom <= layout.workspace.top);
+  assert.ok(await tasks.isVisible());
+  if (toolbarAction) await toolbar.getByRole("button", { name: toolbarAction, exact: true }).waitFor();
+}
+
 async function captureBeforeAfter(
   page: Page,
   name: string,
@@ -1216,11 +1244,7 @@ try {
     let practiceRequestIndex = tutorialApiRequests.length;
     let tutorialClaimsBeforePractice = tutorialClaimSecrets.length;
     const activeTutorialPanel = tutorialPage.locator(".tutorial-practice-panel:not([hidden])");
-    assert.equal(
-      await tutorialPage.locator(".tutorial-practice-note").innerText(),
-      "Scratch-Build → Kit-Build → 統合マップの順で、各段階のすべての操作を完了すると次へ進めます。完了した段階へはいつでも戻り、練習内容を続けて確認できます。",
-      "practice introduction uses the shorter rehearsal-approved wording",
-    );
+    assert.equal(await activeTutorialPanel.locator(".tutorial-map-heading p").count(), 0);
     if (!inlineP02) assert.deepEqual(tutorialApiRequests, [], "standalone tutorial makes no request before KB assessment");
     assert.equal(
       await tutorialPage.getByRole("button", { name: "練習を終了" }).isDisabled(),
@@ -1232,6 +1256,15 @@ try {
       0,
       "practice has no reset or restart action",
     );
+    await assertPracticeWireframe(activeTutorialPanel, "Scratch-Build");
+    await tutorialPage.getByRole("button", { name: "操作練習に戻る", exact: true }).focus();
+    await tutorialPage.keyboard.press("Enter");
+    assert.equal(
+      await tutorialPage.locator(":focus").innerText(),
+      "操作の練習",
+      "the return control moves keyboard focus to the practice menu",
+    );
+    await activeTutorialPanel.locator(".tutorial-map-heading").scrollIntoViewIfNeeded();
     await captureBeforeAfter(tutorialPage, "tutorial-prior", width, directory);
     assert.equal(
       await tutorialPage
@@ -1245,8 +1278,12 @@ try {
     assert.equal(await tutorialPage.getByRole("button", { name: "次へ：Kit-Buildの練習", exact: true }).isDisabled(), true);
     assert.deepEqual(
       await activeTutorialPanel.locator(".tutorial-task-progress ol").innerText(),
-      "○ 概念を追加する未完了\n○ 概念の名前を変更する未完了\n○ 概念をドラッグで移動する未完了\n○ リンクの両端をつないで作成する未完了\n○ リンクの接続先を変更する未完了\n○ 概念またはリンクを削除する未完了",
-      "new SB practice lists the four required real actions",
+      "○ 概念を追加する\n○ 概念の名前を変更する\n○ 概念をドラッグで移動する\n○ リンクの両端をつないで作成する\n○ リンクの接続先を変更する\n○ 概念またはリンクを削除する",
+      "new SB practice lists the six actions without repeating each status visually",
+    );
+    assert.equal(
+      await activeTutorialPanel.locator(".tutorial-task-progress li").first().getAttribute("aria-label"),
+      "概念を追加する：未完了",
     );
     assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress > p:not([role='status'])").count(), 0, "SB task helper copy is removed");
     assert.equal(await tutorialPage.locator("header .tutorial-practice-description[role='note']").count(), 0, "tutorial header omits the removed progress-storage note");
@@ -1255,6 +1292,7 @@ try {
     await tutorialPage.getByRole("button", { name: "＋ 概念", exact: true }).click();
     await tutorialPage.getByLabel("概念名").fill("合成A");
     await tutorialPage.getByRole("button", { name: "概念を追加" }).click();
+    if (inlineP02) await activeTutorialPanel.getByText("保存済み", { exact: true }).waitFor();
     assert.equal(await activeTutorialPanel.locator(".concept-node").count(), 1);
     assert.equal(
       await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(),
@@ -1533,10 +1571,7 @@ try {
       1,
       "KB practice reuses the production Kit palette",
     );
-    assert.match(
-      await activeTutorialPanel.locator(".tutorial-practice-description").innerText(),
-      /光合成キットの部品を配置し、一致状況を確認/,
-    );
+    await assertPracticeWireframe(activeTutorialPanel, "Kit-Build", "一時提出");
     assert.equal(await tutorialPage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }).isDisabled(), false);
     assert.equal(await tutorialPage.getByRole("button", { name: "統合マップの練習", exact: true }).isDisabled(), true);
     assert.equal(
@@ -1549,6 +1584,7 @@ try {
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-concept:not(:disabled)").count(), 3, "all three Kit concepts are available in the palette");
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-link:not(:disabled)").count(), 2, "both Kit links are available in the palette");
     const kbPalette = activeTutorialPanel.locator(".is-kb-palette");
+    assert.equal(await kbPalette.getByText("未使用", { exact: true }).first().isVisible(), false);
     const kbSearch = kbPalette.getByRole("searchbox");
     const kbConceptParts = kbPalette.getByRole("list", { name: "概念パレット" });
     const kbLinkParts = kbPalette.getByRole("list", { name: "リンクパレット" });
@@ -1629,9 +1665,15 @@ try {
         await activeTutorialPanel.locator(".kit-feedback-result-heading").getAttribute("class"),
         "kit-feedback-result-heading is-unmatched",
       );
-      assert.match(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), /概念 2\/3、関係 1\/2/);
-      assert.match(await activeTutorialPanel.locator(".kit-feedback-dialog-content").innerText(), /概念 2\/3、関係 1\/2/);
-      await activeTutorialPanel.getByRole("heading", { name: "不一致を確認してください", exact: true }).waitFor();
+      const feedback = activeTutorialPanel.getByRole("region", { name: "キットのフィードバック" });
+      assert.equal(await feedback.locator(".kit-feedback-counts").innerText(), "関係 1/2");
+      const [paletteBox, feedbackBox, canvasBox] = await Promise.all([
+        kbPalette.boundingBox(),
+        feedback.boundingBox(),
+        activeTutorialPanel.locator(".concept-canvas-viewport").boundingBox(),
+      ]);
+      assert.ok(paletteBox && feedbackBox && canvasBox);
+      assert.ok(paletteBox.y + paletteBox.height <= feedbackBox.y && feedbackBox.y + feedbackBox.height <= canvasBox.y);
     }
 
     const performLinkId = await activeTutorialPanel.locator(".link-connector:not(.is-temporary)").getAttribute("data-connector-id");
@@ -1771,7 +1813,7 @@ try {
       "an initially matched map explains the remaining mismatch/correction/rejudge actions",
     );
     assert.equal(await checkButton.isEnabled(), true);
-    assert.match(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), /概念 3\/3、関係 2\/2/);
+    assert.equal(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), "関係 2/2");
     assert.equal(await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).isDisabled(), true);
 
     const requiredEdge = activeTutorialPanel
@@ -2022,8 +2064,8 @@ try {
     );
     assert.match(
       await activeTutorialPanel.locator(".kit-feedback-dialog-content").innerText(),
-      /概念 3\/3、関係 1\/2/,
-      "placed relation with reversed endpoints remains 3/3 concepts and 1/2 relations",
+      /関係 1\/2/,
+      "the reversed relation keeps the visible relation count at 1/2",
     );
     assert.equal(
       await activeTutorialPanel.locator(".tutorial-task-progress [role='status']").innerText(),
@@ -2036,7 +2078,7 @@ try {
     assert.equal((await retryCheck).status(), 200, "mismatch can be retried against the synthetic fixture");
     assert.match(
       await activeTutorialPanel.locator(".kit-feedback-dialog-content").innerText(),
-      /概念 3\/3、関係 1\/2/,
+      /関係 1\/2/,
       "retry keeps the incorrect-direction result",
     );
 
@@ -2067,7 +2109,7 @@ try {
     );
     assert.match(
       await activeTutorialPanel.locator(".kit-feedback-dialog-content").innerText(),
-      /概念 3\/3、関係 2\/2/,
+      /関係 2\/2/,
       "corrected direction matches all fixed Kit parts",
     );
     assert.equal(
@@ -2116,7 +2158,9 @@ try {
     }
     await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).click();
     await tutorialPage.getByRole("heading", { name: "統合マップの練習" }).waitFor();
+    await assertPracticeWireframe(activeTutorialPanel, "統合マップ", "練習内で提出");
     await activeTutorialPanel.getByText(/キット一覧から「光合成」をマップにドラッグ/).waitFor();
+    await tutorialPage.screenshot({ path: join(directory, `tutorial-integration-${width}x${height}.png`) });
     assert.equal(await activeTutorialPanel.getByRole("note").count(), 0);
     const practiceReference = activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" });
     const sbReference = activeTutorialPanel.getByRole("region", { name: "本人のScratch-Build練習マップ" });
@@ -3778,6 +3822,7 @@ try {
   const beforeMobilePractice = mobileApiRequests.length;
   await mobilePage.getByRole("button", { name: /練習を開く/ }).click();
   await mobilePage.getByRole("heading", { name: "操作の練習" }).waitFor();
+  await assertPracticeWireframe(mobilePage.locator(".tutorial-practice-panel:not([hidden])"), "Scratch-Build");
   await assertNoHorizontalOverflow(mobilePage, "mobile practice", 390);
   for (const label of ["Scratch-Buildの練習", "Kit-Buildの練習", "統合マップの練習"]) {
     assert.equal(

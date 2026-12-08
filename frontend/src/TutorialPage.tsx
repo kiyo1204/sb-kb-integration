@@ -1,4 +1,4 @@
-import { LearnerMapActions, PracticeTaskProgress } from "./LearnerMapControls";
+import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { readKitLinkResults } from "./kit-link-results";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -40,10 +40,10 @@ import {
 
 const mapId = "practice";
 const id = () => `practice-${newClientId()}`;
-const practiceSteps: { mode: PracticeStep; label: string }[] = [
-  { mode: "PRIOR", label: "Scratch-Buildの練習" },
-  { mode: "KB", label: "Kit-Buildの練習" },
-  { mode: "INTEGRATION", label: "統合マップの練習" },
+const practiceSteps: { mode: PracticeStep; title: string }[] = [
+  { mode: "PRIOR", title: "Scratch-Build" },
+  { mode: "KB", title: "Kit-Build" },
+  { mode: "INTEGRATION", title: "統合マップ" },
 ];
 type SbPracticeTask = { key: SbPracticeProgress["completedTasks"][number]; label: string };
 type KitPracticeTask = { key: "kit.place" | "kit.judge" | "kit.correct" | "kit.rejudge"; label: string };
@@ -116,6 +116,8 @@ export default function TutorialPage({
     return null;
   });
   const [finishError, setFinishError] = useState<string | null>(null);
+  const navigationHeading = useRef<HTMLHeadingElement>(null);
+  const selectedMapHeading = useRef<HTMLHeadingElement>(null);
   const completeStep = useCallback((step: PracticeStep) => {
     setCompletedSteps((current) =>
       current.includes(step) ? current : [...current, step],
@@ -142,6 +144,7 @@ export default function TutorialPage({
     setVisitedSteps((current) => current.includes(step) ? current : [...current, step]);
     if (mode !== step && step === "KB") setKitVisit((visit) => visit + 1);
     setMode(step);
+    requestAnimationFrame(() => selectedMapHeading.current?.focus());
   }
 
   function finishPractice() {
@@ -162,17 +165,43 @@ export default function TutorialPage({
   }
 
   return (
-    <main className="page tutorial-page">
-      <section className="session-card tutorial-card">
-        <header className="tutorial-heading">
-          <h1>操作の練習</h1>
-          <p className="tutorial-practice-note">
-            Scratch-Build → Kit-Build → 統合マップの順で、各段階のすべての操作を完了すると次へ進めます。完了した段階へはいつでも戻り、練習内容を続けて確認できます。
-          </p>
-          {storageNotice && <p role="alert">{storageNotice}</p>}
-          {finishError && <p role="alert">{finishError}</p>}
-        </header>
-
+    <main className="tutorial-page">
+      <section className="tutorial-practice-area" aria-label="操作練習のマップ">
+        {practiceSteps.filter((step) => visitedSteps.includes(step.mode)).map((step) => (
+          <div
+            key={step.mode}
+            className="tutorial-practice-panel"
+            hidden={mode !== step.mode}
+            inert={mode !== step.mode}
+          >
+            <header className="tutorial-map-heading">
+              <h1 ref={mode === step.mode ? selectedMapHeading : undefined} tabIndex={-1} aria-label={`${step.title}の練習`}>{step.title}</h1>
+              <button type="button" onClick={() => navigationHeading.current?.focus()}>
+                操作練習に戻る
+              </button>
+            </header>
+            {storageNotice && <p className="tutorial-storage-notice" role="alert">{storageNotice}</p>}
+            {step.mode === "INTEGRATION" ? (
+              <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
+            ) : step.mode === "PRIOR" ? (
+              <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} />
+            ) : (
+              <KitPracticeCanvas
+                key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB`}
+                active={mode === "KB"}
+                visit={kitVisit}
+                sessionId={practiceSessionId}
+                onProgress={rememberKbPractice}
+                onComplete={completeStep}
+                retainedTasks={retainedTasks.KB}
+              />
+            )}
+          </div>
+        ))}
+      </section>
+      <section className="tutorial-navigation" aria-labelledby="tutorial-navigation-heading">
+        <h2 id="tutorial-navigation-heading" ref={navigationHeading} tabIndex={-1}>操作の練習</h2>
+        {finishError && <p role="alert">{finishError}</p>}
         <nav
           className="assessment-actions tutorial-controls"
           aria-label="練習モードと操作"
@@ -186,13 +215,13 @@ export default function TutorialPage({
                   ? "session-primary-button"
                   : "session-secondary-button"
               }
-              aria-label={step.label}
+              aria-label={`${step.title}の練習`}
               aria-pressed={mode === step.mode}
               aria-current={mode === step.mode ? "step" : undefined}
               disabled={!canOpen(index)}
               onClick={() => advanceTo(step.mode)}
             >
-              {step.label}
+              {step.title}
               {completedSteps.includes(step.mode) && (
                 <span className="tutorial-step-done" aria-hidden="true"> ✓</span>
               )}
@@ -219,12 +248,9 @@ export default function TutorialPage({
 
         <div className="tutorial-stage-progress" aria-label="練習の進行">
           <p role="status">
-            ステップ {currentIndex + 1} / {practiceSteps.length}：
-            {currentCompleted
-              ? "このマップの操作タスクをすべて達成しました。"
-              : retainedTasks[mode].length
-                ? "以前の達成は課題一覧に残ります。次へ進むには、現在のマップで練習を完了してください。"
-                : "すべての操作タスクを達成すると次へ進めます。"}
+            {currentIndex + 1} / {practiceSteps.length}
+            {!currentCompleted && retainedTasks[mode].length > 0 &&
+              "：次へ進むには、現在のマップで練習を完了してください。"}
           </p>
           {nextStep ? (
             <button
@@ -233,7 +259,7 @@ export default function TutorialPage({
               disabled={!currentCompleted}
               onClick={() => advanceTo(nextStep.mode)}
             >
-              次へ：{nextStep.label}
+              次へ：{nextStep.title}の練習
             </button>
           ) : currentCompleted ? (
             <p className="tutorial-all-complete" role="status">
@@ -242,35 +268,6 @@ export default function TutorialPage({
           ) : null}
         </div>
 
-        <section
-          className="tutorial-practice-area"
-          aria-labelledby="tutorial-practice-heading"
-        >
-          {practiceSteps.filter((step) => visitedSteps.includes(step.mode)).map((step) => (
-            <div
-              key={step.mode}
-              className="tutorial-practice-panel"
-              hidden={mode !== step.mode}
-              inert={mode !== step.mode}
-            >
-              {step.mode === "INTEGRATION" ? (
-                <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
-              ) : step.mode === "PRIOR" ? (
-                <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} />
-              ) : (
-                <KitPracticeCanvas
-                  key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB`}
-                  active={mode === "KB"}
-                  visit={kitVisit}
-                  sessionId={practiceSessionId}
-                  onProgress={rememberKbPractice}
-                  onComplete={completeStep}
-                  retainedTasks={retainedTasks.KB}
-                />
-              )}
-            </div>
-          ))}
-        </section>
       </section>
     </main>
   );
@@ -294,7 +291,7 @@ function SbPracticeCanvas({
   onProgress: (progress: SbPracticeProgress) => void;
   retainedTasks: readonly string[];
 }) {
-  const { value: progress, update, status, storageBlocked, retry } = usePracticeProgress(
+  const { value: progress, update, status, storageBlocked, retry, saved } = usePracticeProgress(
     sessionId,
     "PRIOR",
     createInitialSbPracticeProgress,
@@ -480,16 +477,9 @@ function SbPracticeCanvas({
 
   return (
     <>
-      <h2 id="tutorial-practice-heading">Scratch-Buildの練習</h2>
-      <p className="tutorial-practice-description">
-        概念をドラッグで移動します。リンクをダブルクリックすると両端の接続を解除できます。接続先を変更するときは、端を概念へつなぎ直してください。
-      </p>
-      {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
-
       <div className="map-editor-page is-experiment is-prior is-learner tutorial-map-editor">
         <LearnerMapActions>
           <div className="map-editor-tools" aria-label="マップ操作">
-            <span>追加</span>
             <button
               type="button"
               disabled={storageBlocked}
@@ -511,6 +501,7 @@ function SbPracticeCanvas({
               ＋ リンク
             </button>
           </div>
+          <PracticeSaveStatus saved={saved} />
         </LearnerMapActions>
 
         <PracticeTaskProgress tasks={tasks.map((task) => ({
@@ -518,6 +509,7 @@ function SbPracticeCanvas({
           achieved: achievements.has(task.key),
           completed: completedTasks.includes(task.key),
         }))} />
+        {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
 
         {linkCreation && (
           <div className="map-editor-link-creation-status" role="status">
@@ -693,7 +685,7 @@ function KitPracticeCanvas({
   onComplete: (step: PracticeStep) => void;
   retainedTasks: readonly string[];
 }) {
-  const { value: progress, valueRef, update, status, storageBlocked, retry } = usePracticeProgress(
+  const { value: progress, valueRef, update, status, storageBlocked, retry, saved } = usePracticeProgress(
     sessionId,
     "KB",
     createInitialKitPracticeProgress,
@@ -713,7 +705,7 @@ function KitPracticeCanvas({
   const [kitDrafts, setKitDrafts] = useState<readonly PracticeReconnectionConnector[]>([]);
   const checking = checkingVisit === visit;
   const requestId = useRef(0);
-  const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch, correctedAfterMismatch } = progress;
+  const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch } = progress;
   const achievements = new Set([...completedTasks, ...retainedTasks]);
   useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
   const concepts = placedConcepts.map(({ concept }) => concept);
@@ -912,24 +904,15 @@ function KitPracticeCanvas({
     setError(null);
   }
 
-  const resultMessage = result?.matched
-    ? hasFullPlacementMismatch && correctedAfterMismatch
-      ? "練習用キットと一致しました。"
-      : !hasFullPlacementMismatch
-        ? "最初の判定で一致しました。残りの課題も確認するには、「必要とする」の両端を一度逆に接続して判定し、不一致を確認してから正しい向きに戻し、もう一度判定してください。"
-        : "一致しています。配置後の不一致を確認し、接続を見直してから再判定してください。"
-    : "配置やリンクの向きを見直して、再度確認できます。";
+  const correctionHint = result?.matched && !hasFullPlacementMismatch
+    ? "「必要とする」の両端を一度逆に接続して判定し、正しい向きに戻して再判定してください。"
+    : null;
 
   return (
     <>
-      <h2 id="tutorial-practice-heading">Kit-Buildの練習</h2>
-      <p className="tutorial-practice-description">
-        光合成キットの部品を配置し、一致状況を確認します。
-      </p>
-      {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
-
       <div className="map-editor-page is-experiment is-kb is-learner tutorial-map-editor">
         <LearnerMapActions>
+          <PracticeSaveStatus saved={saved} />
           <section className="kit-feedback-actions" aria-label="キットの一致確認">
             <KitBuildFeedbackCheckButton
               disabled={checking || storageBlocked || Boolean(reconnectionDraft?.saving)}
@@ -938,10 +921,6 @@ function KitPracticeCanvas({
               loadingLabel="一時提出"
               onClick={() => void checkKit()}
             />
-            {(result || visibleFeedback) && <button type="button" onClick={() => {
-              invalidateResult();
-              setFeedbackHidden(true);
-            }}>フィードバックを消す</button>}
           </section>
         </LearnerMapActions>
         <PracticeTaskProgress tasks={photosynthesisPracticeTasks.map((task) => ({
@@ -949,34 +928,37 @@ function KitPracticeCanvas({
           achieved: achievements.has(task.key),
           completed: completedTasks.includes(task.key),
         }))} />
-        {checking && <p role="status">練習用キットを確認しています…</p>}
+        {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
+        {checking && <p role="status">確認中…</p>}
         {error && <p role="alert">{error}</p>}
-        {result && (
-          <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
-            {!result.matched && <h3 className="tutorial-kit-mismatch">不一致を確認してください</h3>}
-            <KitBuildFeedbackResultDisplay
-              result={{
-                ...result,
-                message: resultMessage,
-              }}
-            />
-          </div>
-        )}
-
-        {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
-        {visibleFeedback && (
-          <section aria-label="接続のヒント" aria-live="polite">
-            {visibleFeedback.missingPairs.map(({ from, to }, index) =>
-              <p key={index}>不足する関係：{from} → {to}</p>
-            )}
-          </section>
-        )}
         <div className={`map-editor-workspace${selectedLink || selectedConcept ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
               practiceLinkResults={linkResults}
+              kitFeedback={(result || visibleFeedback) && (
+                <section className="tutorial-kit-feedback" aria-label="キットのフィードバック">
+                  {result && (
+                    <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
+                      <KitBuildFeedbackResultDisplay result={result} relationsOnly />
+                      {correctionHint && <p>{correctionHint}</p>}
+                    </div>
+                  )}
+                  {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
+                  <button type="button" className="session-secondary-button" onClick={() => {
+                    invalidateResult();
+                    setFeedbackHidden(true);
+                  }}>フィードバックを消す</button>
+                  {visibleFeedback && (
+                    <section aria-label="接続のヒント" aria-live="polite">
+                      {visibleFeedback.missingPairs.map(({ from, to }, index) =>
+                        <p key={index}>不足する関係：{from} → {to}</p>
+                      )}
+                    </section>
+                  )}
+                </section>
+              )}
               onPracticeKitDraftsChange={setKitDrafts}
               fitRef={canvasTools}
               showZoomControls

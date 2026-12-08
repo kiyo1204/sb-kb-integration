@@ -1322,10 +1322,6 @@ textarea:focus {
   font-variant-numeric: tabular-nums;
 }
 
-.tutorial-page {
-  max-width: 1500px;
-}
-
 .tutorial-tools {
   display: flex;
   flex-wrap: wrap;
@@ -1825,12 +1821,12 @@ span.kit-practice-feedback.is-mismatch::before {
   min-height: 3.2em;
 }
 
-.map-editor-page.is-learner :is(.map-editor-drawer-hint, .kit-palette p, .kit-palette-part small, .tutorial-task-result) {
+.map-editor-page.is-learner :is(.map-editor-drawer-hint, .kit-palette p, .kit-palette-part small) {
   color: #46574c;
   font-size: 0.9375rem;
 }
 
-.map-editor-page.is-learner :is(.map-editor-tools, .map-editor-drawer-actions, .map-editor-history-actions, .concept-canvas-view-controls, .tutorial-practice-submit) button,
+.map-editor-page.is-learner :is(.map-editor-tools, .map-editor-drawer-actions, .map-editor-history-actions, .concept-canvas-view-controls) button,
 .map-editor-page.is-learner :is(.map-editor-submit-button, .map-editor-drawer-form > button, .kit-palette-part, .kit-feedback-check-button) {
   min-height: 44px;
   font-size: 0.9375rem;
@@ -1842,12 +1838,12 @@ span.kit-practice-feedback.is-mismatch::before {
   color: var(--ink);
 }
 
-.map-editor-page.is-learner :is(.map-editor-submit-button, .map-editor-drawer-actions button[type="submit"], .tutorial-practice-submit button):enabled {
+.map-editor-page.is-learner :is(.map-editor-submit-button, .map-editor-drawer-actions button[type="submit"]):enabled {
   background: var(--accent-hover);
   color: #fff;
 }
 
-.map-editor-page.is-learner :is(.map-editor-tools, .map-editor-drawer, .map-editor-history-actions, .concept-canvas-view-controls, .tutorial-practice-submit) button:disabled,
+.map-editor-page.is-learner :is(.map-editor-tools, .map-editor-drawer, .map-editor-history-actions, .concept-canvas-view-controls) button:disabled,
 .map-editor-page.is-learner :is(.map-editor-submit-button, .kit-palette-part, .kit-feedback-check-button):disabled {
   border-color: #a5b1a8;
   background: var(--learner-disabled-bg);
@@ -1878,8 +1874,7 @@ span.kit-practice-feedback.is-mismatch::before {
   font-size: 16px;
 }
 
-.map-editor-page.is-learner .map-editor-title h1,
-.tutorial-practice-panel #tutorial-practice-heading {
+.map-editor-page.is-learner .map-editor-title h1 {
   font-size: 24px;
 }
 
@@ -1903,7 +1898,6 @@ span.kit-practice-feedback.is-mismatch::before {
 .tutorial-practice-panel .tutorial-task-progress ol {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 0 16px;
 }
 

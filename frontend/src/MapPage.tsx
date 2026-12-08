@@ -4682,6 +4682,7 @@ export function ConceptCanvas({
   displayLabelsByConceptId,
   links,
   practiceLinkResults,
+  kitFeedback,
   kitMismatchLabel = "不一致",
   kitDefinitionName,
   kitConcepts,
@@ -4734,6 +4735,7 @@ export function ConceptCanvas({
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
   links: MapLink[];
   practiceLinkResults?: ReadonlyMap<string, boolean>;
+  kitFeedback?: React.ReactNode;
   kitMismatchLabel?: string;
   kitDefinitionName: string | null;
   kitConcepts: KitConceptItem[];
@@ -6559,7 +6561,7 @@ export function ConceptCanvas({
                             onPointerUp={finishTouchPaletteDrag}
                           >
                             <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
-                            <small>
+                            <small className={!item.imported && kitConceptSavingId !== item.kitConceptItemId ? "kit-palette-part-available" : undefined}>
                               {kitConceptSavingId === item.kitConceptItemId
                                 ? "配置中"
                                 : item.imported
@@ -6612,7 +6614,7 @@ export function ConceptCanvas({
                             onPointerUp={finishTouchPaletteDrag}
                           >
                             <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
-                            <small>
+                            <small className={!item.used && !temporary ? "kit-palette-part-available" : undefined}>
                               {item.used
                                 ? "使用済み"
                                 : temporary
@@ -6643,6 +6645,7 @@ export function ConceptCanvas({
           )}
         </div>
       </div>
+      {kitFeedback}
       {(!readOnly || reserveReadOnlyConnectionArea) && (
         <div className="canvas-connection-area">
           <div
