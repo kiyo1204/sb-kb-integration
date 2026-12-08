@@ -10,7 +10,7 @@ import {
 } from "./MapPage";
 import { newClientId } from "./client-identity";
 import {
-  createIntegrationExerciseConcepts,
+  createIntegrationExerciseConcept,
   createInitialIntegrationPracticeProgress,
   isPracticeStepComplete,
   isValidIntegrationPracticeProgress,
@@ -18,7 +18,6 @@ import {
   photosynthesisKitLinks,
   practiceIntegrationMapId,
   practiceSbPhotosynthesisId,
-  practiceKbPhotosynthesisId,
   usePracticeProgress,
   type IntegrationPracticeConcept,
   type IntegrationPracticeProgress,
@@ -33,18 +32,14 @@ type PracticeDrawer =
   | { kind: "edit-concept"; conceptId: string }
   | { kind: "edit-link"; linkId: string };
 
-const sbPhotosynthesisId = practiceSbPhotosynthesisId;
-const kbPhotosynthesisId = practiceKbPhotosynthesisId;
-
 function exerciseSide(concept: IntegrationPracticeConcept) {
   if (concept.practiceOrigin === "SB" || concept.practiceOrigin === "SB_COPY") return "SB";
   if (concept.practiceOrigin === "KB" || concept.practiceOrigin === "KIT") return "KB";
   return null;
 }
 
-function missingExerciseSides(concepts: IntegrationPracticeConcept[]) {
-  const sides = new Set(concepts.map(exerciseSide));
-  return (["SB", "KB"] as const).filter((side) => !sides.has(side));
+function findExercisePhotosynthesis(concepts: IntegrationPracticeConcept[], side: "SB" | "KB") {
+  return concepts.find((concept) => concept.label === "光合成" && exerciseSide(concept) === side);
 }
 
 type PracticeTask = { key: IntegrationPracticeProgress["completed"][number]; label: string };
@@ -106,7 +101,8 @@ export default function IntegrationPractice({
   }, [initiallyStored, status, update, valueRef]);
   const kitImported = completed.includes("kit.import");
   const merged = completed.includes("merge");
-  const missingSides = merged || submitted ? [] : missingExerciseSides(concepts);
+  const sbPhotosynthesis = findExercisePhotosynthesis(concepts, "SB");
+  const kbPhotosynthesis = findExercisePhotosynthesis(concepts, "KB");
   const storageMessage = status === "corrupt"
     ? "この練習の保存データが破損しているため、編集を止めています。保存データを確認してください。"
     : status === "unavailable"
@@ -228,14 +224,15 @@ export default function IntegrationPractice({
     return sides.includes("SB") && sides.includes("KB");
   }
 
-  function restoreExerciseConcepts() {
+  function restoreExerciseConcept() {
     const current = valueRef.current;
     if (current.submitted || current.completed.includes("merge") || linkCreation || reconnectionDraft) return;
-    const missing = new Set<string>(missingExerciseSides(current.concepts));
-    if (!missing.size) return;
-    const restored = createIntegrationExerciseConcepts(current.concepts)
-      .filter(({ practiceOrigin }) => missing.has(practiceOrigin));
-    if (editMap((value) => ({ ...value, concepts: [...value.concepts, ...restored] }))) {
+    if (findExercisePhotosynthesis(current.concepts, "SB")) return;
+    const id = current.concepts.some((concept) => concept.id === practiceSbPhotosynthesisId)
+      ? `practice-integration-sb-recovered-${newClientId()}`
+      : practiceSbPhotosynthesisId;
+    const restored = createIntegrationExerciseConcept(current.concepts, id);
+    if (editMap((value) => ({ ...value, concepts: [...value.concepts, restored] }))) {
       setDrawer({ kind: "closed" });
     }
   }
@@ -317,13 +314,14 @@ export default function IntegrationPractice({
     }))) throw new Error("取り込んだ概念を保存できませんでした。");
   }
 
-  const sbDisplayName = displayLabelsByConceptId.get(sbPhotosynthesisId);
-  const kbDisplayName = displayLabelsByConceptId.get(kbPhotosynthesisId);
+  const sbDisplayName = sbPhotosynthesis && displayLabelsByConceptId.get(sbPhotosynthesis.id);
+  const kbDisplayName = kbPhotosynthesis && displayLabelsByConceptId.get(kbPhotosynthesis.id);
 
   return (
     <>
       <h2 id="tutorial-practice-heading">統合マップの練習</h2>
       <p className="tutorial-practice-description">
+        {!merged && !kbPhotosynthesis && "キット一覧から「光合成」をマップにドラッグして、もう一つ追加します。"}
         Scratch-Build由来とKit-Build由来の同名概念を番号で見分け、選択欄の番号を確かめてマージします。番号は表示専用で、概念名には含まれません。
       </p>
       {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
@@ -360,11 +358,11 @@ export default function IntegrationPractice({
             ))}
           </ol>
         </section>
-        {missingSides.length > 0 && (
+        {!merged && !submitted && !sbPhotosynthesis && (
           <div>
-            <p>最初のマージに必要な{missingSides.join("・")}由来の概念がありません。</p>
+            <p>Scratch-Build由来の「光合成」がありません。</p>
             <button type="button" className="session-secondary-button"
-              disabled={storageBlocked || !!linkCreation || !!reconnectionDraft} onClick={restoreExerciseConcepts}>
+              disabled={storageBlocked || !!linkCreation || !!reconnectionDraft} onClick={restoreExerciseConcept}>
               課題用の概念を復元
             </button>
           </div>

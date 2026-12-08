@@ -6653,7 +6653,7 @@ export function ConceptCanvas({
                     : "未接続"}
                   。
                   {!connector.sourceConceptId || !connector.targetConceptId
-                    ? ` リンクの両端を対応する${conceptTerm}へドラッグしてください。`
+                    ? " リンクの両端を対応する概念へドラッグしてください。"
                     : " 保存中です。"}
                 </p>
               ))
