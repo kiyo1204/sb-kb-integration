@@ -1,4 +1,4 @@
-import { LearnerMapActions, PracticeTaskProgress } from "./LearnerMapControls";
+import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
@@ -66,7 +66,7 @@ export default function IntegrationPractice({
   retainedTasks: readonly string[];
 }) {
   const [initialSb] = useState(sbProgress);
-  const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored } = usePracticeProgress(
+  const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored, saved } = usePracticeProgress(
     sessionId,
     "INTEGRATION",
     () => createInitialIntegrationPracticeProgress(initialSb),
@@ -319,33 +319,38 @@ export default function IntegrationPractice({
 
   return (
     <>
-      <h2 id="tutorial-practice-heading">統合マップの練習</h2>
-      <p className="tutorial-practice-description">
-        {!merged && !kbPhotosynthesis && "キット一覧から「光合成」をマップにドラッグして、もう一つ追加します。"}
-        Scratch-Build由来とKit-Build由来の同名概念を番号で見分け、選択欄の番号を確かめてマージします。番号は表示専用で、概念名には含まれません。
-      </p>
-      {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
-      {sbDisplayName && kbDisplayName ? (
-        <p className="tutorial-practice-description" role="note">
-          Scratch-Build由来：{sbDisplayName}{" / "}Kit-Build由来：{kbDisplayName}
-        </p>
-      ) : null}
-
       <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
         <LearnerMapActions>
           <div className="map-editor-tools" aria-label="マップ操作">
-            <span>追加</span>
             <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
               onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
             <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
               onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
           </div>
+          <PracticeSaveStatus saved={saved} />
+          <button
+            type="button"
+            className="map-editor-submit-button"
+            disabled={!merged || !kitImported || submitted || storageBlocked}
+            onClick={submitPractice}
+          >
+            {submitted ? "練習内で提出済み" : "練習内で提出"}
+          </button>
         </LearnerMapActions>
         <PracticeTaskProgress tasks={tasks.map((task) => ({
           ...task,
           achieved: achievements.has(task.key),
           completed: completed.includes(task.key),
         }))} />
+        {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
+        {!merged && !kbPhotosynthesis && (
+          <p className="tutorial-practice-description">キット一覧から「光合成」をマップにドラッグして、もう一つ追加します。</p>
+        )}
+        {sbDisplayName && kbDisplayName && (
+          <p className="tutorial-practice-description" role="note">
+            Scratch-Build由来：{sbDisplayName}{" / "}Kit-Build由来：{kbDisplayName}
+          </p>
+        )}
         {!merged && !submitted && !sbPhotosynthesis && (
           <div>
             <p>Scratch-Build由来の「光合成」がありません。</p>
@@ -364,19 +369,7 @@ export default function IntegrationPractice({
           onSelectionChange={handleMergeSelection}
           onMerge={mergeSelectedConcepts}
         />
-        <section className="tutorial-practice-submit" aria-label="練習の提出">
-          <button
-            type="button"
-            className="session-primary-button"
-            disabled={!merged || !kitImported || submitted || storageBlocked}
-            onClick={submitPractice}
-          >
-            {submitted ? "練習内で提出済み" : "練習内で提出"}
-          </button>
-          {submitted && (
-            <p role="status">練習内で提出しました。</p>
-          )}
-        </section>
+        {submitted && <p className="tutorial-practice-description" role="status">練習内で提出しました。</p>}
 
         {linkCreation && (
           <div className="map-editor-link-creation-status" role="status">

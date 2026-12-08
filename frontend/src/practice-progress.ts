@@ -549,6 +549,7 @@ export function usePracticeProgress<T>(
   const valueRef = useRef(loaded.value);
   const retainedTasks = useRef(loaded.retainedTasks);
   const [status, setStatus] = useState<PracticeStorageStatus>(loaded.status);
+  const [hasSavedProgress, setHasSavedProgress] = useState(loaded.stored);
 
   const update = useCallback((change: T | ((current: T) => T)) => {
     const next = typeof change === "function"
@@ -563,7 +564,10 @@ export function usePracticeProgress<T>(
     }
     valueRef.current = next;
     setValue(next);
-    if (sessionId) setStatus("ready");
+    if (sessionId) {
+      setStatus("ready");
+      setHasSavedProgress(true);
+    }
     return true;
   }, [sessionId, step, status, validate, ownerDigest]);
 
@@ -577,9 +581,11 @@ export function usePracticeProgress<T>(
     valueRef.current = latest.value;
     setValue(latest.value);
     setStatus(latest.status);
+    setHasSavedProgress(latest.stored);
     return latest.status === "ready" || latest.status === "disabled";
   }, [sessionId, step, initial, validate, ownerDigest]);
 
   const storageBlocked = status === "corrupt" || status === "unavailable";
-  return { value, valueRef, update, status, storageBlocked, retry, initiallyStored: loaded.stored };
+  const saved = status === "ready" && hasSavedProgress;
+  return { value, valueRef, update, status, storageBlocked, retry, initiallyStored: loaded.stored, saved };
 }
