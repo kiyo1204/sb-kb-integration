@@ -95,7 +95,7 @@ export default function HomePage({
       <header className="home-header">
         <div className="home-header-inner">
           <div className="home-brand-lockup">
-            <p className="home-brand">研究用学習システム</p>
+            <p className="home-brand">{accessMode === "signed-out" ? "SB・KB統合システム" : "研究用学習システム"}</p>
           </div>
         </div>
       </header>
@@ -108,14 +108,13 @@ export default function HomePage({
           </section>
         ) : (
         <div className={`home-top-grid is-single${accessMode === "signed-out" ? " is-entry" : ""}`}>
+          {accessMode === "signed-out" && <h1 id="home-entry-heading">アクセスコードを入力</h1>}
           <section
             className="home-card home-entry-card"
             aria-labelledby="home-entry-heading"
           >
             {accessMode === "signed-out" ? (
               <>
-                <p className="home-card-kicker">参加者・研究者</p>
-                <h2 id="home-entry-heading">アクセスコードを入力</h2>
                 <p className="home-card-description">
                   研究者コードまたは学習者コードを入力してください。学習者コードは割り当てられたSession専用です。
                 </p>
@@ -136,8 +135,15 @@ export default function HomePage({
                         onAccessCodeChange(event.target.value)
                       }
                       minLength={32}
+                      aria-invalid={accessError ? true : undefined}
+                      aria-describedby={accessError ? "home-code-error" : undefined}
                       required
                     />
+                    {accessError && (
+                      <p id="home-code-error" className="home-action-error" role="alert">
+                        {accessError}
+                      </p>
+                    )}
                     <button
                       className="home-primary-button"
                       type="submit"
@@ -149,11 +155,6 @@ export default function HomePage({
                   {isSubmittingAccessCode && (
                     <p className="home-access-submit-status" role="status">
                       コードを確認しています…
-                    </p>
-                  )}
-                  {accessError && (
-                    <p className="home-action-error" role="alert">
-                      {accessError}
                     </p>
                   )}
                 </form>
