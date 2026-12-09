@@ -73,7 +73,7 @@ export const researchWorkbookSheetNames = [
   "System_Events", "Researcher_Events", "SB_Analysis", "KB_Analysis", "Integration_Analysis",
 ] as const;
 
-type Sheet = { name: string; columns: readonly string[]; rows: Array<Record<string, unknown>> };
+type Sheet = { name: string; columns: readonly string[]; rows: Array<Record<string, unknown>>; widths?: number[] };
 type Item = { id: string; provenance?: unknown; [key: string]: unknown };
 type Snapshot = { mapId: string; concepts: Item[]; links: Item[] };
 function snapshot(value: unknown, mapId: string | null): Snapshot | null {
@@ -230,6 +230,8 @@ function sheetXml(sheet: Sheet): string {
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
     '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
     '<sheetFormatPr defaultColWidth="18" defaultRowHeight="15"/>',
+    ...(sheet.widths ? ['<cols>' + sheet.widths.map((width, i) =>
+      `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("") + '</cols>'] : []),
     '<sheetData>',
   ];
   let bytes = parts.reduce((sum, x) => sum + Buffer.byteLength(x), 0);
@@ -271,6 +273,10 @@ export async function buildResearchWorkbook(input: {
   const sheets = sheetsFor(input.run, input.sessions, input.events, input.sampledAt, input.stateRows);
   if (sheets.map((s) => s.name).join("|") !== researchWorkbookSheetNames.join("|"))
     throw new Error("Invalid research workbook sheet contract");
+  return buildWorkbook(sheets);
+}
+
+export async function buildWorkbook(sheets: Sheet[]): Promise<Buffer> {
   const xml = sheets.map(sheetXml); // Preflight ALL sheets before creating a downloadable artifact.
   if (xml.reduce((n, s) => n + Buffer.byteLength(s), 0) > MAX_WORKBOOK_XML_BYTES)
     throw new ResearchWorkbookLimitError();

@@ -32,6 +32,11 @@ try {
   await page.goto(
     vite.resolvedUrls!.local[0] + "research/experiment-runs/" + run,
   );
+  const operationDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "操作ログ（閲覧用）", exact: true }).click();
+  const operationFile = await operationDownload;
+  assert.equal(operationFile.suggestedFilename(), "operation-log.xlsx");
+  assert.equal(await operationFile.failure(), null);
   const link = page.locator(`a[href="/research/stage1/${session}/analysis"]`);
   await link.waitFor();
   await link.click();

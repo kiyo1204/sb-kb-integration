@@ -14,7 +14,7 @@ import { researchWorkbookSheetNames } from "../research-workbook.js";
 
 type Row = Record<string, string>;
 
-async function unzip(buffer: Buffer): Promise<Map<string, string>> {
+export async function unzip(buffer: Buffer): Promise<Map<string, string>> {
   return new Promise((resolve, reject) => {
     fromBuffer(buffer, { lazyEntries: true, validateEntrySizes: true }, (error, zip) => {
       if (error || !zip) return reject(error ?? new Error("workbook_zip_unavailable"));
@@ -78,7 +78,7 @@ function columnIndex(letters: string): number {
   for (const char of letters) result = result * 26 + char.charCodeAt(0) - 64;
   return result - 1;
 }
-function parseSheet(xml: string): {columns: string[]; rows: Row[]; types: Map<string, string>[]} {
+export function parseSheet(xml: string): {columns: string[]; rows: Row[]; types: Map<string, string>[]} {
   const cellsByRow: Array<Map<number, {value: string; kind: string}>> = [];
   for (const match of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const row = new Map<number, {value: string; kind: string}>();
