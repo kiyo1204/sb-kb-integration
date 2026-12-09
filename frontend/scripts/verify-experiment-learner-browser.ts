@@ -1,5 +1,6 @@
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
+import { verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -1384,6 +1385,7 @@ learnerFlow: try {
     node.scrollTop = 0;
   });
   await page.screenshot({ path: join(dir, "p06.png"), fullPage: true });
+  await verifyProductionKitDrawerDrops(page);
   // Use the same application client for the rest of the synthetic graph, preserving
   // real authentication, edit generation, persistence and API checks.
   await page.evaluate(async (session) => {
