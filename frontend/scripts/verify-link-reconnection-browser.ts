@@ -271,7 +271,9 @@ try {
       }
       return route.fulfill({ json: body });
     });
-    await page.goto(vite.resolvedUrls!.local[0] + `maps/${mid}`);
+    await page.goto(vite.resolvedUrls!.local[0] + `maps/${mid}`, {
+      waitUntil: "commit",
+    });
     await page
       .locator(".concept-canvas")
       .waitFor()
@@ -281,6 +283,9 @@ try {
       });
     const root = `[data-connector-id="${lid}"]`,
       region = page.getByRole("region", { name: "保存済みリンクの接続編集" });
+    const editConnectionButton = page
+      .getByRole("complementary", { name: "マップ編集", exact: true })
+      .getByRole("button", { name: "接続を編集", exact: true });
     await page.evaluate(() => {
       const targetWindow = window as Window & {
         __sbLinkPointerTrace?: Array<Record<string, unknown>>;
@@ -305,6 +310,12 @@ try {
     });
     async function begin() {
       await page.locator(root + " .link-connector-label").dblclick();
+      await region.waitFor();
+    }
+
+    async function beginFromDrawer() {
+      await page.locator(root + " .link-connector-label").click();
+      await editConnectionButton.click();
       await region.waitFor();
     }
 
@@ -631,7 +642,9 @@ try {
     await page.waitForURL("**/sessions/" + sid);
     assert.equal(await page.locator(".is-reconnecting").count(), 0);
     assert.equal(patches, 2);
-    await page.goto(vite.resolvedUrls!.local[0] + `maps/${mid}`);
+    await page.goto(vite.resolvedUrls!.local[0] + `maps/${mid}`, {
+      waitUntil: "commit",
+    });
     await page.locator(root).waitFor();
     // A late preflight after the page becomes read-only must never send PATCH.
     await begin();
@@ -788,7 +801,7 @@ try {
     assert.equal(await kitPart.count(), 1);
     assert.equal(await kitPart.isDisabled(), true);
     assert.match(await kitPart.innerText(), /使用済み/);
-    await begin();
+    await beginFromDrawer();
     assert.equal(await page.locator(root + ".is-reconnecting").count(), 1);
     assert.equal(await kitPart.isDisabled(), true, "saved Kit part must stay used during draft");
     assert.match(await kitPart.innerText(), /使用済み/);
@@ -851,7 +864,7 @@ try {
     reject = false;
     await cancel();
     assert.equal(patches, kbInitialPatches + 1);
-    await begin();
+    await beginFromDrawer();
     await drag(page, "source", id(5));
     const savedKB = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === `/api/links/${lid}/reconnect`,
@@ -873,6 +886,10 @@ try {
     await page.reload();
     await page.locator(root).waitFor();
     assert.equal(await kitPart.isDisabled(), true, "reloaded Kit part remains used");
+    await page.getByRole("button", {
+      name: `リンク ${lid}: MOCK 0 → ${kitOriginal.label} → MOCK 1`,
+      exact: true,
+    }).waitFor({ state: "attached" });
     const kbLabel = page.locator(root + " .link-connector-label");
     await kbLabel.scrollIntoViewIfNeeded();
     const kbLabelBounds = await kbLabel.boundingBox();
@@ -902,16 +919,11 @@ try {
       y: Number.parseFloat((element as HTMLElement).style.top),
     }));
     assert.deepEqual(restoredKBPosition, { x: movedKB.labelPositionX, y: movedKB.labelPositionY });
-    assert.equal(await page.getByRole("button", { name: "接続を編集", exact: true }).count(), 0);
+    assert.equal(await editConnectionButton.count(), 0);
     await page.locator(root + " .link-connector-label").click();
 
     // KBの単クリックでは、ダブルクリックとの競合を防ぐため
     // 編集欄が少し遅れて開く。
-    const editConnectionButton = page.getByRole("button", {
-      name: "接続を編集",
-      exact: true,
-    });
-
     await editConnectionButton.waitFor({ state: "visible" });
     assert.equal(await editConnectionButton.count(), 1);
     assert.equal(await page.locator(root + ".is-selected").evaluate((element) =>

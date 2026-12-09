@@ -1,4 +1,5 @@
 import { LearnerMapActions } from "./LearnerMapControls";
+import { KitPartActions } from "./KitPartActions";
 import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId} from "./client-identity";
@@ -4272,7 +4273,10 @@ function MapEditorShell({
         </div>
 
         {drawer.kind !== "closed" && (
-          <aside className="map-editor-drawer" aria-label="マップ編集">
+          <aside
+            className={`map-editor-drawer${canReturnKitParts ? " kit-part-drawer" : ""}`}
+            aria-label="マップ編集"
+          >
             <div className="map-editor-drawer-heading">
               <h2>
                 {drawer.kind === "add-concept"
@@ -4375,8 +4379,10 @@ function MapEditorShell({
             {drawer.kind === "edit-concept" && activeConcept && canReturnKitParts && (
               <div className="map-editor-drawer-form">
                 <p>選択中の概念：<strong>{activeConcept.label}</strong></p>
-                <button type="button" disabled={drawerSaving || interactionLocked}
-                  onClick={() => void returnKitConcept()}>パレットに戻す</button>
+                <KitPartActions
+                  onReturn={() => void returnKitConcept()}
+                  returnDisabled={drawerSaving || interactionLocked}
+                />
               </div>
             )}
 
@@ -4459,7 +4465,27 @@ function MapEditorShell({
                 </form>
               )}
 
-            {drawer.kind === "edit-link" && activeLink && (
+            {drawer.kind === "edit-link" && activeLink && canReturnKitParts && (
+              <div className="map-editor-drawer-form">
+                <p className="link-label-fixed"><strong>{activeLink.label}</strong></p>
+                <p className="map-editor-drawer-hint">{sourceLabel} → {targetLabel}</p>
+                <KitPartActions
+                  onEditConnection={
+                    reconnectionAllowed
+                      ? () => canvasFitRef.current?.editConnection?.(activeLink)
+                      : undefined
+                  }
+                  editDisabled={
+                    drawerSaving || interactionLocked ||
+                    validReconnection !== null || linkCreation !== null
+                  }
+                  onReturn={() => void handleLinkDelete()}
+                  returnDisabled={drawerSaving || interactionLocked}
+                />
+              </div>
+            )}
+
+            {drawer.kind === "edit-link" && activeLink && !canReturnKitParts && (
               <form
                 className="map-editor-drawer-form"
                 onSubmit={(event) => void handleLinkLabelSave(event)}
@@ -4513,7 +4539,7 @@ function MapEditorShell({
                     disabled={drawerSaving || interactionLocked}
                     onClick={() => void handleLinkDelete()}
                   >
-                    {canReturnKitParts ? "パレットに戻す" : participantJapaneseCopy ? "リンクを削除" : "Linkを削除"}
+                    {participantJapaneseCopy ? "リンクを削除" : "Linkを削除"}
                   </button>
                   {canEditLinkLabel && (
                     <button

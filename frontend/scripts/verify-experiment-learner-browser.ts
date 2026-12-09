@@ -1447,8 +1447,41 @@ learnerFlow: try {
       .isDisabled(),
   );
   const kbCanvas = page.locator(".is-kb-canvas");
-  const kbLink = kbCanvas.locator(".link-connector-label").first();
-  await kbLink.dblclick();
+  const kbDrawer = page.getByRole("complementary", { name: "マップ編集", exact: true });
+  type SavedKitLink = {
+    id: string;
+    kitLinkItemId: string;
+    sourceConceptId: string;
+    targetConceptId: string;
+    label: string;
+  };
+  const readKB = () => page.evaluate(async (sessionId) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const flow = await apiFetch(`/api/sessions/${sessionId}/flow`);
+    if (!flow.ok) throw new Error(`KB flow read failed: ${flow.status}`);
+    const { currentStage } = await flow.json();
+    const response = await apiFetch(`/api/maps/${currentStage.mapId}`);
+    if (!response.ok) throw new Error(`KB map read failed: ${response.status}`);
+    return await response.json() as {
+      id: string;
+      links: SavedKitLink[];
+      kitLinks: { kitLinkItemId: string; used: boolean }[];
+    };
+  }, sid);
+  const beforeKB = await readKB();
+  assert.equal(beforeKB.links.length, 1);
+  const originalKBLink = beforeKB.links[0];
+  const { id: originalLinkId, kitLinkItemId, sourceConceptId, targetConceptId } = originalKBLink;
+  assert.ok(kitLinkItemId);
+  const labelForLink = (linkId: string) =>
+    kbCanvas.locator(`[data-connector-id="${linkId}"] .link-connector-label`);
+  const kbLink = labelForLink(originalLinkId);
+  const nodeFor = (conceptId: string) => kbCanvas.locator(`[data-concept-id="${conceptId}"]`);
+  const beginKBLinkEdit = async () => {
+    await kbLink.click();
+    await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
+  };
+  await beginKBLinkEdit();
   const reconnect = kbCanvas.locator(".link-connector.is-reconnecting");
   await reconnect.waitFor();
   const reconnectNode = kbCanvas.locator(".concept-node").first();
@@ -1469,16 +1502,80 @@ learnerFlow: try {
   await page.getByRole("button", { name: "接続編集を取消", exact: true }).click();
   await reconnect.waitFor({ state: "detached" });
 
-  await kbCanvas.locator(".concept-node").first().press("Enter");
-  await page.getByRole("button", { name: "パレットに戻す" }).click();
-  await page.getByRole("alert").filter({ hasText: "先にパレットに戻してください" }).waitFor();
-  await page.getByRole("button", { name: "編集欄を閉じる" }).click();
-  await kbLink.click();
-  await page.getByRole("button", { name: "パレットに戻す" }).click();
-  await kbLink.waitFor({ state: "detached" });
-  assert.equal(await page.locator(".kit-palette-part.is-link:not(:disabled)").count(), 1);
-  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await nodeFor(sourceConceptId).press("Enter");
+  await kbDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+  await kbDrawer.getByRole("alert").filter({ hasText: "先にパレットに戻してください" }).waitFor();
+  assert.equal(await nodeFor(sourceConceptId).count(), 1);
+  assert.equal(await kbLink.count(), 1);
+  await kbDrawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+
+  // Reverse the existing link through the drawer, then re-read the saved graph.
+  await beginKBLinkEdit();
+  await reconnect.locator(".is-source").dragTo(nodeFor(targetConceptId), { targetPosition: { x: 16, y: 16 } });
+  const savedReconnect = page.waitForResponse((response) =>
+    response.request().method() === "PATCH" &&
+    new URL(response.url()).pathname === `/api/links/${originalLinkId}/reconnect`,
+  );
+  await reconnect.locator(".is-target").dragTo(nodeFor(sourceConceptId), { targetPosition: { x: 16, y: 16 } });
+  assert.ok((await savedReconnect).ok(), "KB drawer reconnect saved");
+  await reconnect.waitFor({ state: "detached" });
+  await page.reload();
   await kbLink.waitFor();
+  const reversedLinks = (await readKB()).links.filter((link) => link.kitLinkItemId === kitLinkItemId);
+  assert.equal(reversedLinks.length, 1);
+  assert.equal(reversedLinks[0].id, originalLinkId);
+  assert.equal(reversedLinks[0].sourceConceptId, targetConceptId);
+  assert.equal(reversedLinks[0].targetConceptId, sourceConceptId);
+  console.log("KB_REAL_DB_DRAWER_RECONNECT_RELOAD_PASS");
+
+  await kbLink.click();
+  await kbDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+  await kbLink.waitFor({ state: "detached" });
+  const returnedKB = await readKB();
+  assert.equal(returnedKB.links.filter((link) => link.kitLinkItemId === kitLinkItemId).length, 0);
+  assert.equal(returnedKB.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId)?.used, false);
+  const returnedPart = page.locator(".is-kb-palette .kit-palette-part.is-link").filter({
+    has: page.getByText(originalKBLink.label, { exact: true }),
+  });
+  await returnedPart.waitFor();
+  assert.equal(await returnedPart.isEnabled(), true);
+
+  // Reuse that part via the palette and restore the original direction for the later match checks.
+  await returnedPart.scrollIntoViewIfNeeded();
+  const returnPartBox = await returnedPart.boundingBox();
+  const reuseViewportBox = await kbCanvas.locator(".concept-canvas-viewport").boundingBox();
+  assert.ok(returnPartBox && reuseViewportBox);
+  await page.mouse.move(returnPartBox.x + returnPartBox.width / 2, returnPartBox.y + returnPartBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(reuseViewportBox.x + 250, reuseViewportBox.y + 100, { steps: 15 });
+  await page.mouse.move(reuseViewportBox.x + 255, reuseViewportBox.y + 105);
+  await page.mouse.up();
+  const reusedDraft = kbCanvas.locator(".link-connector.is-temporary");
+  await reusedDraft.waitFor();
+  await reusedDraft.locator(".is-source").dragTo(nodeFor(sourceConceptId), { targetPosition: { x: 16, y: 16 } });
+  const savedReuse = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    new URL(response.url()).pathname === `/api/maps/${beforeKB.id}/kit-links/${kitLinkItemId}`,
+  );
+  await reusedDraft.locator(".is-target").dragTo(nodeFor(targetConceptId), { targetPosition: { x: 16, y: 16 } });
+  const reuseResponse = await savedReuse;
+  assert.equal(reuseResponse.status(), 201);
+  const reusedLink: SavedKitLink = await reuseResponse.json();
+  assert.equal(reusedLink.kitLinkItemId, kitLinkItemId);
+  assert.equal(reusedLink.sourceConceptId, sourceConceptId);
+  assert.equal(reusedLink.targetConceptId, targetConceptId);
+  await labelForLink(reusedLink.id).waitFor();
+  await page.reload();
+  await labelForLink(reusedLink.id).waitFor();
+  const reloadedKB = await readKB();
+  const reloadedLinks = reloadedKB.links.filter((link) => link.kitLinkItemId === kitLinkItemId);
+  assert.equal(reloadedLinks.length, 1);
+  assert.equal(reloadedLinks[0].id, reusedLink.id);
+  assert.equal(reloadedLinks[0].sourceConceptId, sourceConceptId);
+  assert.equal(reloadedLinks[0].targetConceptId, targetConceptId);
+  assert.equal(reloadedKB.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId)?.used, true);
+  assert.equal(await returnedPart.isDisabled(), true);
+  console.log("KB_REAL_DB_RETURN_REUSE_RELOAD_PASS");
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.getByRole("button", { name: "一時提出", exact: true }).click();

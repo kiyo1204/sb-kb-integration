@@ -1848,6 +1848,36 @@ span.kit-practice-feedback.is-mismatch::before {
   color: #fff;
 }
 
+.kit-part-drawer .kit-part-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0;
+}
+
+.kit-part-drawer .kit-part-actions > button {
+  flex: 1 1 8.5rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.kit-part-drawer .kit-part-actions > button:enabled {
+  border-color: var(--learner-control-border);
+  background: #fff;
+  color: var(--ink);
+}
+
+.kit-part-drawer .kit-part-actions > .kit-edit-connection:enabled {
+  background: #e6efe8;
+}
+
+.kit-part-drawer button:focus-visible {
+  outline: 3px solid #1d4eda;
+  outline-offset: 2px;
+}
+
 /* Completed maps sit inside learner pages whose generic 44px tap target also matches these visual handles. */
 .concept-canvas button.link-connector-handle {
   box-sizing: border-box;

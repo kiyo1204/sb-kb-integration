@@ -1,5 +1,6 @@
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
+import { KitPartActions } from "./KitPartActions";
 import { readKitLinkResults } from "./kit-link-results";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -1104,14 +1105,14 @@ function KitPracticeCanvas({
             />
           </div>
           {selectedConcept && (
-            <aside className="map-editor-drawer" aria-label="概念の操作">
+            <aside className="map-editor-drawer kit-part-drawer" aria-label="概念の操作">
               <div className="map-editor-drawer-heading">
                 <h2>概念を編集</h2>
                 <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedConceptId(null)}>×</button>
               </div>
               <div className="map-editor-drawer-form">
                 <p>選択中の概念：<strong>{selectedConcept.label}</strong></p>
-                <button type="button" onClick={() => {
+                <KitPartActions onReturn={() => {
                   const conceptId = selectedConcept.id;
                   if (links.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId) ||
                       kitDrafts.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)) {
@@ -1126,22 +1127,22 @@ function KitPracticeCanvas({
                     invalidateResult();
                     setSelectedConceptId(null);
                   }
-                }}>パレットに戻す</button>
+                }} />
                 {returnError && <p role="alert">{returnError}</p>}
               </div>
             </aside>
           )}
           {selectedLink && (
-            <aside className="map-editor-drawer" aria-label="マップ編集">
+            <aside className="map-editor-drawer kit-part-drawer" aria-label="マップ編集">
               <div className="map-editor-drawer-heading">
                 <h2>リンクを編集</h2>
                 <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedLinkId(null)}>×</button>
               </div>
               <div className="map-editor-drawer-form">
-                <button type="button" onClick={() => canvasTools.current?.editConnection?.(selectedLink)}>接続を編集</button>
-                <p className="link-label-fixed">キット由来のリンク名称：<strong>{selectedLink.label}</strong></p>
-                <div className="map-editor-drawer-actions">
-                  <button type="button" className="is-danger" onClick={() => {
+                <p className="link-label-fixed"><strong>{selectedLink.label}</strong></p>
+                <KitPartActions
+                  onEditConnection={() => canvasTools.current?.editConnection?.(selectedLink)}
+                  onReturn={() => {
                     if (update((current) => ({
                       ...current,
                       placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
@@ -1150,8 +1151,8 @@ function KitPracticeCanvas({
                       invalidateResult();
                       setSelectedLinkId(null);
                     }
-                  }}>パレットに戻す</button>
-                </div>
+                  }}
+                />
               </div>
             </aside>
           )}
