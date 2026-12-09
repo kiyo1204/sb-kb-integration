@@ -149,7 +149,7 @@ function CreateRun() {
     }
   }
   return (
-    <main className="materials-page">
+    <main className="materials-page researcher-non-map">
       <Header create />
       <div className="materials-content">
         <div className="material-summary">
@@ -324,7 +324,7 @@ function RunList() {
   const created = new URLSearchParams(window.location.search).get("created"),
     saved = runs?.find((r) => r.id === created);
   return (
-    <main className="materials-page">
+    <main className="materials-page researcher-non-map">
       <Header create={false} />
       <div className="materials-content">
         <div className="material-summary">
@@ -375,44 +375,45 @@ function RunList() {
           ) : (
             runs && (
               <div
-                className="material-table-scroll"
+                className="material-table-scroll run-list-scroll"
                 tabIndex={0}
                 aria-label="実施一覧の表"
               >
-                <table className="runs-table">
-                  <thead>
-                    <tr>
-                      <th>実施名</th>
-                      <th>使用教材版</th>
-                      <th>予定人数</th>
-                      <th>
+                <table className="runs-table" role="table">
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th scope="col" role="columnheader">実施名</th>
+                      <th scope="col" role="columnheader">使用教材版</th>
+                      <th scope="col" role="columnheader">予定人数</th>
+                      <th scope="col" role="columnheader">
                         登録済み参加者
                         <br />
                         Session数
                       </th>
-                      <th>状態</th>
-                      <th>作成日時（JST）</th>
-                      <th>操作</th>
+                      <th scope="col" role="columnheader">状態</th>
+                      <th scope="col" role="columnheader">作成日時（JST）</th>
+                      <th scope="col" role="columnheader">操作</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody role="rowgroup">
                     {runs.map((r) => (
                       <tr
+                        role="row"
                         key={r.id}
                         className={r.id === created ? "is-new-run" : ""}
                       >
-                        <td>{r.name}<br /><span className="material-muted">{r.runKind === "rehearsal" ? "リハーサル実施" : "通常実施"}</span></td>
-                        <td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">実施名</span><div>{r.name}<br /><span className="material-muted">{r.runKind === "rehearsal" ? "リハーサル実施" : "通常実施"}</span></div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">使用教材版</span><div>
                           <a href={`/research/materials/${r.catalogVersionId}`}>
                             {r.materialTitle} / バージョン {r.materialVersion}
                           </a>
                           <small className="run-duration">
                             統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : `${r.integrationSeconds}秒`}
                           </small>
-                        </td>
-                        <td>{r.plannedParticipants}</td>
-                        <td>{r.registeredSessions}</td>
-                        <td>
+                        </div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">予定人数</span><div>{r.plannedParticipants}</div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">登録済み参加者数</span><div>{r.registeredSessions}</div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">状態</span><div>
                           <span
                             className={`material-badge run-state-badge run-state-${r.state.toLowerCase()}`}
                           >
@@ -420,9 +421,9 @@ function RunList() {
                               ? "準備中"
                               : r.state === "RUNNING" ? "実施中" : r.state === "ENDED" ? "終了" : "未対応の状態"}
                           </span>
-                        </td>
-                        <td>{date(r.createdAt)}</td>
-                        <td><a href={`/research/experiment-runs/${r.id}`}>実施詳細</a></td>
+                        </div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">作成日時（JST）</span><div>{date(r.createdAt)}</div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">操作</span><div><a className="session-secondary-button" href={`/research/experiment-runs/${r.id}`}>実施詳細</a></div></td>
                       </tr>
                     ))}
                   </tbody>

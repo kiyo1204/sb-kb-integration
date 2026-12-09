@@ -1,6 +1,7 @@
-/* Non-map learner pages share the map screens' type scale and controls. */
+/* Non-map pages share the map screens' type scale. */
 .home-page.is-signed-out,
-.session-page.is-learner.learner-non-map {
+.session-page.is-learner.learner-non-map,
+.researcher-non-map {
   font-family: "Noto Sans JP", "Yu Gothic UI", sans-serif;
   font-size: 16px;
   line-height: 1.55;
