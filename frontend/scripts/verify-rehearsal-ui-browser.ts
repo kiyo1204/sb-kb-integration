@@ -2165,6 +2165,8 @@ try {
     const practiceReference = activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" });
     const sbReference = activeTutorialPanel.getByRole("region", { name: "本人のScratch-Build練習マップ" });
     const sources = activeTutorialPanel.getByRole("region", { name: "統合に使う資料" });
+    assert.equal(await sources.getByRole("heading", { name: "統合に使う資料", exact: true }).count(), 0,
+      "the materials region retains its accessible name without a visible heading");
     const referencesButton = sources.getByRole("button", { name: "参照マップ", exact: true });
     assert.equal(await sources.getByRole("button", { name: "キット一覧", exact: true }).getAttribute("aria-pressed"), "true");
     await referencesButton.focus();
@@ -2186,6 +2188,8 @@ try {
     assert.ok(materialsBounds && editBounds && materialsBounds.x + materialsBounds.width <= editBounds.x);
     assert.ok(editBounds.width > materialsBounds.width);
     const materialSize = sources.getByRole("slider", { name: "資料の表示サイズ" });
+    assert.equal(await materialSize.getAttribute("aria-valuetext"), "3 / 5",
+      "practice reference materials start at the third of five sizes");
     const referenceViewport = sbReference.locator(".concept-canvas-viewport");
     const initialReferenceBounds = await referenceViewport.boundingBox();
     await materialSize.press("End");
@@ -2196,6 +2200,12 @@ try {
     assert.ok(tallerReference.height > initialReferenceBounds.height);
     await assertReferenceMapFits(sbReference, "enlarged practice Scratch-Build reference at 100%");
     await assertReferenceMapFits(practiceReference, "enlarged practice Kit-Build reference at 100%");
+    for (const [reference, title] of [[sbReference, "Scratch-Build"], [practiceReference, "Kit-Build"]] as const) {
+      const controls = reference.locator(".map-study-controls");
+      await controls.getByRole("button", { name: "全体表示", exact: true }).click();
+      await controls.getByText("100%", { exact: true }).waitFor();
+      await assertReferenceMapFits(reference, `enlarged practice ${title} reference after fit`);
+    }
     await materialSize.press("Home");
     await tutorialPage.setViewportSize({ width: 390, height: 844 });
     const openMaterials = sources.getByRole("button", { name: "資料を開く" });
@@ -2249,6 +2259,9 @@ try {
     assert.equal(await activeTutorialPanel.locator(".concept-node h3").filter({ hasText: /^光合成/ }).count(), 1);
 
     const kit = activeTutorialPanel.getByRole("region", { name: "キット一覧" });
+    await kit.getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
+    assert.equal(await kit.getByRole("heading", { name: /光合成/ }).count(), 0,
+      "integration kit list does not repeat the goal map name");
     const photosynthesisPart = kit.getByRole("button", { name: /光合成/ });
     assert.ok(await photosynthesisPart.isEnabled());
     const copiedNodes = activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-sb-"]');
@@ -2310,7 +2323,7 @@ try {
       assert.equal(await added.count(), 0);
       assert.equal(await activeTutorialPanel.getByText("追加リンク", { exact: true }).count(), 0);
     }
-    await kit.getByRole("heading", { name: "練習用キット：光合成" }).waitFor();
+    await kit.getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
     const plantPart = kit.getByRole("button", { name: /植物/ });
     await plantPart.dispatchEvent("dragstart", { dataTransfer: await tutorialPage.evaluateHandle(() => new DataTransfer()) });
     await plantPart.dispatchEvent("dragend");
@@ -2387,7 +2400,7 @@ try {
       "display ordinals preserve the original concept IDs",
     );
 
-    assert.equal(await kit.getByRole("heading", { name: "練習用キット：光合成" }).count(), 1);
+    assert.equal(await kit.getByRole("heading", { name: "キット一覧", exact: true }).count(), 1);
     const integrationZoom = await exerciseCanvasZoomControls(activeTutorialPanel);
     await practiceKbNode.scrollIntoViewIfNeeded();
     const practiceKbBox = await practiceKbNode.boundingBox();
