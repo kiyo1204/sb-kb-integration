@@ -3890,11 +3890,13 @@ function MapEditorShell({
             {draftKey !== null && <p>接続編集中のヒントです。最終提出の判定には反映されません。</p>}
           </div>
           <KitLinkFeedbackLegend mismatchLabel="誤接続" />
-          <section aria-label="接続のヒント">
-            {visibleKitFeedback.result.missingPairs?.map(({ from, to }, index) =>
-              <p key={index}>不足する関係：{uiText(from)} → {uiText(to)}</p>
-            )}
-          </section>
+          {!experimentKB && (
+            <section aria-label="接続のヒント">
+              {visibleKitFeedback.result.missingPairs?.map(({ from, to }, index) =>
+                <p key={index}>不足する関係：{uiText(from)} → {uiText(to)}</p>
+              )}
+            </section>
+          )}
           <button type="button" className="kit-feedback-check-button" onClick={() => { onClearKitFeedback(); kitCheckButtonRef.current?.focus(); }}>フィードバックを消す</button>
         </section>
       )}
@@ -4813,7 +4815,7 @@ export function ConceptCanvas({
   const japanesePractice = mapType === "KB" && kitPaletteCopy === "kits";
   const [showKbReference, setShowKbReference] = useState(() => Boolean(integrationKbReference && "sessionId" in integrationKbReference));
   const [materialsOpen, setMaterialsOpen] = useState(false);
-  const [materialsSize, setMaterialsSize] = useState(0);
+  const [materialsSize, setMaterialsSize] = useState(2);
   const materialsId = useId();
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
@@ -6475,7 +6477,6 @@ export function ConceptCanvas({
         aria-label={integrationKbReference ? "統合に使う資料" : undefined}>
         {integrationKbReference && (
           <div className="integration-materials-heading">
-            <h2>統合に使う資料</h2>
             <button type="button" className="session-secondary-button integration-materials-toggle"
               aria-controls={materialsId} aria-expanded={materialsOpen}
               onClick={() => setMaterialsOpen((open) => !open)}>
@@ -6524,7 +6525,7 @@ export function ConceptCanvas({
               <div className="kit-palette-heading">
                 <div>
                   {mapType !== "KB" && <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>}
-                  <h2>{mapType === "KB" ? "キット一覧" : kitDefinitionName}</h2>
+                  <h2>{mapType === "KB" || mapType === "INTEGRATION" ? "キット一覧" : kitDefinitionName}</h2>
                 </div>
               </div>
               <p className="kit-palette-instructions">キットから部品をドラッグして配置します。</p>

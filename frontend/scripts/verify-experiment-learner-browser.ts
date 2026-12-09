@@ -130,6 +130,84 @@ async function openCompletedMap(page: import("playwright").Page, label: string) 
   return map;
 }
 
+async function measureCompletedMapHandles(map: import("playwright").Locator) {
+  return map.locator(".link-connector").first().locator(".link-connector-handle").evaluateAll((handles) =>
+    handles.map((handle) => {
+      const bounds = handle.getBoundingClientRect();
+      const style = getComputedStyle(handle);
+      return {
+        width: bounds.width,
+        height: bounds.height,
+        borderRadius: style.borderRadius,
+        cssWidth: style.width,
+        cssHeight: style.height,
+        minHeight: style.minHeight,
+        padding: style.padding,
+        flexBasis: style.flexBasis,
+        ariaLabel: handle.getAttribute("aria-label"),
+      };
+    }),
+  );
+}
+
+async function assertCompletedMapHandleGeometry(map: import("playwright").Locator, label: string) {
+  const connector = map.locator(".link-connector").first();
+  const handles = await measureCompletedMapHandles(map);
+  assert.equal(handles.length, 2, label + ": both endpoint handles are rendered");
+  for (const handle of handles) {
+    assert.ok(handle.width > 0 && handle.height > 0, label + ": endpoint handle is visible");
+    assert.ok(Math.abs(handle.width - handle.height) < 0.5,
+      label + ": endpoint handle remains round: " + JSON.stringify(handle));
+    assert.ok(Math.abs(parseFloat(handle.cssWidth) - parseFloat(handle.cssHeight)) < 0.05,
+      label + ": computed endpoint dimensions remain square");
+    assert.ok(parseFloat(handle.cssHeight) < 20,
+      label + ": endpoint handle overrides the learner tap-target height");
+    assert.ok(Math.abs(parseFloat(handle.minHeight) - parseFloat(handle.cssHeight)) < 0.05,
+      label + ": endpoint handle keeps its visual minimum height");
+    assert.equal(handle.padding, "0px", label + ": endpoint handle has no padding distortion");
+    assert.ok(Math.abs(parseFloat(handle.flexBasis) - parseFloat(handle.cssWidth)) < 0.05,
+      label + ": endpoint handle does not shrink in its connector row");
+    assert.equal(handle.borderRadius, "50%", label + ": endpoint handle keeps circular styling");
+  }
+  assert.match(handles[0].ariaLabel ?? "", /始点/);
+  assert.match(handles[1].ariaLabel ?? "", /矢印の先/);
+  const sideOrder = await connector.evaluate((element) => {
+    const label = element.querySelector<HTMLElement>(".link-connector-label");
+    const source = element.querySelector<HTMLElement>(".link-connector-handle.is-source");
+    const target = element.querySelector<HTMLElement>(".link-connector-handle.is-target");
+    if (!label || !source || !target) return null;
+    const labelBounds = label.getBoundingClientRect();
+    const sourceBounds = source.getBoundingClientRect();
+    const targetBounds = target.getBoundingClientRect();
+    return {
+      sourceCenter: sourceBounds.left + sourceBounds.width / 2,
+      labelCenter: labelBounds.left + labelBounds.width / 2,
+      targetCenter: targetBounds.left + targetBounds.width / 2,
+    };
+  });
+  assert.ok(sideOrder && sideOrder.sourceCenter < sideOrder.labelCenter && sideOrder.labelCenter < sideOrder.targetCenter,
+    label + ": endpoint handles stay on the correct sides of the link label");
+  return handles[0].width;
+}
+
+async function verifyCompletedMapHandleZoom(map: import("playwright").Locator, label: string) {
+  const initialDiameter = await assertCompletedMapHandleGeometry(map, label + " initial fit");
+  const controls = map.locator(".map-study-controls");
+  await controls.getByRole("button", { name: new RegExp("を拡大$") }).click();
+  const enlargedDiameter = await assertCompletedMapHandleGeometry(map, label + " enlarged");
+  assert.ok(enlargedDiameter > initialDiameter * 1.05,
+    label + ": handle size follows the map zoom");
+  await controls.getByRole("button", { name: new RegExp("を縮小$") }).click();
+  await controls.getByRole("button", { name: new RegExp("を縮小$") }).click();
+  const reducedDiameter = await assertCompletedMapHandleGeometry(map, label + " reduced");
+  assert.ok(reducedDiameter < initialDiameter * 0.95,
+    label + ": handle size follows zooming out");
+  await controls.getByRole("button", { name: "全体表示", exact: true }).click();
+  const restoredDiameter = await assertCompletedMapHandleGeometry(map, label + " fit reset");
+  assert.ok(Math.abs(restoredDiameter - initialDiameter) < 0.5,
+    label + ": fit reset restores the initial handle size");
+}
+
 async function verifyCompletedMapAfterEnd(page: import("playwright").Page) {
   const path = `**/api/sessions/${sid}/completed-maps/PRIOR`;
   let release!: () => void;
@@ -1158,7 +1236,8 @@ learnerFlow: try {
   assert.doesNotMatch(await inlineFeedback.innerText(), /概念 \d+\/\d+/);
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.doesNotMatch(await inlineFeedback.innerText(), /：(?:未接続|片側接続)/);
-  await inlineFeedback.getByText("不足する関係：TEST ONLY seed → TEST ONLY second", { exact: true }).waitFor();
+  assert.equal(await inlineFeedback.getByRole("region", { name: "接続のヒント" }).count(), 0,
+    "main KB feedback shows no missing concept-pair hint");
   await page.screenshot({ path: join(dir, "kb-mismatch.png"), fullPage: true });
   await clearFeedback.click();
   await inlineFeedback.waitFor({ state: "hidden" });
@@ -1379,8 +1458,9 @@ learnerFlow: try {
   assert.equal(await reconnect.locator(".is-source.is-connected").count(), 1);
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
   assert.doesNotMatch(await inlineFeedback.innerText(), /：(?:未接続|片側接続)/);
-  await inlineFeedback.getByText("不足する関係：TEST ONLY seed → TEST ONLY second", { exact: true }).waitFor();
   await inlineFeedback.getByText(/接続編集中のヒントです/).waitFor();
+  assert.equal(await inlineFeedback.getByRole("region", { name: "接続のヒント" }).count(), 0,
+    "main KB feedback does not expose the missing concept pair");
   assert.ok(await page.getByRole("button", { name: "最終提出", exact: true }).isDisabled());
   await clearFeedback.click();
   await inlineFeedback.waitFor({ state: "hidden" });
@@ -1550,10 +1630,23 @@ learnerFlow: try {
   await verifyManualIntegrationAfterDeadline(page);
   const sbReference = page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" });
   const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
+  const materials = page.getByRole("region", { name: "統合に使う資料", exact: true });
+  const materialsSize = materials.getByRole("slider", { name: "資料の表示サイズ", exact: true });
+  assert.equal(await materials.getByRole("heading", { name: "統合に使う資料", exact: true }).count(), 0,
+    "the materials region keeps its accessible name without a visible heading");
+  assert.equal(await materialsSize.getAttribute("aria-valuetext"), "3 / 5",
+    "production reference materials start at the third of five sizes");
   await sbReference.locator(".concept-node").first().waitFor();
   await kbReference.locator(".concept-node").first().waitFor();
   await assertReferenceMapFits(sbReference, "production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
+  await materialsSize.press("End");
+  for (const [reference, label] of [[sbReference, "Scratch-Build"], [kbReference, "Kit-Build"]] as const) {
+    const controls = reference.locator(".map-study-controls");
+    await controls.getByRole("button", { name: "全体表示", exact: true }).click();
+    await controls.getByText("100%", { exact: true }).waitFor();
+    await assertReferenceMapFits(reference, `production ${label} reference after material resize and fit`);
+  }
   const leftReference = await sbReference.boundingBox();
   const rightReference = await kbReference.boundingBox();
   assert.ok(leftReference && rightReference);
@@ -1581,6 +1674,7 @@ learnerFlow: try {
   assert.equal(await page.locator(".kit-palette").count(), 0);
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await page.locator(".kit-palette").waitFor();
+  await page.locator(".kit-palette-heading").getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
   await page.route(`**/api/sessions/${sid}/integration-prior-reference`, (route) =>
     route.fulfill({ status: 500, json: { error: "test_only_failure" } }),
   );
@@ -1612,6 +1706,8 @@ learnerFlow: try {
   const sourceId = await source.getAttribute("data-concept-id");
   const targetId = await target.getAttribute("data-concept-id");
   assert.ok(sourceId && targetId && sourceId !== targetId);
+  const sourceLabel = await source.locator("h3").innerText();
+  const targetLabel = await target.locator("h3").innerText();
   await importedDraft.locator(".is-target").dragTo(source);
   const imported = page.waitForResponse((r) =>
     r.request().method() === "POST" && /\/kit-links\/[^/]+\/import$/.test(new URL(r.url()).pathname),
@@ -1623,6 +1719,7 @@ learnerFlow: try {
   assert.equal(importedLink.sourceConceptId, sourceId);
   assert.equal(importedLink.targetConceptId, targetId);
   await importedDraft.waitFor({ state: "detached" });
+  const importedLinkLabel = await integrationEditor.locator(`[data-connector-id="${importedLink.id}"] .link-connector-label`).innerText();
   await page.reload();
   await integrationEditor.locator(`[data-connector-id="${importedLink.id}"]`).waitFor();
   const savedKitLink = await page.evaluate(async ({ mapId, id }) => {
@@ -1634,16 +1731,35 @@ learnerFlow: try {
   assert.equal(savedKitLink.sourceConceptId, sourceId);
   assert.equal(savedKitLink.targetConceptId, targetId);
   assert.equal(savedKitLink.kitLinkItemId, importedLink.kitLinkItemId);
+  const submittedConnectorStyle = await integrationEditor.locator(`[data-connector-id="${importedLink.id}"]`).getAttribute("style");
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
   await page.getByRole("button", { name: "次へ", exact: true }).click();
   await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
-  await openCompletedMap(page, "Scratch-Build");
-  await openCompletedMap(page, "Kit-Build");
+  const completedScratch = await openCompletedMap(page, "Scratch-Build");
+  if (await completedScratch.locator(".link-connector").count())
+    await verifyCompletedMapHandleZoom(completedScratch, "submitted Scratch-Build map");
+  const completedKit = await openCompletedMap(page, "Kit-Build");
+  if (await completedKit.locator(".link-connector").count())
+    await verifyCompletedMapHandleZoom(completedKit, "submitted Kit-Build map");
   const completedIntegration = await openCompletedMap(page, "統合マップ");
-  await completedIntegration.locator(`[data-connector-id="${importedLink.id}"]`).waitFor();
+  const completedLink = completedIntegration.locator(`[data-connector-id="${importedLink.id}"]`);
+  await completedLink.waitFor();
+  assert.equal(await completedLink.getAttribute("style"), submittedConnectorStyle,
+    "the submitted relation keeps its saved position");
+  const submittedLinkDescriptions = await completedIntegration.locator(".concept-edge-hit-target").evaluateAll((paths) =>
+    paths.map((path) => path.getAttribute("aria-label") ?? ""),
+  );
+  assert.ok(submittedLinkDescriptions.some((label) =>
+    label.includes(`${sourceLabel} → ${importedLinkLabel} → ${targetLabel}`)),
+  "the submitted read-only map preserves link direction and endpoint concepts");
+  await verifyCompletedMapHandleZoom(completedIntegration, "submitted integration map");
   await page.reload();
   const reopened = page.getByRole("region", { name: "統合マップ（読み取り専用）", exact: true });
-  await reopened.locator(`[data-connector-id="${importedLink.id}"]`).waitFor();
+  const reopenedLink = reopened.locator(`[data-connector-id="${importedLink.id}"]`);
+  await reopenedLink.waitFor();
+  assert.equal(await reopenedLink.getAttribute("style"), submittedConnectorStyle,
+    "reload restores the same submitted relation position and direction");
+  await verifyCompletedMapHandleZoom(reopened, "reloaded submitted integration map");
   await page.screenshot({ path: join(dir, "p08.png"), fullPage: true });
   console.log("Completed map browser: three submitted maps and same-tab reload PASS");
   console.log(
