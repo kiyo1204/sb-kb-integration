@@ -402,6 +402,19 @@ export default function ExperimentParticipantsPage({
                 >
                   実施の研究用Excel（11シート）
                 </button>
+                <button
+                  className="session-secondary-button"
+                  type="button"
+                  onClick={() =>
+                    void downloadApiFile(
+                      `/api/research/experiment-runs/${runId}/operation-log.xlsx`,
+                    ).catch((e) =>
+                      setError(e instanceof Error ? e.message : "ファイルを取得できませんでした。"),
+                    )
+                  }
+                >
+                  操作ログ（閲覧用）
+                </button>
               </p>}
             </section>
             <section className="material-panel material-series">

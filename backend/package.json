@@ -70,6 +70,7 @@
     "test:experiment-research": "tsx src/scripts/verify-experiment-research.ts",
     "test:experiment-flow-config": "tsx src/scripts/verify-experiment-flow-config.ts",
     "test:experiment-enablement": "tsx src/scripts/verify-experiment-enablement.ts",
+    "test:readable-operation-workbook": "tsx src/scripts/verify-readable-operation-workbook.ts",
     "test:research-workbook": "tsx src/scripts/verify-research-workbook.ts"
   },
   "dependencies": {

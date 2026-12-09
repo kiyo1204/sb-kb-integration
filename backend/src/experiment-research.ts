@@ -1,7 +1,8 @@
 import type { Express } from "express";
 import type { Pool, PoolClient } from "pg";
 import { principalOf } from "./access-control.js";
-import { buildResearchWorkbook, loadWorkbookEvents, ResearchWorkbookLimitError } from "./research-workbook.js";
+import { readableOperationSheets } from "./readable-operation-workbook.js";
+import { buildWorkbook, buildResearchWorkbook, loadWorkbookEvents, ResearchWorkbookLimitError } from "./research-workbook.js";
 import {
   buildSessionRawExport,
   type SessionRawExport,
@@ -108,7 +109,7 @@ export function experimentStatesCsv(rows: Array<Record<string, unknown>>) {
 
 /** Bulk reads share one DB snapshot and the existing request safety budget. No R05 joins. */
 export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
-  for (const suffix of ["research", "research.json", "research.csv", "research.xlsx"])
+  for (const suffix of ["research", "research.json", "research.csv", "research.xlsx", "operation-log.xlsx"])
     app.get(
       `/api/research/experiment-runs/:runId/${suffix}`,
       async (req, res) => {
@@ -183,7 +184,20 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             },
             client,
           );
-          const body = suffix.endsWith(".xlsx")
+          const readable = suffix === "operation-log.xlsx";
+          let operationWorkbook: Buffer | undefined;
+          if (readable) {
+            const sessionIds = ids.map((row) => String(row.session_id));
+            const labels = await redactResearchOutput((await client.query<{ id: string; label: string | null }>(
+              "SELECT id, participant_code AS label FROM sessions WHERE id=ANY($1::uuid[])",
+              [sessionIds],
+            )).rows, client);
+            const events = await loadWorkbookEvents(client, sessionIds);
+            operationWorkbook = await buildWorkbook(readableOperationSheets(
+              events, new Map(labels.map(({ id, label }) => [id, label])),
+            ));
+          }
+          const body = operationWorkbook ?? (suffix.endsWith(".xlsx")
             ? await buildResearchWorkbook({
                 run: data.run,
                 sessions: data.sessions,
@@ -195,7 +209,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               })
             : suffix.endsWith(".csv")
               ? experimentStatesCsv(data.sessions.flatMap(experimentStateRows))
-              : data;
+              : data);
           await client.query("COMMIT");
           client.release();
           client = null;
@@ -215,7 +229,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
           if (suffix.endsWith(".xlsx"))
             res
               .set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-              .set("Content-Disposition", `attachment; filename="run-${runId}-research.xlsx"`)
+              .set("Content-Disposition", `attachment; filename="run-${runId}-${readable ? "operation-log" : "research"}.xlsx"`)
               .set("Cache-Control", "no-store");
           return Buffer.isBuffer(body) ? res.send(body) : typeof body === "string" ? res.send(body) : res.json(body);
         } catch (error) {
