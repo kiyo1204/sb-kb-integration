@@ -1,6 +1,7 @@
 // Synthetic display fixtures only. No database, credentials or real participant data.
 import assert from "node:assert/strict";
 import { requestDigest } from "../src/client-identity";
+import type { IntegrationPracticeProgress } from "../src/practice-progress";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -2263,6 +2264,24 @@ try {
     assert.equal(await kit.getByRole("heading", { name: /光合成/ }).count(), 0,
       "integration kit list does not repeat the goal map name");
     const photosynthesisPart = kit.getByRole("button", { name: /光合成/ });
+    async function assertPhotosynthesisUsed(page: Page) {
+      const panel = page.locator(".tutorial-practice-panel:not([hidden])");
+      const part = panel.getByRole("region", { name: "キット一覧" }).getByRole("button", { name: /光合成/ });
+      await part.getByText("使用済み", { exact: true }).waitFor();
+      assert.ok(await part.isDisabled());
+      assert.equal(await part.getAttribute("draggable"), "false");
+      const canvas = panel.locator(".is-map-editor-canvas .concept-canvas");
+      const before = await canvas.locator(".concept-node").count();
+      await canvas.evaluate((element, itemId) => {
+        const { left, top } = element.getBoundingClientRect();
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData("application/x-kbcm-kit-part", JSON.stringify({ kind: "concept", itemId }));
+        element.dispatchEvent(new DragEvent("drop", {
+          bubbles: true, cancelable: true, dataTransfer, clientX: left + 650, clientY: top + 200,
+        }));
+      }, tutorialKitConceptItems.photosynthesis);
+      assert.equal(await canvas.locator(".concept-node").count(), before, "a repeated drop cannot place the same Kit item");
+    }
     assert.ok(await photosynthesisPart.isEnabled());
     const copiedNodes = activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-sb-"]');
     assert.deepEqual(await readNodes(copiedNodes), sbSnapshot, "initial integration copies SB labels and placement");
@@ -2386,7 +2405,7 @@ try {
       await activeTutorialPanel.getByRole("note").innerText(),
       /Scratch-Build由来：光合成 \(1\).*Kit-Build由来：光合成 \(2\)/,
     );
-    assert.ok(await photosynthesisPart.isDisabled());
+    await assertPhotosynthesisUsed(tutorialPage);
     const importedPhotosynthesisId = await practiceKbNode.getAttribute("data-concept-id");
     assert.ok(importedPhotosynthesisId);
     const displayedOptions = await practiceMergePanel.getByLabel("概念A").locator("option").allTextContents();
@@ -2438,6 +2457,7 @@ try {
       "selecting the two origins completes the identification task",
     );
     let integrationRecoverySeed: string | null = null;
+    let integrationFirstMerge: string | null = null;
     if (inlineP02) {
       const integrationKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:INTEGRATION`;
       const readProgress = () => tutorialPage.evaluate((key) => sessionStorage.getItem(key), integrationKey);
@@ -2482,6 +2502,10 @@ try {
       await dialog.accept();
     });
     await practiceMergeButton.click();
+    if (inlineP02) {
+      integrationFirstMerge = await tutorialPage.evaluate((key) => sessionStorage.getItem(key),
+        `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:INTEGRATION`);
+    }
     assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2);
     assert.equal(await activeTutorialPanel.locator('.concept-node[data-concept-id="practice-sb-photosynthesis"]').count(), 0);
     assert.equal(await practiceKbNode.count(), 0);
@@ -2490,9 +2514,11 @@ try {
       "3 / 4 件達成",
       "only an actual local merge completes the Merge task",
     );
-    assert.ok(await photosynthesisPart.isEnabled(), "the palette part is reusable after a merge");
-    await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "光合成", { x: 650, y: 200 });
-    await practiceKbNode.waitFor();
+    await assertPhotosynthesisUsed(tutorialPage);
+    assert.ok(await kit.getByRole("button", { name: /二酸化炭素/ }).isEnabled());
+    await activeTutorialPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
+    await activeTutorialPanel.getByLabel("概念名").fill("光合成");
+    await activeTutorialPanel.getByRole("button", { name: "概念を追加", exact: true }).click();
     const mergeOptions = await practiceMergePanel.getByLabel("概念A").locator("option").evaluateAll((options) =>
       options.filter((option) => option.textContent?.startsWith("光合成 (")).map((option) => (option as HTMLOptionElement).value),
     );
@@ -2500,9 +2526,12 @@ try {
     await practiceMergePanel.getByLabel("概念A").selectOption(mergeOptions[0]);
     await practiceMergePanel.getByLabel("概念B").selectOption(mergeOptions[1]);
     assert.equal(await practiceMergeButton.isEnabled(), true, "merging again remains available after earning the task");
+    await practiceMergePanel.getByLabel("マージ後の名称").fill("二酸化炭素");
     tutorialPage.once("dialog", (dialog) => dialog.accept());
     await practiceMergeButton.click();
     assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2);
+    await assertPhotosynthesisUsed(tutorialPage);
+    assert.ok(await kit.getByRole("button", { name: /二酸化炭素/ }).isEnabled(), "a matching output label does not consume another part");
     assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "3 / 4 件達成");
     assert.equal(await practiceSubmitButton.isEnabled(), true);
     if (inlineP02) {
@@ -2521,6 +2550,7 @@ try {
       await importedPlant.waitFor();
       await activeTutorialPanel.locator(".link-connector-label").getByText("統合側リンク", { exact: true }).waitFor();
       assert.ok(await plantPart.isDisabled());
+      await assertPhotosynthesisUsed(tutorialPage);
       assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "3 / 4 件達成");
       assert.equal(await practiceSubmitButton.isEnabled(), true, "the saved merge keeps the practice submission available");
     }
@@ -2756,10 +2786,75 @@ try {
       await resumePanel.getByRole("button", { name: "キット一覧", exact: true }).click();
       await resumePanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
       await resumePanel.getByText("統合側リンク", { exact: true }).waitFor();
+      await assertPhotosynthesisUsed(resumePage);
       await resumeContext.close();
 
       assert.ok(integrationRecoverySeed, "the saved pre-merge map is available for the task concept recovery scenario");
       const legacyKey = recordPrefix + ":INTEGRATION";
+      assert.ok(integrationFirstMerge);
+      const oldMerge = JSON.parse(integrationFirstMerge) as { value: IntegrationPracticeProgress };
+      for (const concept of oldMerge.value.concepts) delete concept.mergedKitConceptItemIds;
+      const previousFormat = [
+        { record: integrationRecoverySeed, merged: false, tasks: "2 / 4 件達成" },
+        { record: JSON.stringify(oldMerge), merged: true, tasks: "3 / 4 件達成" },
+      ];
+      for (const { record, merged, tasks } of previousFormat) {
+        const { value } = JSON.parse(record) as { value: IntegrationPracticeProgress };
+        assert.equal(value.taskSetVersion, 4);
+        assert.ok(value.links?.length, "compatibility fixture includes saved links");
+        const context = await browser.newContext({ viewport: { width, height } });
+        try {
+          await context.addInitScript(({ token, records, initialKey }) => {
+            if (sessionStorage.getItem(initialKey)) return;
+            sessionStorage.setItem("stage1-access-token", token);
+            for (const [key, value] of Object.entries(records)) {
+              if (value) sessionStorage.setItem(key, value);
+            }
+            sessionStorage.setItem(initialKey, "1");
+          }, { token: syntheticAccessCode, records: { ...practiceRecords, [legacyKey]: record },
+            initialKey: "synthetic-previous-integration-seeded" });
+          const page = await context.newPage();
+          await installApiFixture(page, "p02");
+          await page.goto(vite.resolvedUrls!.local[0]!);
+          const panel = page.locator(".tutorial-practice-panel:not([hidden])");
+          const canvas = panel.locator(".is-map-editor-canvas .concept-canvas");
+          const readSaved = () => page.evaluate((key) => sessionStorage.getItem(key), legacyKey);
+          for (const resume of [false, true]) {
+            if (resume) await page.reload();
+            await page.getByRole("button", { name: /練習を開く/ }).click();
+            await page.getByRole("button", { name: "統合マップの練習", exact: true }).click();
+            await panel.getByRole("heading", { name: "統合マップの練習", exact: true }).waitFor();
+            assert.equal(await panel.locator(".tutorial-task-progress [role='status']").innerText(), tasks);
+            const conceptIds = await canvas.locator(".concept-node").evaluateAll((nodes) =>
+              nodes.map((node) => node.getAttribute("data-concept-id")).sort());
+            assert.deepEqual(conceptIds, value.concepts.map(({ id }) => id).sort());
+            for (const { id, label } of value.links) {
+              assert.equal(await canvas.locator(`.link-connector[data-connector-id="${id}"] .link-connector-label`).innerText(), label);
+            }
+            assert.equal(await readSaved(), record, "opening and reloading do not rewrite the previous format");
+          }
+          if (!(await panel.getByRole("searchbox", { name: "キット一覧を検索" }).isVisible())) {
+            await panel.getByRole("button", { name: "キット一覧", exact: true }).click();
+          }
+          if (merged) {
+            const part = panel.getByRole("region", { name: "キット一覧" }).getByRole("button", { name: /光合成/ });
+            assert.ok(await part.isEnabled(), "the previous merge does not identify the consumed part");
+            await dispatchSyntheticKitPartDrop(page, "concept", "光合成", { x: 650, y: 200 });
+            const updated = JSON.parse((await readSaved())!) as { value: IntegrationPracticeProgress };
+            const added = updated.value.concepts.find(({ kitConceptItemId }) => kitConceptItemId === tutorialKitConceptItems.photosynthesis);
+            assert.ok(added && !value.concepts.some(({ id }) => id === added.id), "the part can be placed again in an old merge");
+            assert.deepEqual(updated.value.concepts.filter(({ id }) => id !== added.id), value.concepts);
+            assert.deepEqual(updated.value.links, value.links);
+            assert.deepEqual(updated.value.completed, value.completed);
+          } else {
+            await assertPhotosynthesisUsed(page);
+            assert.equal(await readSaved(), record);
+          }
+          console.log(`Previous integration progress ${merged ? "after" : "before"} merge: saved graph and tasks preserved`);
+        } finally {
+          await context.close();
+        }
+      }
       const legacyConcepts = ["SB", "KB"].map((origin, index) => ({
         id: index === 0 ? "practice-sb-photosynthesis" : "practice-kb-photosynthesis",
         label: "光合成",
@@ -2909,6 +3004,9 @@ try {
           await form.getByRole("button", { name: "マージ", exact: true }).click();
           const submit = panel.getByRole("button", { name: "練習内で提出", exact: true });
           const merged = (await readRecord())!;
+          assert.deepEqual(JSON.parse(merged).value.concepts.find(
+            (concept: { isMergeResult?: boolean }) => concept.isMergeResult,
+          ).mergedKitConceptItemIds, [tutorialKitConceptItems.photosynthesis]);
           if (atLimit) {
             await setWriteFailure(true);
             await submit.click();
@@ -2930,9 +3028,10 @@ try {
           await panel.getByRole("button", { name: "練習内で提出済み", exact: true }).waitFor();
           assert.equal(await progress.innerText(), "4 / 4 件達成");
           const usedKitConcepts = panel.locator(".kit-palette-part.is-concept:disabled");
-          assert.equal(await usedKitConcepts.count(), 2);
+          assert.equal(await usedKitConcepts.count(), 3);
           assert.equal(await usedKitConcepts.filter({ hasText: "植物" }).count(), 1);
           assert.equal(await usedKitConcepts.filter({ hasText: "二酸化炭素" }).count(), 1);
+          await assertPhotosynthesisUsed(page);
           assert.equal(await readRecord(), submitted);
           assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), sbKey), serializeSb());
           console.log("Integration storage boundary (UTF-16 units):", {

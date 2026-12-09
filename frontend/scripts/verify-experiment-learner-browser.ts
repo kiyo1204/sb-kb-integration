@@ -1638,6 +1638,7 @@ learnerFlow: try {
     "production reference materials start at the third of five sizes");
   await sbReference.locator(".concept-node").first().waitFor();
   await kbReference.locator(".concept-node").first().waitFor();
+  const submittedSbLabels = await sbReference.locator(".concept-node h3").allTextContents();
   await assertReferenceMapFits(sbReference, "production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
   await materialsSize.press("End");
@@ -1684,6 +1685,125 @@ learnerFlow: try {
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await page.locator(".kit-palette").waitFor();
   const integrationEditor = page.locator(".is-map-editor-canvas .concept-canvas");
+  const integrationMapId = new URL(page.url()).pathname.split("/").at(-1);
+  const initialForMerge = await page.evaluate(async (mapId) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(`/api/maps/${mapId}`);
+    if (!response.ok) throw new Error("Cannot read synthetic integration map");
+    return response.json() as Promise<{
+      concepts: { id: string; label: string; isSeed?: boolean }[];
+      kitConcepts: { kitConceptItemId: string; label: string; imported: boolean }[];
+    }>;
+  }, integrationMapId);
+  const kitConcept = initialForMerge.kitConcepts.find((item) => !item.imported &&
+    !initialForMerge.concepts.some((concept) => concept.label === item.label));
+  const sbConcept = initialForMerge.concepts.find((concept) => !concept.isSeed && submittedSbLabels.includes(concept.label));
+  assert.ok(kitConcept && sbConcept, "synthetic fixture needs an unused Kit part and an editable SB clone");
+  const conceptNode = (id: string) => integrationEditor.locator(`.concept-node[data-concept-id="${id}"]`);
+  const conceptPart = page.locator(".kit-palette-part.is-concept").filter({
+    has: page.getByText(kitConcept.label, { exact: true }),
+  });
+  const drawer = page.getByRole("complementary", { name: "マップ編集" });
+  await conceptNode(sbConcept.id).click({ position: { x: 16, y: 16 } });
+  await drawer.getByLabel("概念名").fill(kitConcept.label);
+  await drawer.getByRole("button", { name: "保存", exact: true }).click();
+  await conceptNode(sbConcept.id).getByText(kitConcept.label, { exact: true }).waitFor();
+  const paletteDrop = async (captureDrag: boolean) => {
+    const dataTransfer = await page.evaluateHandle(({ captureDrag, itemId }) => {
+      const transfer = new DataTransfer();
+      if (!captureDrag) transfer.setData("application/x-kbcm-kit-part", JSON.stringify({ kind: "concept", itemId }));
+      return transfer;
+    }, { captureDrag, itemId: kitConcept.kitConceptItemId });
+    try {
+      if (captureDrag) await conceptPart.dispatchEvent("dragstart", { dataTransfer });
+      await integrationEditor.evaluate((element, dataTransfer) => {
+        const { left, top } = element.getBoundingClientRect();
+        element.dispatchEvent(new DragEvent("drop", {
+          bubbles: true, cancelable: true, dataTransfer, clientX: left + 540, clientY: top + 250,
+        }));
+      }, dataTransfer);
+    } finally {
+      await dataTransfer.dispose();
+    }
+  };
+  const importPath = `/api/maps/${integrationMapId}/kit-concepts/${kitConcept.kitConceptItemId}/import`;
+  const placeKitConcept = async () => {
+    assert.ok(await conceptPart.isEnabled());
+    const response = page.waitForResponse((r) => new URL(r.url()).pathname === importPath && r.request().method() === "POST");
+    await paletteDrop(true);
+    const result = await response;
+    assert.equal(result.status(), 201);
+    const placed = await result.json() as { id: string; kitConceptItemId: string };
+    assert.equal(placed.kitConceptItemId, kitConcept.kitConceptItemId);
+    await conceptNode(placed.id).waitFor();
+    return placed.id;
+  };
+  const assertKitConceptUsed = async (phase: string) => {
+    await conceptPart.getByText("使用済み", { exact: true }).waitFor();
+    assert.ok(await conceptPart.isDisabled(), phase);
+    assert.equal(await conceptPart.getAttribute("draggable"), "false", phase);
+    const before = await integrationEditor.locator(".concept-node").count();
+    await paletteDrop(false);
+    const rejected = await page.evaluate(async (path) => {
+      const { apiFetch } = await import("/src/auth-client.ts");
+      const response = await apiFetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ positionX: 530, positionY: 610, clientTimestamp: new Date().toISOString() }),
+      });
+      return [response.status, (await response.json()).error];
+    }, importPath);
+    assert.deepEqual(rejected, [409, "kit_concept_already_imported"], phase);
+    assert.equal(await integrationEditor.locator(".concept-node").count(), before, phase);
+  };
+  const mergeKitConcept = async (conceptId: string) => {
+    const form = page.getByRole("region", { name: "概念のマージ" });
+    await form.getByLabel("概念A").selectOption(sbConcept.id);
+    await form.getByLabel("概念B").selectOption(conceptId);
+    await form.getByLabel("マージ後の名称").fill("TEST ONLY Kit provenance merge");
+    const response = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/maps/${integrationMapId}/concepts/merge` &&
+      r.request().method() === "POST");
+    page.once("dialog", (dialog) => dialog.accept());
+    await form.getByRole("button", { name: "マージ", exact: true }).click();
+    const result = await response;
+    assert.equal(result.status(), 201);
+    const { concept } = await result.json() as { concept: { id: string } };
+    await conceptNode(concept.id).waitFor();
+    await conceptNode(conceptId).waitFor({ state: "detached" });
+    return concept.id;
+  };
+  const initialKitPlacement = await placeKitConcept();
+  await assertKitConceptUsed("placement");
+  const mergeToRelease = await mergeKitConcept(initialKitPlacement);
+  await assertKitConceptUsed("merge");
+  await page.reload();
+  await conceptNode(mergeToRelease).waitFor();
+  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
+  await assertKitConceptUsed("reload");
+  const deleteConcept = async (id: string) => {
+    await conceptNode(id).click({ position: { x: 16, y: 16 } });
+    page.once("dialog", (dialog) => dialog.accept());
+    await drawer.getByRole("button", { name: "削除", exact: true }).click();
+    await conceptNode(id).waitFor({ state: "detached" });
+  };
+  await deleteConcept(mergeToRelease);
+  await conceptNode(sbConcept.id).waitFor();
+  await conceptNode(initialKitPlacement).waitFor();
+  await assertKitConceptUsed("merge release");
+  await deleteConcept(initialKitPlacement);
+  await page.reload();
+  await conceptNode(sbConcept.id).waitFor();
+  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
+  await conceptPart.getByText("未使用", { exact: true }).waitFor({ state: "attached" });
+  const submittedKitPlacement = await placeKitConcept();
+  assert.notEqual(submittedKitPlacement, initialKitPlacement);
+  const submittedMergeId = await mergeKitConcept(submittedKitPlacement);
+  await assertKitConceptUsed("merge before submission");
+  const mergeEvidence = { check: "integration-kit-usage", label: kitConcept.label, kitItemId: kitConcept.kitConceptItemId,
+    sbConceptId: sbConcept.id, initialKitPlacement, submittedKitPlacement, submittedMergeId };
+  console.log(JSON.stringify(mergeEvidence));
+  if (process.env.EXPERIMENT_BROWSER_KIT_MERGE_EVIDENCE)
+    await writeFile(process.env.EXPERIMENT_BROWSER_KIT_MERGE_EVIDENCE, JSON.stringify(mergeEvidence));
   const relationPart = page.locator(".kit-palette-part.is-link:not(:disabled)").first();
   await relationPart.scrollIntoViewIfNeeded();
   const kitTransfer = await page.evaluateHandle(() => new DataTransfer());
@@ -1742,6 +1862,7 @@ learnerFlow: try {
   if (await completedKit.locator(".link-connector").count())
     await verifyCompletedMapHandleZoom(completedKit, "submitted Kit-Build map");
   const completedIntegration = await openCompletedMap(page, "統合マップ");
+  await completedIntegration.locator(`.concept-node[data-concept-id="${submittedMergeId}"]`).waitFor();
   const completedLink = completedIntegration.locator(`[data-connector-id="${importedLink.id}"]`);
   await completedLink.waitFor();
   assert.equal(await completedLink.getAttribute("style"), submittedConnectorStyle,

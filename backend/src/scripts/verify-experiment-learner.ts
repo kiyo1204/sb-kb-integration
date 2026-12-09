@@ -1329,6 +1329,7 @@ learnerVerification: try {
     ).data;
     const cli = process.env.npm_execpath!;
     const practiceObservationTimestamp = new Date().toISOString();
+    const kitMergeEvidencePath = join(readGateDir, "integration-kit-merge.json");
     const child = spawn(
       process.execPath,
       [cli, "run", "test:experiment-learner-browser"],
@@ -1340,6 +1341,7 @@ learnerVerification: try {
           EXPERIMENT_BROWSER_TOKEN: bp.issuedCode,
           EXPERIMENT_BROWSER_SESSION: bp.sessionId,
           EXPERIMENT_BROWSER_RUN: browserRun.id,
+          EXPERIMENT_BROWSER_KIT_MERGE_EVIDENCE: kitMergeEvidencePath,
           EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: practiceObservationTimestamp,
           // Diagnostic scope is this synthetic browser child, not the suite/API.
           EXPERIMENT_SCROLL_DIAGNOSTICS: "1",
@@ -1356,6 +1358,46 @@ learnerVerification: try {
       } catch { console.log("scroll-coordinate-db diagnostic unavailable; browser exit retained"); }
     }
     assert.equal(browserExit, 0, "learner browser");
+    const kitMergeEvidence = JSON.parse(await readFile(kitMergeEvidencePath, "utf8")) as {
+      sbConceptId: string;
+      submittedKitPlacement: string;
+      submittedMergeId: string;
+      kitItemId: string;
+    };
+    const mergeLineage = await pool.query(
+      `SELECT merged.id AS "mergeId", source.id AS "placedConceptId",
+              origin.relation_type AS "originType", original_map.type AS "originalMapType",
+              kit_item.id AS "kitConceptItemId", original.label AS "originalLabel",
+              source.label AS "placedLabel", source.merged_into_concept_id AS "hiddenBy"
+       FROM maps map
+       JOIN session_stages stage ON stage.id = map.session_stage_id
+       JOIN concepts merged ON merged.map_id = map.id
+       JOIN concept_provenance input ON input.target_concept_id = merged.id AND input.relation_type = 'MERGED_FROM'
+       JOIN concepts source ON source.id = input.source_concept_id
+       JOIN concept_provenance origin ON origin.target_concept_id = source.id
+       JOIN concepts original ON original.id = origin.source_concept_id
+       JOIN maps original_map ON original_map.id = original.map_id
+       LEFT JOIN kit_concept_items kit_item
+         ON kit_item.kit_definition_id = map.kit_definition_id AND kit_item.source_concept_id = original.id
+       WHERE stage.session_id = $1 AND map.type = 'INTEGRATION' AND map.status = 'SUBMITTED'
+         AND merged.id = $2::uuid
+       ORDER BY origin.relation_type`,
+      [bp.sessionId, kitMergeEvidence.submittedMergeId],
+    );
+    assert.equal(mergeLineage.rowCount, 2);
+    const [sbOrigin, kitOrigin] = mergeLineage.rows;
+    assert.equal(sbOrigin.originType, "CLONED_FROM");
+    assert.equal(sbOrigin.originalMapType, "PRIOR");
+    assert.equal(sbOrigin.placedConceptId, kitMergeEvidence.sbConceptId);
+    assert.equal(kitOrigin.originType, "IMPORTED_FROM");
+    assert.equal(kitOrigin.originalMapType, "GOAL");
+    assert.equal(kitOrigin.placedConceptId, kitMergeEvidence.submittedKitPlacement);
+    assert.equal(kitOrigin.kitConceptItemId, kitMergeEvidence.kitItemId);
+    assert.equal(kitOrigin.placedLabel, kitOrigin.originalLabel);
+    assert.equal(sbOrigin.placedLabel, kitOrigin.placedLabel);
+    assert.equal(sbOrigin.mergeId, kitOrigin.mergeId);
+    assert.ok(mergeLineage.rows.every((row) => row.hiddenBy === row.mergeId));
+    console.log(JSON.stringify({ check: "submitted-integration-kit-lineage", sources: mergeLineage.rows }));
     const importedRelations = await pool.query(
       `SELECT link.id, provenance.relation_type, EXISTS (
          SELECT 1 FROM kit_link_items item

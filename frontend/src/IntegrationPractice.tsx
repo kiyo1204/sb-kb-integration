@@ -13,6 +13,7 @@ import { newClientId } from "./client-identity";
 import {
   createIntegrationExerciseConcept,
   createInitialIntegrationPracticeProgress,
+  integrationConceptKitItemIds,
   isPracticeStepComplete,
   isValidIntegrationPracticeProgress,
   photosynthesisKitConcepts,
@@ -73,6 +74,7 @@ export default function IntegrationPractice({
     isValidIntegrationPracticeProgress,
   );
   const { concepts, completed, submitted } = progress;
+  const usedKitConceptItemIds = new Set(concepts.flatMap(integrationConceptKitItemIds));
   const achievements = new Set([...completed, ...retainedTasks]);
   const links = progress.links ?? [];
   const linkCreation = progress.linkCreation ?? null;
@@ -259,6 +261,7 @@ export default function IntegrationPractice({
     )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
 
     const now = new Date().toISOString();
+    const mergedKitConceptItemIds = [first, second].flatMap(integrationConceptKitItemIds);
     const mergedConcept: IntegrationPracticeConcept = {
       id: `practice-integration-merged-${newClientId()}`,
       label: label.trim(),
@@ -273,6 +276,7 @@ export default function IntegrationPractice({
       isMergeResult: true,
       practiceOrigin: "MERGED",
       mergedSourceIds: ids,
+      ...(mergedKitConceptItemIds.length > 0 && { mergedKitConceptItemIds }),
     };
     const remapEndpoint = (id: string) => ids.includes(id) ? mergedConcept.id : id;
     if (!editMap((current) => ({
@@ -299,7 +303,7 @@ export default function IntegrationPractice({
 
   async function importKitConcept(kitConceptItemId: string, position: { positionX: number; positionY: number }) {
     const item = photosynthesisKitConcepts.find((candidate) => candidate.kitConceptItemId === kitConceptItemId);
-    if (!item || valueRef.current.concepts.some((concept) => concept.kitConceptItemId === kitConceptItemId)) {
+    if (!item || valueRef.current.concepts.some((concept) => integrationConceptKitItemIds(concept).includes(kitConceptItemId))) {
       throw new Error("この概念は取り込めません。");
     }
     const now = new Date().toISOString();
@@ -409,7 +413,7 @@ export default function IntegrationPractice({
               } : null }}
               kitConcepts={photosynthesisKitConcepts.map((item) => ({
                 ...item,
-                imported: concepts.some(({ kitConceptItemId }) => kitConceptItemId === item.kitConceptItemId),
+                imported: usedKitConceptItemIds.has(item.kitConceptItemId),
               }))}
               kitLinks={photosynthesisKitLinks.map((item) => ({
                 ...item,
