@@ -164,6 +164,18 @@ async function installSyntheticApi(
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === "/api/research/goal-maps") {
+      return json(route, { goalMaps: [{
+        id: ids.draft,
+        title: "授業で使う光合成と物質の移動の仕組みを説明する人工データのゴールマップ",
+        conceptCount: 5,
+        linkCount: 4,
+        createdAt: "2026-01-01T00:00:00Z",
+      }] });
+    }
+    if (path.endsWith("/research.json")) {
+      return json(route, { error: "synthetic_unavailable" }, 503);
+    }
     if (path === "/api/me") return json(route, { role: "researcher" });
     if (path === "/api/research/materials/assets")
       return json(route, { assets: [asset] });
@@ -259,7 +271,7 @@ async function installSyntheticApi(
 
 const directory = join(
   tmpdir(),
-  "sbkb-researcher-ui-copy-common-terms-20261116-attempt4",
+  process.env.RESEARCHER_UI_CAPTURE_DIR ?? "sbkb-researcher-ui-copy-common-terms-20261116-attempt4",
 );
 await mkdir(directory, { recursive: true });
 const vite = await createServer({
@@ -273,7 +285,7 @@ async function captureComparison(
   name: string,
   viewport: { width: number; height: number },
 ) {
-  for (const phase of ["before", "after"] as const) {
+  for (const phase of viewport.width === 390 ? ["after"] as const : ["before", "after"] as const) {
     const enabled = phase === "after";
     const styleCount = await page.evaluate((isEnabled) => {
       const styles = document.querySelectorAll<HTMLStyleElement>(
@@ -355,7 +367,7 @@ async function captureComparison(
         "R04 completion action should fit in the initial 1366x768/1440x900 viewport",
       );
     }
-    if (phase === "after" && name === "run-create") {
+    if (phase === "after" && name === "run-create" && viewport.width > 760) {
       assert.ok(
         (geometry.primaryBottom ?? Infinity) <= viewport.height,
         "R06 create action should fit in the initial PC viewport",
@@ -526,6 +538,7 @@ try {
   for (const viewport of [
     { width: 1366, height: 768 },
     { width: 1440, height: 900 },
+    { width: 390, height: 844 },
   ]) {
     const cases = [
       {
@@ -538,6 +551,18 @@ try {
         name: "material-draft",
         path: `/research/materials/${ids.draft}`,
         title: "教材管理 / 教材を編集",
+        options: {},
+      },
+      {
+        name: "goal-maps",
+        path: "/research/goal-maps",
+        title: "ゴールマップ",
+        options: {},
+      },
+      {
+        name: "research-export",
+        path: `/research/experiment-runs/${ids.runPreparing}`,
+        title: "研究用出力",
         options: {},
       },
       {
@@ -554,6 +579,7 @@ try {
       },
     ];
     for (const item of cases) {
+      if (viewport.width === 390 && item.name === "material-draft") continue;
       const context = await browser.newContext({ viewport });
       const page = await context.newPage();
       const requestPaths: string[] = [];
@@ -579,6 +605,17 @@ try {
           `Synthetic screen did not reach ${item.name}; path=${new URL(page.url()).pathname}; requests=${requestPaths.join(",")}; text=${(await page.locator("body").innerText()).slice(0, 800)}`,
         );
         throw error;
+      }
+      if (item.name === "goal-maps") {
+        await page.getByRole("heading", { name: /人工データのゴールマップ/ }).waitFor();
+        await page.getByRole("link", { name: /編集する/ }).waitFor();
+      }
+      if (item.name === "research-export") {
+        const actions = page.getByRole("group", { name: "研究用出力" });
+        await actions.getByRole("button", { name: /CSV/ }).waitFor();
+        await actions.getByRole("button", { name: /Excel/ }).waitFor();
+        await actions.getByRole("button", { name: /JSON/ }).click();
+        await page.getByRole("alert").filter({ hasText: "ファイルを取得できませんでした。" }).waitFor();
       }
       if (item.name === "materials-list") {
         await page
@@ -607,6 +644,13 @@ try {
         continue;
       }
       if (item.name === "runs-list") {
+        if (viewport.width === 390) {
+          const row = page.locator(".runs-table tbody tr").first();
+          await row.getByText("実施名", { exact: true }).waitFor();
+          await row.getByText("操作", { exact: true }).waitFor();
+          await row.getByRole("link", { name: "実施詳細" }).focus();
+          assert.equal(await row.getByRole("link", { name: "実施詳細" }).evaluate((link) => link.matches(":focus-visible")), true);
+        }
         await page.getByRole("heading", { name: "登録された実施" }).waitFor();
         assert.equal(
           (await page
@@ -696,7 +740,7 @@ try {
     JSON.stringify(metrics, null, 2),
   );
   console.log(
-    "Researcher UI layout: PASS (matched before/after screenshots; synthetic materials/runs/participants; 1366x768 and 1440x900; loading/empty/error/form validation/focus/overflow; no API or DB)",
+    "Researcher UI layout: PASS (matched before/after screenshots; synthetic materials/runs/participants; 1366x768, 1440x900 and 390x844; loading/empty/error/form validation/focus/overflow; no API or DB)",
   );
   console.log(`Screenshots: ${directory}`);
 } finally {

@@ -212,7 +212,7 @@ function MaterialList() {
   }
   const series = [...new Set(versions?.map((v) => v.seriesId))];
   return (
-    <main className="materials-page">
+    <main className="materials-page researcher-non-map">
       <Header />
       <div className="materials-content">
         <div className="material-summary">

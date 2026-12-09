@@ -172,13 +172,13 @@ export default function Stage1GoalMapsPage() {
   }
 
   return (
-    <main className="goal-map-page">
+    <main className="goal-map-page researcher-non-map">
       <header className="goal-map-page-heading">
         <div>
           <p className="eyebrow">研究者 / 教材管理</p>
           <h1>ゴールマップ</h1>
           <p>
-            教師用の完成マップを作成し、概念と関係を配置したあと、Kitとして登録します。
+            ゴールマップを作成・編集し、キットとして登録できます。
           </p>
         </div>
         <a className="back-link" href="/">
