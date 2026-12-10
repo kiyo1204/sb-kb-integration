@@ -733,6 +733,44 @@ async function dispatchSyntheticKitPartDrop(
   assert.equal(dropPrevented, true, "Canvas prevents the browser's default drop behavior");
 }
 
+const sbReconnectGuidance = "リンクのラベルをダブルクリックすると、両端の接続が外れます。";
+const sbDragGuidance = "選択したリンクの端を接続する概念へドラッグしてください。";
+
+async function assertSbGuidanceFits(guidance: Locator) {
+  assert.ok(await guidance.isVisible());
+  const fits = await guidance.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const lines = Array.from(range.getClientRects());
+    return lines.length > 0 && lines.every(({ left, right }) =>
+      left >= 0 && right <= document.documentElement.clientWidth
+    ) && element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight;
+  });
+  assert.ok(fits, "all SB guidance text fits at 390px");
+}
+
+async function dragSbLinkEnd(panel: Locator, handle: Locator, node: Locator, mobile = false) {
+  const page = panel.page();
+  await node.scrollIntoViewIfNeeded();
+  await handle.scrollIntoViewIfNeeded();
+  const start = await handle.boundingBox();
+  const end = await node.boundingBox();
+  assert.ok(start && end, "SB link handle and destination have bounding boxes");
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 6 });
+    const guidance = panel.locator(".canvas-connection-guidance p").filter({ hasText: /^選択したリンクの端/ });
+    await guidance.waitFor();
+    const text = await guidance.innerText();
+    assert.ok(text.startsWith(sbDragGuidance), text);
+    assert.ok(!text.includes("Concept"), text);
+    if (mobile) await assertSbGuidanceFits(guidance);
+  } finally {
+    await page.mouse.up();
+  }
+}
+
 const directory = join(tmpdir(), `sbkb-kb-practice-${Date.now()}-${process.pid}`);
 const viteCacheDir = join(process.cwd(), `.kb-practice-vite-cache-${Date.now()}-${process.pid}`);
 await mkdir(directory, { recursive: true });
@@ -1279,7 +1317,7 @@ try {
     assert.equal(await tutorialPage.getByRole("button", { name: "次へ：Kit-Buildの練習", exact: true }).isDisabled(), true);
     assert.deepEqual(
       await activeTutorialPanel.locator(".tutorial-task-progress ol").innerText(),
-      "○ 概念を追加する\n○ 概念の名前を変更する\n○ 概念をドラッグで移動する\n○ リンクの両端をつないで作成する\n○ リンクの接続先を変更する\n○ 概念またはリンクを削除する",
+      `○ 概念を追加する\n○ 概念の名前を変更する\n○ 概念をドラッグで移動する\n○ リンクの両端をつないで作成する\n○ リンクの接続先を変更する。${sbReconnectGuidance}\n○ 概念またはリンクを削除する`,
       "new SB practice lists the six actions without repeating each status visually",
     );
     assert.equal(
@@ -1425,7 +1463,11 @@ try {
       await activeTutorialPanel.locator(".link-connector.is-temporary").first()
         .waitFor({ state: "detached" });
     };
-    await activeTutorialPanel.locator(".is-temporary .is-target").dragTo(activeTutorialPanel.locator(".concept-node").nth(1));
+    await dragSbLinkEnd(
+      activeTutorialPanel,
+      activeTutorialPanel.locator(".is-temporary .is-target"),
+      activeTutorialPanel.locator(".concept-node").nth(1),
+    );
     await activeTutorialPanel.getByRole("button", { name: "合成リンクをキャンセル" }).click();
     await activeTutorialPanel.locator(".link-connector.is-temporary").waitFor({ state: "detached" });
     await tutorialPage.getByRole("button", { name: "＋ リンク", exact: true }).click();
@@ -1474,6 +1516,7 @@ try {
     await sbLink.locator(".link-connector-label").dblclick();
     const sbReconnect = activeTutorialPanel.locator(`.link-connector.is-reconnecting[data-connector-id="${sbLinkId}"]`);
     await sbReconnect.waitFor({ state: "visible" });
+    assert.equal(await sbReconnect.locator(".link-connector-label").innerText(), "合成リンク", "double-click preserves the SB link label");
     assert.equal(await sbReconnect.locator(".connection-handle-guide:visible").count(), 0, "disconnected SB endpoint guides are hidden while round handles remain available");
     assert.equal(await activeTutorialPanel.getByText(/端[AB]/).filter({ visible: true }).count(), 0, "endpoint names are not shown during reconnection");
     assert.equal(await sbReconnect.locator(".link-connector-handle").count(), 2, "both SB endpoint handles remain available");
@@ -3885,8 +3928,10 @@ try {
   const beforeMobilePractice = mobileApiRequests.length;
   await mobilePage.getByRole("button", { name: /練習を開く/ }).click();
   await mobilePage.getByRole("heading", { name: "操作の練習" }).waitFor();
-  await assertPracticeWireframe(mobilePage.locator(".tutorial-practice-panel:not([hidden])"), "Scratch-Build");
+  const mobileSbPanel = mobilePage.locator(".tutorial-practice-panel:not([hidden])");
+  await assertPracticeWireframe(mobileSbPanel, "Scratch-Build");
   await assertNoHorizontalOverflow(mobilePage, "mobile practice", 390);
+  await assertSbGuidanceFits(mobileSbPanel.locator(".tutorial-task-progress li").filter({ hasText: sbReconnectGuidance }));
   for (const label of ["Scratch-Buildの練習", "Kit-Buildの練習", "統合マップの練習"]) {
     assert.equal(
       await mobilePage.getByRole("button", { name: label, exact: true }).isVisible(),
@@ -3907,6 +3952,12 @@ try {
   await mobilePage.getByRole("button", { name: "概念を追加" }).click();
   assert.equal(await mobilePage.locator(".tutorial-practice-panel:not([hidden]) .concept-node").count(), 1);
   await assertNoHorizontalOverflow(mobilePage, "mobile practice after concept creation", 390);
+  await mobileSbPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
+  await mobileSbPanel.getByLabel("リンクラベル").fill("390px合成リンク");
+  await mobileSbPanel.getByRole("button", { name: "接続を開始" }).click();
+  const mobileSbEnd = mobileSbPanel.locator(".link-connector.is-temporary .link-connector-handle.is-source");
+  await dragSbLinkEnd(mobileSbPanel, mobileSbEnd, mobileSbPanel.locator(".concept-node"), true);
+  assert.ok(await mobileSbEnd.evaluate((element) => element.classList.contains("is-connected")));
   const mobilePracticeRequests = mobileApiRequests.slice(beforeMobilePractice);
   assert.deepEqual(
     mobilePracticeRequests.filter((request) => request.method !== "GET"),

@@ -4822,6 +4822,7 @@ export function ConceptCanvas({
   const kbReferenceVisible = canShowKbReference && showKbReference;
   const japaneseUi = integrationMap || japanesePractice || participantJapaneseCopy;
   const conceptTerm = japaneseUi ? "概念" : "Concept";
+  const connectionConceptTerm = mapType === "PRIOR" && learnerConnectionGestures ? "概念" : conceptTerm;
   const nameTerm = japaneseUi ? "名称" : "label";
   const conceptDisplayLabelsById = displayLabelsByConceptId ??
     (mapType === "INTEGRATION"
@@ -6676,9 +6677,9 @@ export function ConceptCanvas({
               <span aria-hidden="true">&nbsp;</span>
             ) : connectionPreview ? (
               <p>
-                選択したリンクの端を接続する{conceptTerm}へドラッグしてください。
+                選択したリンクの端を接続する{connectionConceptTerm}へドラッグしてください。
                 {connectionPreview.hoveredConceptId
-                  ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? conceptTerm}。離すと接続します。`
+                  ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? connectionConceptTerm}。離すと接続します。`
                   : ""}{" "}
                 Escでこの接続操作を中止できます。
               </p>
