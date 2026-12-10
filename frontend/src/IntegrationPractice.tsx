@@ -48,7 +48,6 @@ type PracticeTask = { key: IntegrationPracticeProgress["completed"][number]; lab
 
 const tasks: PracticeTask[] = [
   { key: "kit.import", label: "キットの概念を取り込む" },
-  { key: "identify", label: "同名概念を見分ける" },
   { key: "merge", label: "マージする" },
   { key: "submit", label: "練習内で提出する" },
 ];
@@ -212,12 +211,6 @@ export default function IntegrationPractice({
     }))) setDrawer({ kind: "closed" });
   }
 
-  function markDone(task: PracticeTask["key"]) {
-    update((current) => current.completed.includes(task)
-      ? current
-      : { ...current, completed: [...current.completed, task] });
-  }
-
   function isExercisePair(ids: [string, string]) {
     if (ids[0] === ids[1]) return false;
     const [first, second] = ids.map((id) => valueRef.current.concepts.find((concept) => concept.id === id));
@@ -237,10 +230,6 @@ export default function IntegrationPractice({
     if (editMap((value) => ({ ...value, concepts: [...value.concepts, restored] }))) {
       setDrawer({ kind: "closed" });
     }
-  }
-
-  function handleMergeSelection(ids: [string, string]) {
-    if (isExercisePair(ids)) markDone("identify");
   }
 
   async function mergeSelectedConcepts(ids: [string, string], label: string) {
@@ -287,7 +276,7 @@ export default function IntegrationPractice({
         sourceConceptId: remapEndpoint(link.sourceConceptId),
         targetConceptId: remapEndpoint(link.targetConceptId),
       })),
-      completed: [...new Set([...current.completed, "identify", "merge"] as const)],
+      completed: [...new Set([...current.completed, "merge"] as const)],
     }))) throw new Error("練習状態を保存できませんでした。もう一度お試しください。");
     setDrawer({ kind: "closed" });
   }
@@ -370,7 +359,6 @@ export default function IntegrationPractice({
           disabled={submitted || storageBlocked || !!linkCreation || !!reconnectionDraft}
           localPractice
           onCancel={async () => undefined}
-          onSelectionChange={handleMergeSelection}
           onMerge={mergeSelectedConcepts}
         />
         {submitted && <p className="tutorial-practice-description" role="status">練習内で提出しました。</p>}
