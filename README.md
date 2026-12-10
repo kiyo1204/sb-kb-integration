@@ -162,7 +162,7 @@ docker compose down
 | 実施単位 `research.json` / `research.csv` | 実施に属するSessionの状態や研究データの照合 |
 | `research.xlsx` | **Overview、Events、Map_Operations、Activity_Times、Map_States、Operations、System_Events、Researcher_Events、SB_Analysis、KB_Analysis、Integration_Analysis** の11シート |
 
-実施詳細からは、別ファイルの[操作ログ（閲覧用）Excel](docs/readable-operation-workbook.md)も取得できます。
+実施詳細からは、通常・リハーサル実施の[操作ログ（閲覧用）Excel](docs/readable-operation-workbook.md)も取得できます。リハーサル実施では、Kit-Buildをスキップした参加者の記録も含み、ファイル名に「リハーサル」が入ります。
 
 実施単位の3形式（JSON/CSV/11シートExcel）は、登録取消済みSessionを**通常の出力対象から除外**します。ただしDB上の登録・監査履歴および既に取得済みの出力は保持されます。[登録取消の運用ガイド](docs/experiment-session-withdrawal.md)で範囲を確認してください。
 

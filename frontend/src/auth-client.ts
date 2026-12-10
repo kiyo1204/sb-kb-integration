@@ -201,7 +201,7 @@ export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   });
 }
 
-export async function downloadApiFile(path: string) {
+export async function downloadApiFile(path: string, filename?: string) {
   const response = await apiFetch(path);
   if (!response.ok)
     throw new Error(
@@ -211,7 +211,7 @@ export async function downloadApiFile(path: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = path.split("/").at(-1) ?? "export";
+  link.download = filename ?? path.split("/").at(-1) ?? "export";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

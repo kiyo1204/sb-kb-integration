@@ -348,9 +348,10 @@ export default function ExperimentParticipantsPage({
             <section className="material-panel material-series researcher-non-map research-export-panel" aria-labelledby="research-export-title">
               <h2 id="research-export-title">研究用出力</h2>
               {r.runKind === "rehearsal" && (
-                <p>リハーサル実施は研究用出力・集計の対象外です。</p>
+                <p>リハーサル実施は研究用出力・集計の対象外です。操作ログは実施の振り返りに使えます。</p>
               )}
-              {r.runKind !== "rehearsal" && <p className="research-export-actions" role="group" aria-label="研究用出力">
+              <p className="research-export-actions" role="group" aria-label="研究用出力">
+                {r.runKind !== "rehearsal" && <>
                 <button
                   className="session-primary-button"
                   type="button"
@@ -402,12 +403,14 @@ export default function ExperimentParticipantsPage({
                 >
                   実施の研究用Excel（11シート）
                 </button>
+                </>}
                 <button
                   className="session-secondary-button"
                   type="button"
                   onClick={() =>
                     void downloadApiFile(
                       `/api/research/experiment-runs/${runId}/operation-log.xlsx`,
+                      r.runKind === "rehearsal" ? `run-${runId}-リハーサル-operation-log.xlsx` : undefined,
                     ).catch((e) =>
                       setError(e instanceof Error ? e.message : "ファイルを取得できませんでした。"),
                     )
@@ -415,7 +418,7 @@ export default function ExperimentParticipantsPage({
                 >
                   操作ログ（閲覧用）
                 </button>
-              </p>}
+              </p>
             </section>
             <section className="material-panel material-series">
               <h2>参加者Session一覧</h2>

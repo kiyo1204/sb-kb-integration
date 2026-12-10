@@ -1,5 +1,6 @@
 import { extractionQuery } from "../event-export-query.js";
 import { parseFilters } from "../event-export-contract.js";
+import { checkRehearsalOperationWorkbook } from "./rehearsal-operation-workbook-checks.js";
 import {checkMapReadEndOrdering} from "./experiment-map-read-checks.js";
 import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -24,7 +25,7 @@ import { Pool } from "pg";
 import { writeFile } from "node:fs/promises";
 import { verifyMockTestUrl, verificationReportPath } from "./mock-db.js";
 import { createExperimentRunInTransaction } from "../experiment-foundation.js";
-import { assertPracticeLabelsAbsentFromWorkbook } from "./research-workbook-api-checks.js";
+import { assertPracticeLabelsAbsentFromWorkbook, unzip } from "./research-workbook-api-checks.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
   researcher = process.env.RESEARCHER_API_TOKEN!,
@@ -250,30 +251,35 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
   await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
   await call(`/session-stages/${alreadyStarted.kb}/complete`, "POST", {}, 409);
-  await openDraft(alreadyStarted.kb);
+  const submittedKbMap = await openDraft(alreadyStarted.kb);
   assert.equal((await pool.query(
     "SELECT 1 FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [alreadyStarted.kb],
   )).rowCount, 0);
 
+  async function placeMatchingKit(mapId: string) {
+    const nodes = new Map<string, string>();
+    for (const part of (await pool.query(
+      "SELECT id,source_concept_id AS source FROM kit_concept_items WHERE kit_definition_id=$1", [kitId],
+    )).rows) {
+      const node = (await call(`/maps/${mapId}/kit-concepts/${part.id}/import`, "POST", {
+        positionX: 100 + nodes.size * 250, positionY: 100,
+      }, 201)).data;
+      nodes.set(part.source, node.id);
+    }
+    const link = (await pool.query(
+      `SELECT i.id,l.source_concept_id AS source,l.target_concept_id AS target
+       FROM kit_link_items i JOIN links l ON l.id=i.source_link_id WHERE i.kit_definition_id=$1`, [kitId],
+    )).rows[0];
+    await call(`/maps/${mapId}/kit-links/${link.id}`, "POST", {
+      sourceConceptId: nodes.get(link.source), targetConceptId: nodes.get(link.target),
+    }, 201);
+    assert.equal((await call(`/maps/${mapId}/kit-feedback`)).data.matched, true);
+  }
+  await placeMatchingKit(submittedKbMap);
+  await call(`/maps/${submittedKbMap}/submit`, "POST", {});
   const race = await prepareScratch(racing);
   const raceMap = await openDraft(race.kb);
-  const nodes = new Map<string, string>();
-  for (const part of (await pool.query(
-    "SELECT id,source_concept_id AS source FROM kit_concept_items WHERE kit_definition_id=$1", [kitId],
-  )).rows) {
-    const node = (await call(`/maps/${raceMap}/kit-concepts/${part.id}/import`, "POST", {
-      positionX: 100 + nodes.size * 250, positionY: 100,
-    }, 201)).data;
-    nodes.set(part.source, node.id);
-  }
-  const link = (await pool.query(
-    `SELECT i.id,l.source_concept_id AS source,l.target_concept_id AS target
-     FROM kit_link_items i JOIN links l ON l.id=i.source_link_id WHERE i.kit_definition_id=$1`, [kitId],
-  )).rows[0];
-  await call(`/maps/${raceMap}/kit-links/${link.id}`, "POST", {
-    sourceConceptId: nodes.get(link.source), targetConceptId: nodes.get(link.target),
-  }, 201);
-  assert.equal((await call(`/maps/${raceMap}/kit-feedback`)).data.matched, true);
+  await placeMatchingKit(raceMap);
   const raceResults = await Promise.all([
     call(`/maps/${raceMap}/submit`, "POST", {}, [200, 409, 404]),
     call(`/session-stages/${race.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, [200, 409]),
@@ -350,6 +356,8 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   await call(`/maps/${created.id}/concepts`, "POST", {
     label: "TEST ONLY after skip", positionX: 150, positionY: 150,
   }, 201);
+  await undo(created.id);
+  await undo(created.id, "REDO");
   await call(`/maps/${created.id}/submit`, "POST", {});
   await call(`/session-stages/${target.integration}/complete`, "POST", {});
   assert.equal((await call(target.path)).data.session.status, "COMPLETED");
@@ -421,6 +429,11 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   assert.equal(xlsx.status, 200);
   await assertPracticeLabelsAbsentFromWorkbook(Buffer.from(await xlsx.arrayBuffer()),
     [skipped.sessionId, started.sessionId, racing.sessionId, target.sb, created.id, draftId, "TEST ONLY after skip"]);
+  await checkRehearsalOperationWorkbook({
+    pool, base, researcher, runId: skipRun, learner: skipped.issuedCode,
+    submittedSessionId: started.sessionId, skippedSessionId: skipped.sessionId,
+    submittedMapId: submittedKbMap,
+  });
   const sessionIds = [ordinary.sessionId, skipped.sessionId, started.sessionId, racing.sessionId, legacy.sessionId];
   const filters = parseFilters({ sessionIds });
   assert.ok(filters);
@@ -433,6 +446,13 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     const { events, event_count } = (await research(eventPath + "/events.json")).data;
     assert.equal(event_count, exportedEvents.rows.length);
     assert.ok(events.every((event: { session_id: string }) => event.session_id === ordinary.sessionId));
+    const zip = await fetch(base + "/api" + eventPath + "/bundle.zip", { headers });
+    assert.equal(zip.status, 200);
+    const archive = await unzip(Buffer.from(await zip.arrayBuffer()));
+    const eventCsv = archive.get("events.csv");
+    assert.ok(eventCsv);
+    assert.ok(eventCsv.includes(ordinary.sessionId));
+    assert.ok([skipped, started, racing, legacy].every(({ sessionId }) => !eventCsv.includes(sessionId)));
   } finally {
     await research(eventPath, "DELETE", undefined, 200);
   }

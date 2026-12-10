@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { ZipFile } from "yazl";
 import type { SessionRawExport } from "./research-export.js";
 import { commonColumns, detailColumns, csvRows, type ExportEvent, type ExportFilters } from "./event-export-contract.js";
-import { extractionQuery, normaliseEvent, type RawExportRow } from "./event-export-query.js";
+import { extractionQuery, normaliseEvent, type RawExportRow, type RehearsalWorkbookScope } from "./event-export-query.js";
 
 const MAX_EVENTS = 20000;
 const MAX_WORKBOOK_XML_BYTES = 128 * 1024 * 1024;
@@ -23,13 +23,17 @@ export class ResearchWorkbookLimitError extends Error {
 }
 
 /** Use the SAME caller-owned read-only transaction and the same safety validator as events.json. */
-export async function loadWorkbookEvents(client: PoolClient, sessionIds: string[]): Promise<ExportEvent[]> {
+export async function loadWorkbookEvents(
+  client: PoolClient,
+  sessionIds: string[],
+  scope?: RehearsalWorkbookScope,
+): Promise<ExportEvent[]> {
   if (!sessionIds.length) return []; // Empty run must never become an unfiltered global export.
   const filters: ExportFilters = {
     sessionIds, learnerIds: [], groups: [], activities: [], eventTypes: [],
     outcomes: [], from: null, to: null,
   };
-  const query = extractionQuery(filters);
+  const query = extractionQuery(filters, scope);
   const events: ExportEvent[] = [];
   await client.query("DECLARE sbkb_workbook_events NO SCROLL CURSOR FOR " + query.text, query.values);
   try {
