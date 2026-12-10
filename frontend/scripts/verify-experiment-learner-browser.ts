@@ -1,6 +1,6 @@
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
-import { verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
+import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -1388,7 +1388,7 @@ learnerFlow: try {
   await verifyProductionKitDrawerDrops(page);
   // Use the same application client for the rest of the synthetic graph, preserving
   // real authentication, edit generation, persistence and API checks.
-  await page.evaluate(async (session) => {
+  const { sourceConceptId, targetConceptId } = await page.evaluate(async (session) => {
     const { apiFetch } = await import("/src/auth-client.ts");
     const call = async (path: string, method = "GET", body?: unknown) => {
       const r = await apiFetch(path, {
@@ -1411,11 +1411,10 @@ learnerFlow: try {
           { positionX: 100 + i * 300, positionY: 150 },
         )
       ).id;
-    for (const l of g.kitLinks)
-      await call(`/api/maps/${m}/kit-links/${l.kitLinkItemId}`, "POST", {
-        sourceConceptId: ids["TEST ONLY seed"],
-        targetConceptId: ids["TEST ONLY second"],
-      });
+    return {
+      sourceConceptId: ids["TEST ONLY seed"],
+      targetConceptId: ids["TEST ONLY second"],
+    };
   }, sid);
   // Same-tab F5 reuses the registered client, but must re-claim ownership
   // from the real API. It must not require a researcher device transfer.
@@ -1449,13 +1448,120 @@ learnerFlow: try {
       .isDisabled(),
   );
   const kbCanvas = page.locator(".is-kb-canvas");
-  const kbLink = kbCanvas.locator(".link-connector-label").first();
-  await kbLink.dblclick();
+  const kbDrawer = page.getByRole("complementary", { name: "マップ編集", exact: true });
+  type SavedKitLink = {
+    id: string;
+    kitLinkItemId: string;
+    sourceConceptId: string;
+    targetConceptId: string;
+    label: string;
+  };
+  const readKB = () => page.evaluate(async (sessionId) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const flow = await apiFetch(`/api/sessions/${sessionId}/flow`);
+    if (!flow.ok) throw new Error(`KB flow read failed: ${flow.status}`);
+    const { currentStage } = await flow.json();
+    const response = await apiFetch(`/api/maps/${currentStage.mapId}`);
+    if (!response.ok) throw new Error(`KB map read failed: ${response.status}`);
+    return await response.json() as {
+      id: string;
+      links: SavedKitLink[];
+      kitLinks: { kitLinkItemId: string; label: string; used: boolean }[];
+    };
+  }, sid);
+  const beforeKB = await readKB();
+  assert.equal(beforeKB.links.length, 0);
+  assert.equal(beforeKB.kitLinks.length, 1);
+  const { kitLinkItemId, label } = beforeKB.kitLinks[0];
+  assert.ok(kitLinkItemId && sourceConceptId && targetConceptId);
+  const kitLinkPart = palette.locator(".kit-palette-part.is-link").filter({
+    has: page.getByText(label, { exact: true }),
+  });
+  const labelForLink = (linkId: string) =>
+    kbCanvas.locator(`[data-connector-id="${linkId}"] .link-connector-label`);
+  const nodeFor = (conceptId: string) => kbCanvas.locator(`[data-concept-id="${conceptId}"]`);
+  const dragKBEndpoint = async (handle: import("playwright").Locator, conceptId: string) => {
+    const target = nodeFor(conceptId);
+    await handle.scrollIntoViewIfNeeded();
+    await target.scrollIntoViewIfNeeded();
+    // The floating connector can overlap a corner of the destination node.
+    const targetPosition = await target.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      for (const y of [0.5, 0.25, 0.75]) {
+        for (const x of [0.5, 0.25, 0.75]) {
+          const hit = document.elementFromPoint(rect.left + rect.width * x, rect.top + rect.height * y);
+          if (hit && node.contains(hit)) return { x: rect.width * x, y: rect.height * y };
+        }
+      }
+      throw new Error("No exposed drop point on the KB concept");
+    });
+    await handle.dragTo(target, { targetPosition });
+  };
+  const zoomKBTo80 = async () => {
+    assert.equal(page.viewportSize()?.width, 1366);
+    const controls = kbCanvas.getByRole("group", { name: "マップの表示倍率" });
+    const percentage = controls.locator('[aria-label="現在の倍率"]');
+    while (parseInt(await percentage.innerText(), 10) > 80)
+      await controls.getByRole("button", { name: "マップを縮小" }).click();
+    assert.equal(await percentage.innerText(), "80%");
+  };
+  const placeKitLinkOnRight = async () => {
+    await zoomKBTo80();
+    await nodeFor(sourceConceptId).press("Enter");
+    const form = await kbDrawer.locator(".map-editor-drawer-form").boundingBox();
+    assert.ok(form);
+    await kbDrawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+    await kbDrawer.waitFor({ state: "detached" });
+    assert.ok(await kitLinkPart.isEnabled());
+    await kitLinkPart.scrollIntoViewIfNeeded();
+    const frame = await kbCanvas.locator(".concept-canvas-viewport").boundingBox();
+    assert.ok(frame);
+    const point = {
+      x: Math.round(frame.x + frame.width - 82),
+      y: Math.round(frame.y + 205),
+    };
+    assert.ok(point.x >= form.x && point.x <= form.x + form.width,
+      "the link is dropped in the drawer's former horizontal range");
+    const hitCanvas = await kbCanvas.locator(".concept-canvas").evaluate(
+      (element, { x, y }) => element.contains(document.elementFromPoint(x, y)),
+      point,
+    );
+    assert.ok(hitCanvas, "the right-side drop point must hit the canvas at 80%");
+    await dragKitPart(page, kitLinkPart, point);
+    const draft = kbCanvas.locator(".link-connector.is-temporary");
+    await draft.waitFor();
+    return draft;
+  };
+  const placeAndConnectKitLink = async () => {
+    const draft = await placeKitLinkOnRight();
+    await dragKBEndpoint(draft.locator(".is-source"), sourceConceptId);
+    const saved = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `/api/maps/${beforeKB.id}/kit-links/${kitLinkItemId}`,
+    );
+    await dragKBEndpoint(draft.locator(".is-target"), targetConceptId);
+    const response = await saved;
+    assert.equal(response.status(), 201);
+    const link: SavedKitLink = await response.json();
+    assert.equal(link.kitLinkItemId, kitLinkItemId);
+    assert.equal(link.sourceConceptId, sourceConceptId);
+    assert.equal(link.targetConceptId, targetConceptId);
+    // The label can render while the separate position save is still in flight.
+    await draft.waitFor({ state: "detached" });
+    await labelForLink(link.id).waitFor();
+    return link;
+  };
+  const { id: originalLinkId } = await placeAndConnectKitLink();
+  const kbLink = labelForLink(originalLinkId);
+  const beginKBLinkEdit = async () => {
+    await kbLink.click();
+    await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
+  };
+  await beginKBLinkEdit();
   const reconnect = kbCanvas.locator(".link-connector.is-reconnecting");
   await reconnect.waitFor();
-  const reconnectNode = kbCanvas.locator(".concept-node").first();
-  await reconnect.locator(".is-source").dragTo(reconnectNode, { targetPosition: { x: 16, y: 16 } });
-  await reconnect.locator(".is-target").dragTo(reconnectNode, { targetPosition: { x: 16, y: 16 } });
+  await dragKBEndpoint(reconnect.locator(".is-source"), sourceConceptId);
+  await dragKBEndpoint(reconnect.locator(".is-target"), sourceConceptId);
   await page.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
   assert.equal(await reconnect.locator(".is-source.is-connected").count(), 1);
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
@@ -1471,16 +1577,56 @@ learnerFlow: try {
   await page.getByRole("button", { name: "接続編集を取消", exact: true }).click();
   await reconnect.waitFor({ state: "detached" });
 
-  await kbCanvas.locator(".concept-node").first().press("Enter");
-  await page.getByRole("button", { name: "パレットに戻す" }).click();
-  await page.getByRole("alert").filter({ hasText: "先にパレットに戻してください" }).waitFor();
-  await page.getByRole("button", { name: "編集欄を閉じる" }).click();
-  await kbLink.click();
-  await page.getByRole("button", { name: "パレットに戻す" }).click();
-  await kbLink.waitFor({ state: "detached" });
-  assert.equal(await page.locator(".kit-palette-part.is-link:not(:disabled)").count(), 1);
-  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await nodeFor(sourceConceptId).press("Enter");
+  await kbDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+  await kbDrawer.getByRole("alert").filter({ hasText: "先にパレットに戻してください" }).waitFor();
+  assert.equal(await nodeFor(sourceConceptId).count(), 1);
+  assert.equal(await kbLink.count(), 1);
+  await kbDrawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+
+  // Reverse the existing link through the drawer, then re-read the saved graph.
+  await beginKBLinkEdit();
+  await dragKBEndpoint(reconnect.locator(".is-source"), targetConceptId);
+  const savedReconnect = page.waitForResponse((response) =>
+    response.request().method() === "PATCH" &&
+    new URL(response.url()).pathname === `/api/links/${originalLinkId}/reconnect`,
+  );
+  await dragKBEndpoint(reconnect.locator(".is-target"), sourceConceptId);
+  assert.ok((await savedReconnect).ok(), "KB drawer reconnect saved");
+  await reconnect.waitFor({ state: "detached" });
+  await page.reload();
   await kbLink.waitFor();
+  const reversedLinks = (await readKB()).links.filter((link) => link.kitLinkItemId === kitLinkItemId);
+  assert.equal(reversedLinks.length, 1);
+  assert.equal(reversedLinks[0].id, originalLinkId);
+  assert.equal(reversedLinks[0].sourceConceptId, targetConceptId);
+  assert.equal(reversedLinks[0].targetConceptId, sourceConceptId);
+  console.log("KB_REAL_DB_DRAWER_RECONNECT_RELOAD_PASS");
+
+  await zoomKBTo80();
+  await kbLink.click();
+  await kbDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+  await kbLink.waitFor({ state: "detached" });
+  const returnedKB = await readKB();
+  assert.equal(returnedKB.links.filter((link) => link.kitLinkItemId === kitLinkItemId).length, 0);
+  assert.equal(returnedKB.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId)?.used, false);
+  await kitLinkPart.waitFor();
+  assert.equal(await kitLinkPart.isEnabled(), true);
+
+  // Reuse the same part on the right and restore the original direction for the later match checks.
+  const reusedLink = await placeAndConnectKitLink();
+  await page.reload();
+  await labelForLink(reusedLink.id).waitFor();
+  const reloadedKB = await readKB();
+  const reloadedLinks = reloadedKB.links.filter((link) => link.kitLinkItemId === kitLinkItemId);
+  assert.equal(reloadedLinks.length, 1);
+  assert.equal(reloadedLinks[0].id, reusedLink.id);
+  assert.equal(reloadedLinks[0].sourceConceptId, sourceConceptId);
+  assert.equal(reloadedLinks[0].targetConceptId, targetConceptId);
+  assert.equal(reloadedKB.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId)?.used, true);
+  assert.equal(await kitLinkPart.isDisabled(), true);
+  console.log("KB_REAL_DB_RETURN_REUSE_RELOAD_PASS");
+  console.log("KB_REAL_DB_RIGHT_SIDE_1366_80_ROUND_TRIP_PASS");
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.getByRole("button", { name: "一時提出", exact: true }).click();

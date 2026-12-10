@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import type { Locator, Page } from "playwright";
 
-async function dragKitPart(page: Page, source: Locator, point: { x: number; y: number }) {
+export async function dragKitPart(page: Page, source: Locator, point: { x: number; y: number }) {
   await source.scrollIntoViewIfNeeded();
   const from = await source.boundingBox();
   assert.ok(from);
