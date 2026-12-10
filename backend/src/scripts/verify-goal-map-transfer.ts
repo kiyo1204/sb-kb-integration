@@ -619,11 +619,17 @@ try {
       await pool.query("DELETE FROM kit_definitions WHERE id=ANY($1::uuid[])", [
         kitsToDelete,
       ]);
-    if (mapsToDelete.length)
+    if (mapsToDelete.length) {
+      // The editor's rename leaves a legacy operation log on the copied GOAL map.
+      await pool.query("DELETE FROM map_operation_logs WHERE map_id=ANY($1::uuid[])", [
+        mapsToDelete,
+      ]);
       await pool.query("DELETE FROM maps WHERE id=ANY($1::uuid[])", [
         mapsToDelete,
       ]);
+    }
   } finally {
     await pool.end();
   }
 }
+console.log("Goal map transfer assertions and fixture cleanup: PASS");
