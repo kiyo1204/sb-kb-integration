@@ -109,6 +109,7 @@ function practiceRecordLengthLimit(step: PracticeRecordStep) {
 const legacySbTaskKeys = ["concept.add", "concept.move", "link.add"] as const;
 const sbTaskKeys = new Set([...legacySbTaskKeys, "concept.rename", "link.reconnect", "element.delete"]);
 const kitTaskKeys = new Set(["kit.place", "kit.judge", "kit.correct", "kit.rejudge"]);
+// Old integration records may still contain the retired identify task.
 const integrationTaskKeys = new Set(["identify", "merge", "submit"]);
 const currentIntegrationTaskKeys = new Set([...integrationTaskKeys, "kit.import"]);
 const stepKeys = new Set<PracticeStep>(["PRIOR", "KB", "INTEGRATION"]);
@@ -356,7 +357,6 @@ function isEditableIntegrationProgress(value: Record<string, unknown>): boolean 
     !draft.label.trim() || draft.label.length > 2_000)) return false;
   const completed = new Set(value.completed);
   return (!kitItems.size || completed.has("kit.import")) &&
-    (!completed.has("merge") || completed.has("identify")) &&
     completed.has("submit") === value.submitted && (!value.submitted || completed.has("merge"));
 }
 
@@ -425,10 +425,10 @@ export function isValidIntegrationPracticeProgress(value: unknown): value is Int
     }
   }
   const completed = new Set(value.completed as string[]);
-  if (completed.has("merge") !== (merged !== null) || (merged && (!completed.has("identify") || sources.size !== 0)) ||
+  if (completed.has("merge") !== (merged !== null) || (merged && sources.size !== 0) ||
     completed.has("kit.import") !== (kitItems.size > 0) ||
     completed.has("submit") !== value.submitted ||
-    (value.submitted && (!merged || !completed.has("identify") || !completed.has("merge"))) ||
+    (value.submitted && (!merged || !completed.has("merge"))) ||
     (!merged && sources.size !== 2)) return false;
   return true;
 }
