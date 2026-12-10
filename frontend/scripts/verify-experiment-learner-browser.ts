@@ -1775,18 +1775,78 @@ learnerFlow: try {
   await assertKitConceptUsed("placement");
   const mergeToRelease = await mergeKitConcept(initialKitPlacement);
   await assertKitConceptUsed("merge");
-  await page.reload();
+  const readIntegrationMap = async () => {
+    const response = await page.waitForResponse((r) =>
+      r.request().method() === "GET" && new URL(r.url()).pathname === `/api/maps/${integrationMapId}`,
+    );
+    assert.equal(response.status(), 200, "read back the saved integration map");
+    return await response.json() as {
+      id: string;
+      type: string;
+      status: string;
+      sessionProtocolKey: string;
+      concepts: { id: string; isMergeResult: boolean; isSeed: boolean }[];
+    };
+  };
+  const [mergedMap] = await Promise.all([readIntegrationMap(), page.reload()]);
+  assert.equal(mergedMap.id, integrationMapId);
+  assert.equal(mergedMap.type, "INTEGRATION");
+  assert.equal(mergedMap.status, "DRAFT");
+  assert.ok(["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(mergedMap.sessionProtocolKey),
+    "the saved map uses a protocol that allows releasing a merge");
+  const savedMerge = mergedMap.concepts.find((concept) => concept.id === mergeToRelease);
+  assert.ok(savedMerge?.isMergeResult && !savedMerge.isSeed, "the reloaded target is a releasable merge result");
+  const originalConceptIds = [sbConcept.id, initialKitPlacement].sort();
+  assert.ok(mergedMap.concepts.every((concept) => !originalConceptIds.includes(concept.id)),
+    "the two original concepts are hidden in the saved map before release");
   await conceptNode(mergeToRelease).waitFor();
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await assertKitConceptUsed("reload");
-  const deleteConcept = async (id: string) => {
-    await conceptNode(id).click({ position: { x: 16, y: 16 } });
-    await drawer.getByRole("button", { name: "削除", exact: true }).click();
-    await conceptNode(id).waitFor({ state: "detached" });
+
+  const deleteConcept = async (id: string, releaseMerge = false) => {
+    const node = conceptNode(id);
+    await node.waitFor();
+    assert.equal(await node.getAttribute("tabindex"), "0", `the editor concept ${id} is keyboard-selectable`);
+    await node.press("Enter");
+    await node.and(integrationEditor.locator(".concept-node.is-editing")).waitFor();
+    await drawer.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
+    const deleteButton = drawer.getByRole("button", { name: "削除", exact: true });
+    await deleteButton.waitFor();
+    const canDelete = await deleteButton.isEnabled();
+    console.log(JSON.stringify({ check: "integration-concept-selection", mapId: integrationMapId, conceptId: id,
+      label: await drawer.getByLabel("概念名").inputValue(), canDelete }));
+    assert.ok(canDelete, `the selected editor concept ${id} can be deleted`);
+    const releaseNotice = /直近のマージを1段階だけ解除/;
+    if (releaseMerge) await drawer.getByText(releaseNotice).waitFor();
+    const [dialog, response] = await Promise.all([
+      page.waitForEvent("dialog"),
+      page.waitForResponse((r) =>
+        r.request().method() === "DELETE" && new URL(r.url()).pathname === `/api/concepts/${id}`,
+      ),
+      deleteButton.click(),
+    ]);
+    assert.equal(dialog.type(), "confirm");
+    if (releaseMerge) assert.match(dialog.message(), releaseNotice);
+    const deleted = await response.json() as { id?: string; mergeReleased?: boolean; error?: string };
+    console.log(JSON.stringify({ check: "integration-concept-deletion", conceptId: id,
+      status: response.status(), mergeReleased: deleted.mergeReleased, error: deleted.error }));
+    assert.equal(response.status(), 200, deleted.error ?? "the UI deletion request succeeds");
+    assert.equal(deleted.id, id);
+    assert.equal(deleted.mergeReleased ?? false, releaseMerge);
+    await node.waitFor({ state: "detached" });
   };
-  await deleteConcept(mergeToRelease);
+  const [releasedMap] = await Promise.all([readIntegrationMap(), deleteConcept(mergeToRelease, true)]);
+  assert.equal(releasedMap.id, integrationMapId);
+  assert.equal(releasedMap.status, "DRAFT");
+  assert.ok(releasedMap.concepts.every((concept) => concept.id !== mergeToRelease),
+    "the released merge result is absent from the saved map");
+  const restoredIds = releasedMap.concepts.map((concept) => concept.id)
+    .filter((id) => originalConceptIds.includes(id)).sort();
+  assert.deepEqual(restoredIds, originalConceptIds, "the saved map restores both original concept IDs");
   await conceptNode(sbConcept.id).waitFor();
   await conceptNode(initialKitPlacement).waitFor();
+  console.log(JSON.stringify({ check: "integration-merge-release", mergeId: mergeToRelease,
+    expectedIds: originalConceptIds, restoredIds }));
   await assertKitConceptUsed("merge release");
   await deleteConcept(initialKitPlacement);
   await page.reload();
