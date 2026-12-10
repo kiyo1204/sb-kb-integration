@@ -701,7 +701,6 @@ function KitPracticeCanvas({
   const [linkFeedback, setLinkFeedback] = useState<{
     structure: string;
     results: ReadonlyMap<string, boolean> | null;
-    missingPairs: Array<{ from: string; to: string }>;
     draft: string;
     result: ReturnType<typeof readKitPracticeResult>;
   } | null>(null);
@@ -709,6 +708,7 @@ function KitPracticeCanvas({
   const [kitDrafts, setKitDrafts] = useState<readonly PracticeReconnectionConnector[]>([]);
   const checking = checkingVisit === visit;
   const requestId = useRef(0);
+  const kitCheckButtonRef = useRef<HTMLButtonElement>(null);
   const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch } = progress;
   const achievements = new Set([...completedTasks, ...retainedTasks]);
   useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
@@ -858,10 +858,7 @@ function KitPracticeCanvas({
       if (!next) throw new Error("判定結果を読み取れませんでした。もう一度お試しください。");
       if (requestId.current !== currentRequest || !active || kitPracticeStructure(valueRef.current) !== judgedStructure) return;
       const details = readKitLinkResults(payload, body.links.map(({ id }) => id));
-      const hints: unknown = (payload as { missingPairs?: unknown }).missingPairs;
-      const missingPairs = Array.isArray(hints) ? hints.filter((pair): pair is { from: string; to: string } =>
-        pair != null && typeof pair.from === "string" && typeof pair.to === "string") : [];
-      const feedback = { structure: judgedStructure, results: details ?? null, missingPairs, draft: draftKey, result: next };
+      const feedback = { structure: judgedStructure, results: details ?? null, draft: draftKey, result: next };
       if (reconnectionDraft || kitDrafts.length > 0) {
         setLinkFeedback(feedback);
         return;
@@ -923,6 +920,7 @@ function KitPracticeCanvas({
               loading={checking}
               label="一時提出"
               loadingLabel="一時提出"
+              buttonRef={kitCheckButtonRef}
               onClick={() => void checkKit()}
             />
           </section>
@@ -941,26 +939,24 @@ function KitPracticeCanvas({
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
               practiceLinkResults={linkResults}
+              kitMismatchLabel="誤接続"
               kitFeedback={(result || visibleFeedback) && (
                 <section className="tutorial-kit-feedback" aria-label="キットのフィードバック">
                   {result && (
                     <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
                       <KitBuildFeedbackResultDisplay result={result} relationsOnly />
+                      {visibleFeedback && (reconnectionDraft || kitDrafts.length > 0) && (
+                        <p>接続編集中の確認です。練習の達成状況には反映されません。</p>
+                      )}
                       {correctionHint && <p>{correctionHint}</p>}
                     </div>
                   )}
-                  {linkResults && linkResults.size > 0 && <KitLinkFeedbackLegend />}
+                  <KitLinkFeedbackLegend mismatchLabel="誤接続" />
                   <button type="button" className="session-secondary-button" onClick={() => {
                     invalidateResult();
                     setFeedbackHidden(true);
+                    kitCheckButtonRef.current?.focus();
                   }}>フィードバックを消す</button>
-                  {visibleFeedback && (
-                    <section aria-label="接続のヒント" aria-live="polite">
-                      {visibleFeedback.missingPairs.map(({ from, to }, index) =>
-                        <p key={index}>不足する関係：{from} → {to}</p>
-                      )}
-                    </section>
-                  )}
                 </section>
               )}
               onPracticeKitDraftsChange={setKitDrafts}
