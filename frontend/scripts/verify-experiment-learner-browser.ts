@@ -1763,7 +1763,6 @@ learnerFlow: try {
     await form.getByLabel("マージ後の名称").fill("TEST ONLY Kit provenance merge");
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/maps/${integrationMapId}/concepts/merge` &&
       r.request().method() === "POST");
-    page.once("dialog", (dialog) => dialog.accept());
     await form.getByRole("button", { name: "マージ", exact: true }).click();
     const result = await response;
     assert.equal(result.status(), 201);
@@ -1782,7 +1781,6 @@ learnerFlow: try {
   await assertKitConceptUsed("reload");
   const deleteConcept = async (id: string) => {
     await conceptNode(id).click({ position: { x: 16, y: 16 } });
-    page.once("dialog", (dialog) => dialog.accept());
     await drawer.getByRole("button", { name: "削除", exact: true }).click();
     await conceptNode(id).waitFor({ state: "detached" });
   };
