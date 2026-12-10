@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { verifyMockTestUrl } from "./mock-db.js";
 import type { GoalMapJson } from "../goal-map-transfer.js";
@@ -304,6 +304,91 @@ try {
   assert.deepEqual(await counts(), beforeFailure);
   checkNames.push("injected failure rolls back map, concepts, links and Kit");
 
+  const editDocument = structuredClone(importDocument);
+  editDocument.goalMap.title = `MOCK edit import ${randomUUID()}`;
+  const draft = await api<{ id: string; kitDefinitionId: null }>(
+    "/research/goal-maps/import?mode=edit", 201, "POST", editDocument,
+  );
+  mapsToDelete.push(draft.id);
+  assert.equal(draft.kitDefinitionId, null);
+  const copyPath = `/research/goal-maps/${imported.id}/copy`;
+  const copyTitle = `MOCK editable copy ${randomUUID()}`;
+  const copy = await api<{ id: string; kitDefinitionId: null }>(copyPath, 201, "POST", { title: copyTitle });
+  mapsToDelete.push(copy.id);
+  assert.equal(copy.kitDefinitionId, null);
+  const copiedDocument = await api<GoalMapJson>(`/research/goal-maps/${copy.id}/export`, 200);
+  assert.deepEqual(semanticGraph(copiedDocument), semanticGraph({
+    ...second, goalMap: { ...second.goalMap, title: copyTitle },
+  }));
+  assert.equal((await pool.query(
+    "SELECT count(*)::int AS n FROM kit_definitions WHERE goal_map_id=ANY($1::uuid[])",
+    [[draft.id, copy.id]],
+  )).rows[0].n, 0);
+  const rejectionBaseline = await counts();
+  await api(copyPath, 401, "POST", { title: "MOCK unauthorized copy" }, "");
+  await api(`/research/goal-maps/${draft.id}/copy`, 404, "POST", { title: "MOCK unregistered source" });
+  await api(copyPath, 409, "POST", { title: copyTitle });
+  assert.deepEqual(await counts(), rejectionBaseline);
+
+  const faultTitle = `MOCK fail copy ${randomUUID()}`;
+  await pool.query(
+    `CREATE FUNCTION stage1_mock_fail_goal_copy() RETURNS trigger AS $$
+     BEGIN
+       IF EXISTS (SELECT 1 FROM maps WHERE id=NEW.map_id AND title LIKE 'MOCK fail copy %')
+       THEN RAISE EXCEPTION 'mock copy failure'; END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql;
+     CREATE TRIGGER stage1_mock_fail_goal_copy BEFORE INSERT ON links FOR EACH ROW
+       EXECUTE FUNCTION stage1_mock_fail_goal_copy();`,
+  );
+  try {
+    await api(copyPath, 500, "POST", { title: faultTitle });
+    assert.deepEqual(await counts(), rejectionBaseline);
+  } finally {
+    await pool.query("DROP TRIGGER stage1_mock_fail_goal_copy ON links; DROP FUNCTION stage1_mock_fail_goal_copy()");
+  }
+  const retry = await api<{ id: string }>(copyPath, 201, "POST", { title: faultTitle });
+  mapsToDelete.push(retry.id);
+  checkNames.push("editing import and copy are kit-free; copy preserves graph; authorization, conflict and partial-copy rollback");
+
+  async function savedRegistration(mapId: string) {
+    const { rows: concepts } = await pool.query<{ id: string; label: string; x: number; y: number }>(
+      "SELECT id,label,position_x AS x,position_y AS y FROM concepts WHERE map_id=$1 ORDER BY id",
+      [mapId],
+    );
+    const { rows: links } = await pool.query<{ id: string; label: string; source: string; target: string; x: number | null; y: number | null }>(
+      `SELECT id,label,source_concept_id AS source,target_concept_id AS target,
+         label_position_x AS x,label_position_y AS y FROM links WHERE map_id=$1 ORDER BY id`,
+      [mapId],
+    );
+    return {
+      name: "MOCK reviewed copy",
+      conceptIds: concepts.map(({ id }) => id),
+      linkIds: links.map(({ id }) => id),
+      expectedGoalMapSignature: createHash("sha256").update(JSON.stringify([
+        mapId, concepts.map(({ id, label, x, y }) => [id, label, x, y]),
+        links.map(({ id, label, source, target, x, y }) => [id, label, source, target, x, y]),
+      ])).digest("hex"),
+    };
+  }
+  const registrationPath = `/maps/${copy.id}/kits`;
+  const stale = await savedRegistration(copy.id);
+  await api(`/concepts/${stale.conceptIds[0]}/label`, 200, "PATCH", { label: "MOCK newly saved name" });
+  const rejected = await api(registrationPath, 409, "POST", stale);
+  assert.equal(rejected.error, "goal_map_changed");
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM kit_definitions WHERE goal_map_id=$1", [copy.id])).rows[0].n, 0);
+  const reviewed = await savedRegistration(copy.id);
+  const concurrent = await Promise.all([1, 2].map(() => fetch(base + "/api" + registrationPath, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + researcher, "Content-Type": "application/json" },
+    body: JSON.stringify(reviewed),
+  })));
+  const accepted = concurrent.find((response) => response.status === 201);
+  if (accepted) kitsToDelete.push((await accepted.json()).id);
+  assert.deepEqual(concurrent.map((response) => response.status).sort(), [201, 409]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM kit_definitions WHERE goal_map_id=$1", [copy.id])).rows[0].n, 1);
+  checkNames.push("same-ID rename rejects stale registration; concurrent reviewed registration creates one kit");
+
   await api("/research/stage1/settings", 200, "PUT", { minutes: 1 });
   const selected = await pool.query<{ id: string }>(
     "SELECT id FROM kit_concept_items WHERE kit_definition_id=$1 ORDER BY id",
@@ -333,6 +418,10 @@ try {
     return session;
   };
   const sessionOne = await makeSession("1");
+  const beforeLearnerRequests = await counts();
+  await api(copyPath, 403, "POST", { title: "MOCK learner copy" }, sessionOne.learnerAccessToken);
+  await api("/research/goal-maps/import?mode=edit", 403, "POST", editDocument, sessionOne.learnerAccessToken);
+  assert.deepEqual(await counts(), beforeLearnerRequests);
   const sessionTwo = await makeSession("2");
   // Exercise saved legacy values through the real route and authorization,
   // while capturing this server's logs. SQL bypasses all current input checks.

@@ -2,7 +2,7 @@ import { LearnerMapActions } from "./LearnerMapControls";
 import { KitPartActions } from "./KitPartActions";
 import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
-import {newClientId} from "./client-identity";
+import {newClientId, requestDigest} from "./client-identity";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   useCallback,
@@ -2810,8 +2810,17 @@ export default function MapPage({
                 title={state.map.title ?? ""}
                 conceptCount={state.map.concepts.length}
                 linkCount={state.map.links.length}
-                disabled={editing || goalRetries.length > 0}
+                disabled={editing || reconnectionActive || goalRetries.length > 0}
                 onRegister={async (name) => {
+                  const byId = (a: { id: string }, b: { id: string }) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+                  // This format matches the server's calculation under the map lock.
+                  const expectedGoalMapSignature = requestDigest(JSON.stringify([
+                    state.map.id,
+                    [...state.map.concepts].sort(byId).map(({ id, label, positionX, positionY }) =>
+                      [id, label, positionX, positionY]),
+                    [...state.map.links].sort(byId).map(({ id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY }) =>
+                      [id, label, sourceConceptId, targetConceptId, labelPositionX ?? null, labelPositionY ?? null]),
+                  ]));
                   const response = await apiFetch(
                     `/api/maps/${encodeURIComponent(state.map.id)}/kits`,
                     {
@@ -2819,6 +2828,7 @@ export default function MapPage({
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
                         name,
+                        expectedGoalMapSignature,
                         conceptIds: state.map.concepts.map((concept) => concept.id),
                         linkIds: state.map.links.map((link) => link.id),
                       }),
