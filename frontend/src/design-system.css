@@ -207,7 +207,6 @@ textarea:focus {
   letter-spacing: 0.055em;
 }
 
-.home-flow,
 .home-card,
 .status-card,
 .session-card,
@@ -232,27 +231,6 @@ textarea:focus {
   box-shadow: none;
 }
 
-.home-flow {
-  margin: 20px 0 0;
-  padding: 18px 22px;
-}
-
-.home-flow-step {
-  border-color: var(--line);
-}
-
-.home-flow-number {
-  border-color: var(--line-strong);
-  background: var(--surface-muted);
-  color: var(--accent);
-}
-
-.home-flow-step h2 {
-  color: var(--ink);
-  font-size: 0.86rem;
-}
-
-.home-flow-step p,
 .home-researcher-note,
 .home-access-note,
 .home-health-note,
