@@ -103,7 +103,10 @@ async function verifyManualIntegrationAfterDeadline(page: import("playwright").P
   assert.ok(Date.parse(after.serverNow) > oldDeadline);
   assert.equal(after.currentMapSubmitted, false);
   assert.equal(after.currentMapAutoSubmittedAt, null);
-  assert.ok(await page.getByRole("button", { name: "次へ", exact: true }).isDisabled());
+  await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "進行状況", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "活動終了", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "活動を終了する", exact: true }).count(), 0);
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.waitForURL(mapUrl);
 
@@ -1757,10 +1760,10 @@ learnerFlow: try {
     await created;
     await page.waitForURL("**/maps/*");
     await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
-    const next = page.getByRole("button", { name: "次へ", exact: true });
+    await page.getByRole("heading", { name: "活動終了", exact: true }).waitFor();
     await page.getByText("統合マップは提出済みです。", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "続ける", exact: true }).count(), 0);
-    await next.click();
+    await page.getByRole("button", { name: "活動を終了する", exact: true }).click();
     await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
     console.log("Timed integration browser: automatic submission and existing progression PASS");
     break learnerFlow;
@@ -1881,7 +1884,11 @@ learnerFlow: try {
   assert.equal(savedKitLink.kitLinkItemId, importedLink.kitLinkItemId);
   const submittedConnectorStyle = await integrationEditor.locator(`[data-connector-id="${importedLink.id}"]`).getAttribute("style");
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
-  await page.getByRole("button", { name: "次へ", exact: true }).click();
+  const integrationEnded = page.getByRole("heading", { name: "活動終了", exact: true });
+  await integrationEnded.waitFor();
+  await page.reload();
+  await integrationEnded.waitFor();
+  await page.getByRole("button", { name: "活動を終了する", exact: true }).click();
   await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
   const completedScratch = await openCompletedMap(page, "Scratch-Build");
   if (await completedScratch.locator(".link-connector").count())
