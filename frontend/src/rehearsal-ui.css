@@ -235,20 +235,6 @@
 .tutorial-stage-progress button { min-height: 40px; }
 .tutorial-step-done { font-weight: 700; }
 .tutorial-stage-progress .tutorial-all-complete { font-weight: 700; color: var(--ink); }
-.tutorial-integration-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin: 12px 0;
-}
-.tutorial-integration-actions button { min-height: 40px; }
-.tutorial-integration-actions button:disabled { opacity: .55; cursor: not-allowed; }
-.tutorial-integration-tools { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
-.tutorial-integration-tools form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.tutorial-integration-tools label { display: grid; gap: 4px; }
-.tutorial-integration-tools input { min-height: 40px; }
-.tutorial-integration-tools button { min-height: 40px; }
 .tutorial-tools form {
   display: flex;
   flex-wrap: wrap;
@@ -259,15 +245,13 @@
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
 }
-.tutorial-tools form label,
-.tutorial-edit label {
+.tutorial-tools form label {
   display: grid;
   gap: 5px;
   color: var(--ink-soft);
   font-weight: 600;
 }
-.tutorial-tools input,
-.tutorial-edit input {
+.tutorial-tools input {
   min-height: 40px;
   padding: 7px 10px;
   border: 1px solid var(--line-strong);
@@ -279,28 +263,6 @@
 .tutorial-tools button {
   min-height: 40px;
   padding-inline: 14px;
-}
-.tutorial-link-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0;
-  color: var(--ink-soft);
-}
-.tutorial-edit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px;
-}
-.tutorial-edit button {
-  min-height: 40px;
-  padding-inline: 12px;
-}
-.tutorial-practice-footnote {
-  margin: 10px 0;
-  color: var(--ink-soft);
 }
 .tutorial-map-editor.map-editor-page {
   min-height: 0;
