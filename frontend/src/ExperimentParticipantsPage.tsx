@@ -91,7 +91,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await apiFetch("/api/research/experiment-runs" + path, init).catch(
     () => {
       throw new Error(
-        "保存状態を確認できません。同じ内容で再試行し、コードが表示されない場合は参加者行から再発行してください。",
+        "保存状態を確認できません。同じ内容で再試行し、参加者行で発行状態を確認してください。",
       );
     },
   );
@@ -105,7 +105,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     );
   return d;
 }
-function IssuedCode({ code, onClose, enabled }: { code: string; onClose: () => void; enabled: boolean }) {
+function IssuedCode({ code, onClose, enabled, canReissue }: {
+  code: string; onClose: () => void; enabled: boolean; canReissue: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
@@ -126,7 +128,8 @@ function IssuedCode({ code, onClose, enabled }: { code: string; onClose: () => v
       </p>
       <code className="issued-participant-code">{code}</code>
       <p>
-        閉じると再表示できません。応答を失った場合は同じSessionのコードを明示的に再発行し、旧コードを無効化します。
+        閉じると再表示できません。
+        {canReissue && "再発行すると、同じSessionの旧コードと利用画面の登録が無効になります。"}
       </p>
       <button autoFocus onClick={onClose}>
         コード表示を閉じる
@@ -147,6 +150,7 @@ export default function ExperimentParticipantsPage({
     [notice, setNotice] = useState<string | null>(null),
     [issued, setIssued] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>());
+  const canReissue = view?.run.runKind === "rehearsal";
   const load = useCallback(async () => {
     const d = await api<View>(`/${runId}/participants`);
     setView(d);
@@ -198,7 +202,8 @@ export default function ExperimentParticipantsPage({
         r.withdrawn
           ? "参加者Sessionの登録を取り消しました。アクセスコードは無効化され、学習・監査履歴は保持されます。"
           : r.codeDelivery === "NOT_REPLAYED"
-            ? "受付済みの操作です。Sessionやコードは重複作成していません。コードは再表示しないため、必要なら参加者行から明示的に再発行してください。"
+            ? "受付済みの操作です。発行済みコードは再表示できません。" +
+              (canReissue ? "必要なら参加者行から再発行してください。" : "コードを受け取れなかった参加者は個別に確認してください。")
             : "管理操作を保存しました。",
       );
       await load();
@@ -464,6 +469,7 @@ export default function ExperimentParticipantsPage({
                           key={p.id}
                           p={p}
                           showResearchLink={r.runKind !== "rehearsal"}
+                          canReissue={canReissue}
                           runId={runId}
                           busy={busy}
                           enabled={view?.flowMode === "enabled"}
@@ -552,13 +558,14 @@ export default function ExperimentParticipantsPage({
           <a href="/research/experiment-runs">実施一覧へ戻る</a>
         </p>
       </div>
-      {issued && <IssuedCode enabled={view?.flowMode === "enabled"} code={issued} onClose={() => setIssued(null)} />}
+      {issued && <IssuedCode enabled={view?.flowMode === "enabled"} code={issued} canReissue={canReissue} onClose={() => setIssued(null)} />}
     </main>
   );
 }
 function ParticipantRow({
   p,
   showResearchLink,
+  canReissue,
   runId,
   busy,
   ended,
@@ -567,6 +574,7 @@ function ParticipantRow({
 }: {
   p: Participant;
   showResearchLink: boolean;
+  canReissue: boolean;
   runId: string;
   busy: boolean;
   ended: boolean;
@@ -610,7 +618,7 @@ function ParticipantRow({
               ? `コード発行済み（世代 ${p.credentialGeneration}）`
               : "コード未発行"}
           </p>
-          <button
+          {(!p.credentialGeneration || canReissue) && <button
             disabled={busy}
             onClick={() => {
               if (
@@ -627,7 +635,7 @@ function ParticipantRow({
             }}
           >
             {p.credentialGeneration ? "コード再発行" : "コード発行"}
-          </button>
+          </button>}
           <p>利用画面：{p.activeClientId ?? "未登録"}</p>
           <label>
             切替先の画面識別子

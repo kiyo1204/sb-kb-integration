@@ -142,6 +142,7 @@ try {
       "POST",
       {
         name: "TEST ONLY R08",
+        runKind: "rehearsal",
         catalogVersionId: mat.id,
         plannedParticipants: 1,
       },
@@ -154,6 +155,7 @@ try {
       "POST",
       {
         name: "TEST ONLY other R08",
+        runKind: "rehearsal",
         catalogVersionId: mat.id,
         plannedParticipants: 0,
       },
@@ -399,6 +401,7 @@ try {
       )
     ).data;
   assert.equal(re.credentialGeneration, 2);
+  assert.equal(re.deviceGeneration, sw.deviceGeneration + 1);
   assert.equal(re.activeClientId, null);
   assert.equal(
     (
@@ -412,6 +415,11 @@ try {
     ).data.issuedCode,
     null,
   );
+  const recorded = (await call(`${root}/${run.id}/participants`)).data.participants
+    .find((participant: { id: string }) => participant.id === sid);
+  assert.equal(recorded.credentialGeneration, re.credentialGeneration);
+  assert.equal(recorded.deviceGeneration, re.deviceGeneration);
+  assert.equal(recorded.activeClientId, null);
   const code2 = re.issuedCode as string;
   assert.ok(code2 !== code1);
   await call("/me", "GET", undefined, 401, randomUUID(), code1);
