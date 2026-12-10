@@ -1546,6 +1546,8 @@ learnerFlow: try {
     assert.equal(link.kitLinkItemId, kitLinkItemId);
     assert.equal(link.sourceConceptId, sourceConceptId);
     assert.equal(link.targetConceptId, targetConceptId);
+    // The label can render while the separate position save is still in flight.
+    await draft.waitFor({ state: "detached" });
     await labelForLink(link.id).waitFor();
     return link;
   };
