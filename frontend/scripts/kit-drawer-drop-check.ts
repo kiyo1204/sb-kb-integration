@@ -86,14 +86,39 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
   const linkPoint = { x: Math.round(linkFrame.x + linkFrame.width - 82), y: Math.round(linkFrame.y + 205) };
   const linkCoords = await measure(linkPoint);
   assert.ok(linkCoords.hitCanvas, JSON.stringify(linkCoords));
+  // Native dragging can scroll the page after choosing the target point.
+  // Read the canvas in the same event as the pointer, before rendering the draft.
+  const dropSnapshot = await canvas.evaluateHandle((element) => {
+    const surface = element as HTMLDivElement;
+    const state = { position: null as {
+      point: { x: number; y: number };
+      bounds: { x: number; y: number; width: number; height: number };
+      width: number;
+      height: number;
+    } | null };
+    surface.addEventListener("drop", (event) => {
+      const { x, y, width, height } = surface.getBoundingClientRect();
+      state.position = {
+        point: { x: event.clientX, y: event.clientY },
+        bounds: { x, y, width, height },
+        width: surface.offsetWidth,
+        height: surface.offsetHeight,
+      };
+    }, { capture: true, once: true });
+    return state;
+  });
   await dragKitPart(page, linkPart, linkPoint);
+  const { position: drop } = await dropSnapshot.jsonValue();
+  await dropSnapshot.dispose();
+  assert.ok(drop, "the native link drop must reach the canvas");
+  assert.deepEqual(drop.point, linkPoint, "the browser delivered the requested drop point");
   const draft = canvas.locator(".link-connector.is-temporary");
   await draft.waitFor();
   const draftPosition = [
-    Math.round((linkPoint.x - linkCoords.canvas.x) * linkCoords.logicalWidth / linkCoords.canvas.width),
-    Math.round((linkPoint.y - linkCoords.canvas.y) * linkCoords.logicalHeight / linkCoords.canvas.height),
+    Math.round((drop.point.x - drop.bounds.x) * drop.width / drop.bounds.width),
+    Math.round((drop.point.y - drop.bounds.y) * drop.height / drop.bounds.height),
   ];
-  assert.deepEqual(await readPosition(draft), draftPosition);
+  assert.deepEqual(await readPosition(draft), draftPosition, "link draft matches the drop-time canvas coordinates");
   assert.equal(await percentage.innerText(), "80%", "drawer preserves zoom");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   if (reload) {
