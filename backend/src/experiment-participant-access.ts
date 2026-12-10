@@ -314,6 +314,15 @@ export async function mutateParticipant(
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       "experiment-access:" + requestKey,
     ]);
+    // Check the current run policy even when an old request has a success receipt.
+    if (action === "REISSUE" && !(await c.query(
+      `SELECT 1 FROM experiment_run_sessions p
+       JOIN experiment_run_catalog r ON r.run_id=p.run_id
+       JOIN sessions s ON s.id=p.session_id
+       WHERE p.run_id=$1 AND p.session_id=$2 AND s.protocol_key=$3
+         AND r.run_kind='rehearsal'`,
+      [run, sessionId, EXPERIMENT_PROTOCOL],
+    )).rowCount) fail("not_found", 404);
     const previous = (
       await c.query(
         "SELECT * FROM experiment_access_operations WHERE request_key=$1",

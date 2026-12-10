@@ -548,13 +548,17 @@ function SessionDashboard({
     }
     return stageLabels[stage.stageType];
   };
-  const showLearnerProgress = conciseLearnerFlow && flow.session.status === "IN_PROGRESS" && current?.stageType !== "SURVEY";
+  const learnerIntegration = isLearner && current?.stageType === "INTEGRATION_MAP";
+  const integrationCompletionLabel = flow.nextStage
+    ? `${label(flow.nextStage)}に進む`
+    : "活動を終了する";
   const learnerTitle = flow.session.status === "COMPLETED" ? "セッション完了"
     : current?.stageType === "SURVEY" ? "アンケート" : "学習活動";
   const hasActivityControls = ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) && (current?.stageType === "SELF_STUDY" || current?.stageType === "INTEGRATION_MAP");
   const timed = hasActivityControls && !(current?.stageType === "INTEGRATION_MAP" && manualIntegration);
   const remaining = timed && current?.startedAt && flow.session.groupActivitySeconds !== null
     ? Math.max(0, Math.ceil((Date.parse(current.startedAt) + flow.session.groupActivitySeconds * 1000 - (clock + serverOffset)) / 1000)) : null;
+  const waitingForActivityDeadline = flow.session.protocolKey !== "SBKB_INTEGRATION_V1" && remaining !== 0;
 
   return (
     <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
@@ -623,7 +627,7 @@ function SessionDashboard({
                 次の活動: {label(flow.nextStage)}
               </p>
             )}
-            {(!(current.stageType === "PRE_ASSESSMENT" || current.stageType === "POST_ASSESSMENT" || current.stageType === "SURVEY") || current.status === "PENDING") && !(isLearner && current.stageType === "INTEGRATION_MAP" && (integrationSubmitted || (timed && current.status === "IN_PROGRESS" && remaining === 0))) && !(isLearner && current.status === "IN_PROGRESS" && (current.stageType === "LESSON" || current.stageType === "SELF_STUDY")) && <button
+            {(!(current.stageType === "PRE_ASSESSMENT" || current.stageType === "POST_ASSESSMENT" || current.stageType === "SURVEY") || current.status === "PENDING") && !(learnerIntegration && (integrationSubmitted || (timed && current.status === "IN_PROGRESS" && remaining === 0))) && !(isLearner && current.status === "IN_PROGRESS" && (current.stageType === "LESSON" || current.stageType === "SELF_STUDY")) && <button
               className="session-primary-button"
               type="button"
               disabled={busy}
@@ -650,10 +654,18 @@ function SessionDashboard({
                   {studyStatus === "ready" && studySnapshots && <div className="session-study-compare"><ReadOnlyMapSnapshot key={studySnapshots.prior.mapId} snapshot={studySnapshots.prior} title="Scratch-Build（自分が提出したマップ）" allowZoom /><ReadOnlyMapSnapshot key={studySnapshots.kb.mapId} snapshot={studySnapshots.kb} title="Kit-Build（キットを使ったマップ）" allowZoom /></div>}
         </> : <div>{studyMaps.map((map) => <a key={map.id} className="session-secondary-button" href={`/maps/${map.id}`}>{map.type === "PRIOR" ? "Scratch-Build" : "Kit-Build"}</a>)}</div>}
               </div>}
+              {learnerIntegration && integrationSubmitted && <h3>活動終了</h3>}
               {current.stageType === "INTEGRATION_MAP" && <p>{integrationSubmitted ? "統合マップは提出済みです。" : manualIntegration ? "統合マップは時間制限なく編集できます。作業を終えたら最終提出してください。" : remaining === 0 ? flow.currentIntegrationMapExists ? "統合マップの自動提出を確認しています。処理が続く場合は研究者に連絡してください。" : "時間が終了しました。" : "時間内は統合マップを編集できます。時間終了時に自動提出されます。"}</p>}
+              {learnerIntegration && integrationSubmitted && waitingForActivityDeadline && (
+                <p>制限時間が終了すると次の活動に進めます。</p>
+              )}
               {!isLearner && current.stageType === "INTEGRATION_MAP" && flow.currentMapAutoSubmittedAt && <p>自動提出日時: {new Date(flow.currentMapAutoSubmittedAt).toLocaleString()}</p>}
               {current.stageType === "INTEGRATION_MAP" && remaining === 0 && !integrationSubmitted && !flow.currentIntegrationMapExists && <p className="session-error" role="alert">提出する統合マップがありません。研究者に連絡してください。</p>}
-              <button type="button" className={isLearner ? "session-primary-button" : "session-secondary-button"} disabled={busy || (flow.session.protocolKey!=="SBKB_INTEGRATION_V1" && remaining !== 0) || (current.stageType === "INTEGRATION_MAP" && !integrationSubmitted)} onClick={() => void completeTimed()}>次へ</button>
+              {(!learnerIntegration || integrationSubmitted) && (
+                <button type="button" className={isLearner ? "session-primary-button" : "session-secondary-button"} disabled={busy || waitingForActivityDeadline || (current.stageType === "INTEGRATION_MAP" && !integrationSubmitted)} onClick={() => void completeTimed()}>
+                  {learnerIntegration ? integrationCompletionLabel : "次へ"}
+                </button>
+              )}
             </div>}
             {current.stageType === "LESSON" && current.status === "IN_PROGRESS" && (
               <>
@@ -713,8 +725,8 @@ function SessionDashboard({
         {error && <p className="session-error" role="alert">{error}</p>}
         {activityLogWarning && <p className="session-error" role="status">一部の操作記録の保存を確認できていません。送信状態を確認してください。</p>}
 
-        {(!isLearner || showLearnerProgress) && <section className="session-stage-list" aria-label={isLearner ? "進行状況" : "活動一覧"}>
-          <h2>{isLearner ? "進行状況" : "活動一覧"}</h2>
+        {!isLearner && <section className="session-stage-list" aria-label="活動一覧">
+          <h2>活動一覧</h2>
           <ol>
             {flow.stages.map((stage) => {
               const state =
@@ -748,7 +760,7 @@ function SessionDashboard({
                         ? "現在"
                         : "未完了"}
                   </span>
-                  {!isLearner && stage.status === "COMPLETED" && stage.mapId && (
+                  {stage.status === "COMPLETED" && stage.mapId && (
                     <a href={`/maps/${stage.mapId}`}>閲覧</a>
                   )}
                 </li>

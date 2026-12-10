@@ -2,6 +2,8 @@
 // or included in screenshots. Learning remains deliberately unavailable.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { registerExperimentSession } from "../../backend/src/experiment-foundation.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -63,8 +65,28 @@ const run = await api(root, "POST", {
   name: "TEST ONLY R08 " + randomUUID().slice(0, 8),
   catalogVersionId: material.id,
   plannedParticipants: 1,
+  runKind: "rehearsal",
 });
-const vite = await createServer({ server: { host: "127.0.0.1", port: 0 } });
+const normalRun = await api(root, "POST", {
+  name: "TEST ONLY normal R08 " + randomUUID().slice(0, 8),
+  catalogVersionId: material.id,
+  plannedParticipants: 2,
+});
+const normalIssuedLabel = "TEST ONLY normal issued";
+const normalUnissuedLabel = "TEST ONLY normal unissued";
+await api(`${root}/${normalRun.id}/participants`, "POST", { participantLabel: normalIssuedLabel });
+const { Pool } = createRequire(new URL("../../backend/package.json", import.meta.url))("pg");
+const fixturePool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await registerExperimentSession(fixturePool, { role: "researcher" }, {
+    requestKey: randomUUID(), runId: normalRun.id, participantLabel: normalUnissuedLabel,
+  });
+} finally {
+  await fixturePool.end();
+}
+const vite = await createServer({
+  server: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: base, changeOrigin: true } } },
+});
 await vite.listen();
 const browser = await chromium.launch({
     channel: process.env.BROWSER_CHANNEL ?? "msedge",
@@ -80,6 +102,21 @@ try {
     (t) => sessionStorage.setItem("stage1-access-token", t),
     token,
   );
+  const origin = vite.resolvedUrls!.local[0]!;
+  await researcherPage.goto(origin + "research/experiment-runs/" + normalRun.id);
+  const normalIssued = researcherPage.getByRole("row").filter({ hasText: normalIssuedLabel });
+  const normalUnissued = researcherPage.getByRole("row").filter({ hasText: normalUnissuedLabel });
+  await normalIssued.locator("summary").click();
+  await normalIssued.getByText("コード発行済み（世代 1）").waitFor();
+  assert.equal(await normalIssued.getByRole("button", { name: "コード再発行", exact: true }).count(), 0);
+  await normalUnissued.locator("summary").click();
+  researcherPage.once("dialog", (dialog) => dialog.accept());
+  await normalUnissued.getByRole("button", { name: "コード発行", exact: true }).click();
+  await researcherPage.locator(".issued-participant-code").waitFor();
+  await researcherPage.getByRole("button", { name: "コード表示を閉じる", exact: true }).click();
+  await normalUnissued.getByText("コード発行済み（世代 1）").waitFor();
+  assert.equal(await normalUnissued.getByRole("button", { name: "コード再発行", exact: true }).count(), 0);
+  console.log("Normal run browser: first issue available, reissue hidden PASS");
   let loseRegistration = true,
     registeredSid = "",
     firstCode = "";
@@ -103,7 +140,6 @@ try {
     }
     return route.fulfill({ response });
   });
-  const origin = vite.resolvedUrls!.local[0]!;
   await researcherPage.goto(origin + "research/experiment-runs");
   await researcherPage
     .getByRole("row")
@@ -384,6 +420,7 @@ try {
         realApi: true,
         checks: [
           "R07 to R08, unpublished start, no live Map",
+          "normal run initial issuance available and reissue hidden",
           "lost committed registration ACK, same-key retry without duplicate/plaintext replay",
           "one-time UI reissue, two pages pending/owned, researcher switch and old-page rejection",
           "registration beyond planned, desktop/mobile, reissue keeps Session and old code cannot authenticate",
