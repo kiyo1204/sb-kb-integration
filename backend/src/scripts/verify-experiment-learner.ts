@@ -1,4 +1,6 @@
 import { extractionQuery } from "../event-export-query.js";
+import { digest } from "../delivery-reliability.js";
+import { tokenHash } from "../access-control.js";
 import { parseFilters } from "../event-export-contract.js";
 import { checkRehearsalOperationWorkbook } from "./rehearsal-operation-workbook-checks.js";
 import {checkMapReadEndOrdering} from "./experiment-map-read-checks.js";
@@ -193,7 +195,62 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
 
 
   await research(`${root}/${skipRun}/start`, "POST", {});
-  async function prepareScratch(participant: typeof skipped) {
+  async function verifyRehearsalReissueDuringSave(participant: typeof skipped, mapId: string) {
+    const concept = (await call(`/maps/${mapId}/concepts`, "POST", {
+      label: "TEST ONLY ordinary", positionX: 100, positionY: 100,
+    }, 201)).data;
+    const blocker = await pool.connect();
+    await blocker.query("BEGIN");
+    await blocker.query(
+      "SELECT * FROM experiment_participant_access WHERE session_id=$1 FOR UPDATE",
+      [participant.sessionId],
+    );
+    const rotation = research(
+      `${root}/${skipRun}/participants/${participant.sessionId}/code/reissue`,
+      "POST",
+      { expectedCredentialGeneration: 1 },
+    );
+    const waiters = async () =>
+      Number(
+        (
+          await pool.query(
+            "SELECT count(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%experiment_participant_access%' AND pid<>pg_backend_pid()",
+          )
+        ).rows[0].n,
+      );
+    try {
+      for (let i = 0; i < 100 && (await waiters()) < 1; i++) await sleep(20);
+      assert.ok((await waiters()) >= 1);
+      const stale = call(
+        `/concepts/${concept.id}/label`,
+        "PATCH",
+        { label: "TEST ONLY must not commit" },
+        401,
+      );
+      for (let i = 0; i < 100 && (await waiters()) < 2; i++) await sleep(20);
+      assert.ok((await waiters()) >= 2);
+      await blocker.query("COMMIT");
+      const re = (await rotation).data;
+      await stale;
+      await call("/me", "GET", undefined, 401, randomUUID(), participant.issuedCode);
+      participant.issuedCode = re.issuedCode;
+      assert.equal((await call("/me", "GET", undefined, 200, randomUUID(), participant.issuedCode)).data.sessionId,
+        participant.sessionId);
+      await call(`/maps/${mapId}`, "GET", undefined, 409, randomUUID(), participant.issuedCode);
+      await claim(participant.issuedCode);
+      assert.equal((await call(`/maps/${mapId}`)).data.id, mapId);
+      assert.equal(
+        (await pool.query("SELECT label FROM concepts WHERE id=$1", [concept.id]))
+          .rows[0].label,
+        "TEST ONLY ordinary",
+      );
+    } finally {
+      await blocker.query("ROLLBACK").catch(() => undefined);
+      blocker.release();
+    }
+    console.log("Rehearsal run reissue: stale in-flight save refused and same map preserved PASS");
+  }
+  async function prepareScratch(participant: typeof skipped, raceReissue = false) {
     await claim(participant.issuedCode);
     const path = `/sessions/${participant.sessionId}/flow`;
     const before = (await call(path)).data;
@@ -203,6 +260,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     await call(`/session-stages/${stage("LESSON")}/complete`, "POST", {});
     await call(`/session-stages/${stage("PRIOR_MAP")}/start`, "POST", {});
     const sb = (await call(`/session-stages/${stage("PRIOR_MAP")}/prior-map`, "POST", {}, 201)).data.id as string;
+    if (raceReissue) await verifyRehearsalReissueDuringSave(participant, sb);
     await call(`/maps/${sb}/submit`, "POST", {});
     return { path, sb, kb: stage("KB_MAP"), integration: stage("INTEGRATION_MAP") };
   }
@@ -245,7 +303,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     legacyDb.release();
   }
 
-  const alreadyStarted = await prepareScratch(started);
+  const alreadyStarted = await prepareScratch(started, true);
   assert.equal((await call(alreadyStarted.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
   await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
@@ -897,51 +955,57 @@ learnerVerification: try {
         201,
         faultKey,
       );
-      const blocker = await pool.connect();
-      await blocker.query("BEGIN");
-      await blocker.query(
-        "SELECT * FROM experiment_participant_access WHERE session_id=$1 FOR UPDATE",
-        [sessionId],
+      const reissuePath = `${root}/${run.id}/participants/${sessionId}/code/reissue`;
+      const request = { expectedCredentialGeneration: 1 };
+      const replayKey = randomUUID();
+      // Register a receipt with the shape saved by the pre-policy server.
+      await pool.query(
+        `INSERT INTO experiment_access_operations(request_key,action,run_id,session_id,request_hash,result)
+         SELECT $1,'REISSUE',$2,$3,$4,jsonb_build_object(
+           'sessionId',$3::uuid,'runId',$2::uuid,'credentialGeneration',credential_generation,
+           'deviceGeneration',device_generation,'activeClientId',active_client_id)
+         FROM experiment_participant_access WHERE session_id=$3`,
+        [replayKey, run.id, sessionId, digest({ action: "REISSUE", run: run.id, session: sessionId, input: request })],
       );
-      const rotation = research(
-        `${root}/${run.id}/participants/${sessionId}/code/reissue`,
-        "POST",
-        { expectedCredentialGeneration: 1 },
-      );
-      const waiters = async () =>
-        Number(
-          (
-            await pool.query(
-              "SELECT count(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%experiment_participant_access%' AND pid<>pg_backend_pid()",
-            )
-          ).rows[0].n,
-        );
-      try {
-        for (let i = 0; i < 100 && (await waiters()) < 1; i++) await sleep(20);
-        assert.ok((await waiters()) >= 1);
-        const stale = call(
-          `/concepts/${a.id}/label`,
-          "PATCH",
-          { label: "TEST ONLY must not commit" },
-          401,
-        );
-        for (let i = 0; i < 100 && (await waiters()) < 2; i++) await sleep(20);
-        assert.ok((await waiters()) >= 2);
-        await blocker.query("COMMIT");
-        const re = (await rotation).data;
-        await stale;
-        await call("/me", "GET", undefined, 401, randomUUID(), token);
-        token = re.issuedCode;
-        await claim(token);
-        assert.equal(
-          (await pool.query("SELECT label FROM concepts WHERE id=$1", [a.id]))
-            .rows[0].label,
-          "TEST ONLY ordinary",
-        );
-      } finally {
-        await blocker.query("ROLLBACK").catch(() => undefined);
-        blocker.release();
+      const approvedHeaders = extra;
+      extra = { ...extra, "X-Experiment-Client": randomBytes(32).toString("base64url") };
+      const pending = (await call("/experiment-client/claim", "POST", {}, 409)).data;
+      assert.equal(pending.ownership, "PENDING");
+      extra = approvedHeaders;
+      const snapshot = async () => (await pool.query(
+        `SELECT code_hash=$2 AS same_code, credential_generation, device_generation, active_client_id,
+          (SELECT array_agg(id ORDER BY id) FROM experiment_client_candidates WHERE session_id=$1) AS candidates,
+          (SELECT count(*)::int FROM experiment_retired_credentials WHERE session_id=$1) AS retired,
+          (SELECT count(*)::int FROM experiment_access_operations WHERE session_id=$1) AS receipts,
+          (SELECT count(*)::int FROM experiment_access_audit
+           WHERE session_id=$1 AND action='REISSUE' AND outcome='SUCCESS') AS successes
+         FROM experiment_participant_access WHERE session_id=$1`,
+        [sessionId, tokenHash(token)],
+      )).rows[0];
+      const beforeReissue = await snapshot();
+      assert.ok(beforeReissue.same_code && beforeReissue.candidates.includes(pending.clientId));
+      for (const requestKey of [randomUUID(), replayKey]) {
+        const denied = (await research(reissuePath, "POST", request, 404, requestKey)).data;
+        assert.equal(denied.error, "not_found");
+        assert.equal(Object.hasOwn(denied, "codeDelivery"), false);
+        assert.equal(Object.hasOwn(denied, "issuedCode"), false);
+        assert.deepEqual(await snapshot(), beforeReissue);
       }
+      assert.equal((await pool.query(
+        `SELECT count(*)::int n FROM experiment_access_audit
+         WHERE session_id=$1 AND action='REISSUE' AND outcome='REJECTED'
+           AND reason_code='not_found' AND http_status=404`, [sessionId],
+      )).rows[0].n, 2);
+      assert.equal((await call("/me")).data.sessionId, sessionId);
+      const resumedClient = await claim(token);
+      assert.equal(resumedClient.clientId, beforeReissue.active_client_id);
+      assert.equal(resumedClient.deviceGeneration, beforeReissue.device_generation);
+      assert.equal((await call(`/sessions/${sessionId}/flow`)).data.currentStage.id, st("PRIOR_MAP"));
+      await call(`/concepts/${a.id}/label`, "PATCH", { label: "TEST ONLY saved after denial" });
+      assert.ok((await call(`/maps/${sb.id}`)).data.concepts.some(
+        (concept: { id: string; label: string }) => concept.id === a.id && concept.label === "TEST ONLY saved after denial",
+      ));
+      console.log("Normal run reissue: new and historical requests rejected, credentials and screen preserved, resume/save PASS");
     }
 
     await call(`/maps/${sb.id}/submit`, "POST", {});

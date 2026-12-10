@@ -19,7 +19,7 @@ const messages: Record<string, string> = {
   access_conflict:
     "別の操作または同じ要求キーの異なる内容と競合しました。状態を更新して確認してください。",
   access_storage_unavailable:
-    "保存状態を確認できません。同じ内容で再試行し、コードが表示されない場合は明示的に再発行してください。",
+    "保存状態を確認できません。同じ内容で再試行し、参加者行で発行状態を確認してください。",
   access_sensitive_text: "認証情報を含むラベルは保存できません。",
   experiment_code_invalidated:
     "コードが更新されています。研究者に確認してください。",

@@ -47,11 +47,12 @@ export async function checkExperimentWithdrawalRaces(input: {
     assert.equal(response.status, status, `race HTTP: ${String(response.data.error ?? "")}`);
     if (error) assert.equal(response.data.error, error);
   }
-  async function fixture(label: string): Promise<Fixture> {
+  async function fixture(label: string, runKind: "normal" | "rehearsal" = "normal"): Promise<Fixture> {
     const run = await request(root, "POST", {
       name: "TEST ONLY withdrawal race " + label + " " + randomUUID().slice(0, 8),
       catalogVersionId: materialVersionId,
       plannedParticipants: 1,
+      runKind,
     });
     expect(run, 201);
     const runId = run.data.id as string;
@@ -179,7 +180,7 @@ export async function checkExperimentWithdrawalRaces(input: {
 
   {
     // Withdrawal queues first: reissue cannot rotate the invalidated code.
-    const f = await fixture("withdraw before reissue");
+    const f = await fixture("withdraw before reissue", "rehearsal");
     const [w, r] = await ordered(f, withdraw(f), reissue(f));
     expect(w, 200);
     expect(r, 404, "not_found");
@@ -192,7 +193,7 @@ export async function checkExperimentWithdrawalRaces(input: {
   }
   {
     // Reissue queues first: obsolete expected generation cannot cancel current code.
-    const f = await fixture("reissue before withdraw");
+    const f = await fixture("reissue before withdraw", "rehearsal");
     const [r, w] = await ordered(f, reissue(f), withdraw(f));
     expect(r, 200);
     expect(w, 409, "not_eligible");

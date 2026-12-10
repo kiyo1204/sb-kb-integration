@@ -129,6 +129,7 @@ try {
   });
   const run = await call("/research/experiment-runs", {
     name: "MOCK captured origin",
+    ...(receiptLookup ? { runKind: "rehearsal" } : {}),
     catalogVersionId: material.id,
     plannedParticipants: 2,
   });
