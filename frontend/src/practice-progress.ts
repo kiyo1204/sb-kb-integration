@@ -64,7 +64,12 @@ export type IntegrationPracticeConcept = PracticeConcept & {
   practiceOrigin: "SB" | "KB" | "MERGED" | "SB_COPY" | "KIT" | "ADDED";
   mergedSourceIds?: [string, string];
   kitConceptItemId?: string;
+  mergedKitConceptItemIds?: string[];
 };
+
+export function integrationConceptKitItemIds(concept: IntegrationPracticeConcept): readonly string[] {
+  return concept.kitConceptItemId ? [concept.kitConceptItemId] : concept.mergedKitConceptItemIds ?? [];
+}
 
 export type IntegrationPracticeProgress = {
   taskSetVersion?: 3 | 4;
@@ -175,7 +180,7 @@ function hasKeys(value: Record<string, unknown>, keys: string[]) {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-function isUniqueStringArray(value: unknown, allowed: Set<string>): value is string[] {
+function isUniqueStringArray(value: unknown, allowed: Pick<Set<string>, "has" | "size">): value is string[] {
   return Array.isArray(value) && value.length <= allowed.size &&
     value.every((item) => typeof item === "string" && allowed.has(item)) &&
     new Set(value).size === value.length;
@@ -312,19 +317,24 @@ function isEditableIntegrationProgress(value: Record<string, unknown>): boolean 
   const kitItems = new Set<string>();
   for (const item of value.concepts) {
     if (!isRecord(item)) return false;
-    const { practiceOrigin, kitConceptItemId, isMergeResult, mergedSourceIds, ...concept } = item;
+    const { practiceOrigin, kitConceptItemId, isMergeResult, mergedSourceIds, mergedKitConceptItemIds, ...concept } = item;
     if (!isPracticeConcept(concept) || ids.has(concept.id)) return false;
     ids.add(concept.id);
     if (practiceOrigin === "KIT") {
-      if (typeof kitConceptItemId !== "string" || !conceptItems.has(kitConceptItemId) ||
-        kitItems.has(kitConceptItemId)) return false;
-      kitItems.add(kitConceptItemId);
+      if (typeof kitConceptItemId !== "string" || !conceptItems.has(kitConceptItemId)) return false;
     } else if (Object.hasOwn(item, "kitConceptItemId")) return false;
     if (practiceOrigin === "MERGED") {
       if (isMergeResult !== true || !Array.isArray(mergedSourceIds) || mergedSourceIds.length !== 2 ||
         !mergedSourceIds.every(isPracticeId) || mergedSourceIds[0] === mergedSourceIds[1]) return false;
     } else if (!["SB", "KB", "SB_COPY", "KIT", "ADDED"].includes(String(practiceOrigin)) ||
       Object.hasOwn(item, "isMergeResult") || Object.hasOwn(item, "mergedSourceIds")) return false;
+    if (Object.hasOwn(item, "mergedKitConceptItemIds") &&
+      (practiceOrigin !== "MERGED" || !Array.isArray(mergedKitConceptItemIds) || !mergedKitConceptItemIds.length ||
+        !isUniqueStringArray(mergedKitConceptItemIds, conceptItems))) return false;
+    for (const kitItemId of integrationConceptKitItemIds(item as IntegrationPracticeConcept)) {
+      if (kitItems.has(kitItemId)) return false;
+      kitItems.add(kitItemId);
+    }
   }
   const linkIds = new Set<string>();
   const importedLinkItems = new Set<string>();
