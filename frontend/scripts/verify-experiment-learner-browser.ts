@@ -1477,6 +1477,23 @@ learnerFlow: try {
     kbCanvas.locator(`[data-connector-id="${linkId}"] .link-connector-label`);
   const kbLink = labelForLink(originalLinkId);
   const nodeFor = (conceptId: string) => kbCanvas.locator(`[data-concept-id="${conceptId}"]`);
+  const dragKBEndpoint = async (handle: import("playwright").Locator, conceptId: string) => {
+    const target = nodeFor(conceptId);
+    await handle.scrollIntoViewIfNeeded();
+    await target.scrollIntoViewIfNeeded();
+    // The floating connector can overlap a corner of the destination node.
+    const targetPosition = await target.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      for (const y of [0.5, 0.25, 0.75]) {
+        for (const x of [0.5, 0.25, 0.75]) {
+          const hit = document.elementFromPoint(rect.left + rect.width * x, rect.top + rect.height * y);
+          if (hit && node.contains(hit)) return { x: rect.width * x, y: rect.height * y };
+        }
+      }
+      throw new Error("No exposed drop point on the KB concept");
+    });
+    await handle.dragTo(target, { targetPosition });
+  };
   const beginKBLinkEdit = async () => {
     await kbLink.click();
     await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
@@ -1511,12 +1528,12 @@ learnerFlow: try {
 
   // Reverse the existing link through the drawer, then re-read the saved graph.
   await beginKBLinkEdit();
-  await reconnect.locator(".is-source").dragTo(nodeFor(targetConceptId), { targetPosition: { x: 16, y: 16 } });
+  await dragKBEndpoint(reconnect.locator(".is-source"), targetConceptId);
   const savedReconnect = page.waitForResponse((response) =>
     response.request().method() === "PATCH" &&
     new URL(response.url()).pathname === `/api/links/${originalLinkId}/reconnect`,
   );
-  await reconnect.locator(".is-target").dragTo(nodeFor(sourceConceptId), { targetPosition: { x: 16, y: 16 } });
+  await dragKBEndpoint(reconnect.locator(".is-target"), sourceConceptId);
   assert.ok((await savedReconnect).ok(), "KB drawer reconnect saved");
   await reconnect.waitFor({ state: "detached" });
   await page.reload();
@@ -1552,12 +1569,12 @@ learnerFlow: try {
   await page.mouse.up();
   const reusedDraft = kbCanvas.locator(".link-connector.is-temporary");
   await reusedDraft.waitFor();
-  await reusedDraft.locator(".is-source").dragTo(nodeFor(sourceConceptId), { targetPosition: { x: 16, y: 16 } });
+  await dragKBEndpoint(reusedDraft.locator(".is-source"), sourceConceptId);
   const savedReuse = page.waitForResponse((response) =>
     response.request().method() === "POST" &&
     new URL(response.url()).pathname === `/api/maps/${beforeKB.id}/kit-links/${kitLinkItemId}`,
   );
-  await reusedDraft.locator(".is-target").dragTo(nodeFor(targetConceptId), { targetPosition: { x: 16, y: 16 } });
+  await dragKBEndpoint(reusedDraft.locator(".is-target"), targetConceptId);
   const reuseResponse = await savedReuse;
   assert.equal(reuseResponse.status(), 201);
   const reusedLink: SavedKitLink = await reuseResponse.json();
