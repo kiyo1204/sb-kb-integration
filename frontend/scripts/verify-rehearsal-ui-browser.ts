@@ -1,5 +1,6 @@
 // Synthetic display fixtures only. No database, credentials or real participant data.
 import assert from "node:assert/strict";
+import { verifyKitDrawerDrop } from "./kit-drawer-drop-check";
 import { requestDigest } from "../src/client-identity";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1657,6 +1658,22 @@ try {
 
     await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "植物", { x: 160, y: 150 });
     await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "光合成", { x: 430, y: 250 });
+    const probeWidths = width === 1366 ? [1366, 390] : [1440];
+    for (const probeWidth of probeWidths) {
+      await tutorialPage.setViewportSize({ width: probeWidth, height: probeWidth === 390 ? 844 : height });
+      const placed = await verifyKitDrawerDrop(tutorialPage, activeTutorialPanel, "practice", inlineP02 ? async () => {
+        await tutorialPage.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
+        await tutorialPage.reload();
+        await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
+        await tutorialPage.getByRole("heading", { name: "Kit-Buildの練習" }).waitFor();
+      } : undefined);
+      await placed.press("Enter");
+      await activeTutorialPanel.locator(".map-editor-drawer").getByRole("button", { name: "パレットに戻す" }).click();
+      await placed.waitFor({ state: "detached" });
+    }
+    await tutorialPage.setViewportSize({ width, height });
+    while (parseInt(await kbZoom.percentage.innerText(), 10) < 150)
+      await kbZoom.controls.getByRole("button", { name: "マップを拡大" }).click();
     const performLinkPart = activeTutorialPanel.locator(".kit-palette-part.is-link").filter({ hasText: "行う" });
     assert.equal(await performLinkPart.isEnabled(), true, "the first relation remains available until placed");
     await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 290, y: 205 });
