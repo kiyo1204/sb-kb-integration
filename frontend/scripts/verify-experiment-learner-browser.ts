@@ -1188,8 +1188,21 @@ learnerFlow: try {
     await verifyManualIntegrationAfterDeadline(page);
     await page.getByRole("button", { name: "キット一覧", exact: true }).click();
     await page.locator(".kit-palette").waitFor();
+    const integrationMapPath = new URL(page.url()).pathname;
+    const submitted = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `/api${integrationMapPath}/submit`,
+    );
     await page.getByRole("button", { name: "最終提出", exact: true }).click();
-    await page.getByRole("button", { name: "次へ", exact: true }).click();
+    const submission = await submitted;
+    assert.equal(submission.status(), 200, "integration map submission");
+    assert.equal((await submission.json()).status, "SUBMITTED");
+
+    const integrationActivity = page.locator(".session-current-panel").filter({
+      has: page.getByRole("heading", { name: "統合マップ", exact: true }),
+    });
+    await integrationActivity.getByRole("heading", { name: "活動終了", exact: true }).waitFor();
+    await integrationActivity.getByRole("button", { name: "活動を終了する", exact: true }).click();
     await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
     const completed = page.getByRole("region", { name: "提出済みマップ", exact: true });
     const skippedKitBuild = completed.getByRole("listitem").filter({
@@ -1202,7 +1215,7 @@ learnerFlow: try {
     await openCompletedMap(page, "Scratch-Build");
     await openCompletedMap(page, "統合マップ");
     await verifyCompletedMapAfterEnd(page);
-    console.log("Rehearsal Kit-Build skip browser: PASS (reload, references, palette, integration submission)");
+    console.log("Rehearsal Kit-Build skip browser: PASS (integration submission, activity end, completion, submitted map access)");
     break learnerFlow;
   }
   assert.equal(await skipInput.count(), 0);
