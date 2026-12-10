@@ -337,6 +337,7 @@ try {
   assert.equal(lockedPosition.status, 409);
   assert.equal((await lockedPosition.json()).error, "goal_map_kit_source_read_only");
   assert.deepEqual((await readMap(id)).links, saved.links);
+  console.log("Goal map editor: direct editing, saved graph and registered read-only state PASS");
 
   const importedTitle = `合成取込 ${randomUUID()}`;
   const documentForImport = (title: string) => ({
@@ -366,7 +367,7 @@ try {
     new URL(response.url()).pathname === "/api/research/goal-maps/import" && response.request().method() === "POST");
   await page.getByRole("button", { name: "取り込んでキット登録", exact: true }).click();
   const imported = await importedResponse;
-  assert.equal(imported.status, 201);
+  assert.equal(imported.status(), 201, "immediate import response");
   const { id: importedId } = (await imported.json()) as { id: string };
   const importedBefore = await readMap(importedId);
   assert.deepEqual(importedBefore.links.map(({ labelPositionX, labelPositionY }) => [labelPositionX, labelPositionY]), [[260, 90]]);
@@ -378,6 +379,7 @@ try {
   await page.reload();
   await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
   assert.deepEqual(await readMap(importedId), importedBefore);
+  console.log("Goal map editor: immediate import and registered original after reload PASS");
 
   async function verifyEditedAndRegistered(title: string) {
     await page.getByRole("heading", { name: title, exact: true }).waitFor();
@@ -397,6 +399,7 @@ try {
   await selectImportFile(draftTitle);
   await page.getByRole("button", { name: "取り込んで編集", exact: true }).click();
   await verifyEditedAndRegistered(draftTitle);
+  console.log("Goal map editor: editable import, edit, save, reload and registration PASS");
 
   const copyTitle = `合成編集コピー ${randomUUID()}`;
   await page.goto(list);
@@ -436,6 +439,7 @@ try {
   assert.equal(rejected.status(), 409);
   assert.equal((await rejected.json()).error, "goal_map_changed");
   await page.getByRole("alert").filter({ hasText: "保存済みのゴールマップが変わりました" }).waitFor();
+  console.log("Goal map editor: copy structure and stale registration after saved reconnection PASS");
   await page.reload();
   await page.getByRole("button", { name: "Kitとして登録" }).waitFor();
   const registeredResponse = page.waitForResponse((response) =>
