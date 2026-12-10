@@ -4848,6 +4848,7 @@ export function ConceptCanvas({
   const kbReferenceVisible = canShowKbReference && showKbReference;
   const japaneseUi = integrationMap || japanesePractice || participantJapaneseCopy;
   const conceptTerm = japaneseUi ? "概念" : "Concept";
+  const connectionConceptTerm = mapType === "PRIOR" && learnerConnectionGestures ? "概念" : conceptTerm;
   const nameTerm = japaneseUi ? "名称" : "label";
   const conceptDisplayLabelsById = displayLabelsByConceptId ??
     (mapType === "INTEGRATION"
@@ -4972,7 +4973,7 @@ export function ConceptCanvas({
   const [canvasZoom,setCanvasZoom]=useState(1);
   const usesSnapshotFit = readOnly && snapshotZoom !== undefined;
   const arrowMarkerId = `concept-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const [canvasViewportWidth, setCanvasViewportWidth] = useState(960);
+  const [canvasViewportSize, setCanvasViewportSize] = useState({ width: 960, height: 0 });
   const nodeElementsRef = useRef(new Map<string, HTMLElement>());
   const [nodeSizes, setNodeSizes] = useState(new Map<string, NodeSize>());
   const connectorElementsRef = useRef(new Map<string, HTMLElement>());
@@ -5059,8 +5060,9 @@ export function ConceptCanvas({
       for (const entry of entries) {
         if (entry.target === canvasViewportRef.current) {
           const width = Math.ceil(entry.contentRect.width);
-          setCanvasViewportWidth((previous) =>
-            previous === width ? previous : width,
+          const height = entry.target.clientHeight;
+          setCanvasViewportSize((previous) =>
+            previous.width === width && previous.height === height ? previous : { width, height },
           );
         }
       }
@@ -5132,7 +5134,7 @@ export function ConceptCanvas({
 
   const canvasWidth = Math.max(
     960,
-    canvasViewportWidth,
+    canvasViewportSize.width,
     ...concepts.map((concept) => {
       const position = positions.get(concept.id) ?? concept;
       return (
@@ -5164,6 +5166,16 @@ export function ConceptCanvas({
       (position) => position.y + 100,
     ),
   );
+
+  // The scrollport is in screen pixels. Keep the editable Kit-Build surface
+  // available across that space without changing node scale or the fit bounds.
+  const fillKitViewport = mapType === "KB" && !readOnly;
+  const surfaceWidth = fillKitViewport
+    ? Math.max(canvasWidth, Math.ceil(canvasViewportSize.width / canvasZoom))
+    : canvasWidth;
+  const surfaceHeight = fillKitViewport
+    ? Math.max(canvasHeight, Math.ceil(canvasViewportSize.height / canvasZoom))
+    : canvasHeight;
 
   useLayoutEffect(() => {
     const viewport = canvasViewportRef.current;
@@ -5682,15 +5694,9 @@ export function ConceptCanvas({
     if (!drag || drag.pointerId !== event.pointerId) return;
     touchPaletteDragRef.current = null;
     const point = clientToCanvasPoint(event.clientX, event.clientY);
-    const bounds = canvasRef.current?.getBoundingClientRect();
-    if (
-      !point ||
-      !bounds ||
-      event.clientX < bounds.left ||
-      event.clientX > bounds.right ||
-      event.clientY < bounds.top ||
-      event.clientY > bounds.bottom
-    ) {
+    const canvas = canvasRef.current;
+    const hit = canvas?.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+    if (!point || !canvas?.contains(hit ?? null)) {
       setPaletteFeedback({
         type: "error",
       message: japaneseUi ? "キャンバス内で指を離してください。部品はまだ使用されていません。" : "Canvas内で指を離してください。部品はまだ使用されていません。",
@@ -6697,9 +6703,9 @@ export function ConceptCanvas({
               <span aria-hidden="true">&nbsp;</span>
             ) : connectionPreview ? (
               <p>
-                選択したリンクの端を接続する{conceptTerm}へドラッグしてください。
+                選択したリンクの端を接続する{connectionConceptTerm}へドラッグしてください。
                 {connectionPreview.hoveredConceptId
-                  ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? conceptTerm}。離すと接続します。`
+                  ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? connectionConceptTerm}。離すと接続します。`
                   : ""}{" "}
                 Escでこの接続操作を中止できます。
               </p>
@@ -6770,8 +6776,8 @@ export function ConceptCanvas({
           role="list"
           aria-label={`${conceptTerm}一覧`}
           style={{
-            width: `${canvasWidth}px`,
-            height: `${canvasHeight}px`,
+            width: `${surfaceWidth}px`,
+            height: `${surfaceHeight}px`,
             left: usesSnapshotFit ? "var(--reference-fit-x, 0px)" : undefined,
             top: usesSnapshotFit ? "var(--reference-fit-y, 0px)" : undefined,
             zoom: usesSnapshotFit ? "var(--reference-fit-zoom, 1)" : canvasZoom,
@@ -6784,9 +6790,9 @@ export function ConceptCanvas({
             className="concept-edges"
             role="group"
             aria-label={`${conceptTerm}間のリンク`}
-            width={canvasWidth}
-            height={canvasHeight}
-            viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
+            width={surfaceWidth}
+            height={surfaceHeight}
+            viewBox={`0 0 ${surfaceWidth} ${surfaceHeight}`}
           >
             <defs>
               <marker

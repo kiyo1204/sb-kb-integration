@@ -53,7 +53,10 @@ const sbPracticeTasks: SbPracticeTask[] = [
   { key: "concept.rename", label: "概念の名前を変更する" },
   { key: "concept.move", label: "概念をドラッグで移動する" },
   { key: "link.add", label: "リンクの両端をつないで作成する" },
-  { key: "link.reconnect", label: "リンクの接続先を変更する" },
+  {
+    key: "link.reconnect",
+    label: "リンクの接続先を変更する。リンクのラベルをダブルクリックすると、両端の接続が外れます。",
+  },
   { key: "element.delete", label: "概念またはリンクを削除する" },
 ];
 
