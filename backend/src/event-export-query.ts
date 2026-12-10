@@ -13,11 +13,23 @@ import {
   type ExportEvent,
 } from "./event-export-contract.js";
 
-export function extractionQuery(filters: ExportFilters) {
-  const values: unknown[] = [],
-    where: string[] = [
-      "NOT research_session_excluded(source.session_id)",
-    ];
+export type RehearsalWorkbookScope = { rehearsalWorkbookRunId: string };
+
+export function extractionQuery(filters: ExportFilters, scope?: RehearsalWorkbookScope) {
+  const values: unknown[] = [];
+  const where: string[] = [];
+  if (scope) {
+    values.push(scope.rehearsalWorkbookRunId);
+    where.push(`EXISTS (
+      SELECT 1 FROM experiment_run_sessions participant
+      JOIN experiment_run_catalog run ON run.run_id=participant.run_id
+      WHERE participant.run_id=$1::uuid AND run.run_kind='rehearsal'
+        AND participant.session_id=source.session_id
+        AND NOT EXISTS (SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=participant.session_id)
+    )`);
+  } else {
+    where.push("NOT research_session_excluded(source.session_id)");
+  }
   const list = (column: string, value: string[], cast = "text[]") => {
     if (value.length) {
       values.push(value);

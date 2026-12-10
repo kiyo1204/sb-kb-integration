@@ -129,28 +129,34 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
         try {
           client = await pool.connect();
           await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-          const run = (
+          const runRow = (
             await client.query(
               `SELECT r.id,r.state,r.ended_at AS "endedAt",r.material_version_id AS "materialVersionId",
                       r.planned_participants AS "plannedParticipants",r.created_at AS "createdAt",
-                      COALESCE(c.integration_deadline_mode, 'timed') AS "integrationDeadlineMode"
+                      COALESCE(c.integration_deadline_mode, 'timed') AS "integrationDeadlineMode",
+                      c.run_kind AS "runKind"
                FROM experiment_runs r LEFT JOIN experiment_run_catalog c ON c.run_id=r.id WHERE r.id=$1`,
               [runId],
             )
           ).rows[0];
-          if (!run) {
+          if (!runRow) {
             await rollbackAndRelease();
             await writeRunAudit(pool, "READ", runId, 404, "not_found");
             return res.status(404).json({ error: "not_found" });
           }
+          // Only the readable workbook for a server-verified rehearsal run includes rehearsal events.
+          const { runKind, ...run } = runRow;
+          const readable = suffix === "operation-log.xlsx";
+          const rehearsalWorkbook = readable && runKind === "rehearsal";
           const ids = (
             await client.query(
-              "SELECT p.session_id FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) AND NOT research_session_excluded(p.session_id) ORDER BY p.registered_at,p.session_id",
-              [runId],
+              "SELECT p.session_id FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) AND ($2::boolean OR NOT research_session_excluded(p.session_id)) ORDER BY p.registered_at,p.session_id",
+              [runId, rehearsalWorkbook],
             )
           ).rows;
           const sessions: SessionRawExport[] = [];
-          for (const row of ids) {
+          // Rehearsal workbooks are event-only. Raw exports retain their research exclusion.
+          for (const row of rehearsalWorkbook ? [] : ids) {
             const result = await buildSessionRawExport(client, row.session_id);
             if (
               result.kind !== "exported" ||
@@ -184,7 +190,6 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             },
             client,
           );
-          const readable = suffix === "operation-log.xlsx";
           let operationWorkbook: Buffer | undefined;
           if (readable) {
             const sessionIds = ids.map((row) => String(row.session_id));
@@ -192,7 +197,9 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               "SELECT id, participant_code AS label FROM sessions WHERE id=ANY($1::uuid[])",
               [sessionIds],
             )).rows, client);
-            const events = await loadWorkbookEvents(client, sessionIds);
+            const events = await loadWorkbookEvents(client, sessionIds,
+              rehearsalWorkbook ? { rehearsalWorkbookRunId: runId } : undefined,
+            );
             operationWorkbook = await buildWorkbook(readableOperationSheets(
               events, new Map(labels.map(({ id, label }) => [id, label])),
             ));
@@ -226,11 +233,16 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               "Content-Disposition",
               `attachment; filename="run-${runId}-research.json"`,
             );
-          if (suffix.endsWith(".xlsx"))
+          if (suffix.endsWith(".xlsx")) {
+            const filename = `run-${runId}-${readable ? "operation-log" : "research"}.xlsx`;
+            const disposition = rehearsalWorkbook
+              ? `attachment; filename="run-${runId}-rehearsal-operation-log.xlsx"; filename*=UTF-8''${encodeURIComponent(`run-${runId}-リハーサル-operation-log.xlsx`)}`
+              : `attachment; filename="${filename}"`;
             res
               .set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-              .set("Content-Disposition", `attachment; filename="run-${runId}-${readable ? "operation-log" : "research"}.xlsx"`)
+              .set("Content-Disposition", disposition)
               .set("Cache-Control", "no-store");
+          }
           return Buffer.isBuffer(body) ? res.send(body) : typeof body === "string" ? res.send(body) : res.json(body);
         } catch (error) {
           await rollbackAndRelease();
