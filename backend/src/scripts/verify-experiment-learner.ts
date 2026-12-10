@@ -19,7 +19,7 @@ import {
 } from "../experiment-execution.js";
 // TEST ONLY. Own API process and verified disposable mock DB; no real participant use.
 import assert from "node:assert/strict";
-import { randomUUID, randomBytes } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -800,6 +800,7 @@ learnerVerification: try {
   await call(`${root}/${run.id}/participants`, "GET", undefined, 403);
 
   let firstParticipantToken = p.issuedCode;
+  let participantAddedAfterGoalCopy = false;
   async function buildParticipant(
     sessionId: string,
     token: string,
@@ -1104,6 +1105,120 @@ learnerVerification: try {
     const good = (await call(`/maps/${kb.id}/kit-feedback`)).data;
     assert.equal(good.matched, true);
     assert.deepEqual(good.linkResults, [{ linkId: l.id, matched: true }]);
+    if (sessionId === p.sessionId && !enabledVerification && process.env.EXPERIMENT_RESEARCH_CHECKS !== "1") {
+      const oldReferences = async () => (await pool.query(
+        `SELECT to_jsonb(k) AS kit, to_jsonb(g) AS goal, to_jsonb(v) AS material,
+          r.material_version_id, x.catalog_version_id, s.research_kit_definition_id, kb.kit_definition_id,
+          (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM concepts c WHERE c.map_id=g.id) AS concepts,
+          (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM links l WHERE l.map_id=g.id) AS links,
+          (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM kit_concept_items i WHERE i.kit_definition_id=k.id) AS kit_concepts,
+          (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM kit_link_items i WHERE i.kit_definition_id=k.id) AS kit_links,
+          (SELECT array_agg(kit_concept_item_id ORDER BY kit_concept_item_id)
+             FROM session_seed_concepts sc WHERE sc.session_id=s.id) AS seeds
+        FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id
+        JOIN experiment_material_versions v ON v.id=r.material_version_id
+        JOIN kit_definitions k ON k.id=v.kit_id JOIN maps g ON g.id=k.goal_map_id
+        JOIN experiment_run_sessions rs ON rs.run_id=r.id JOIN sessions s ON s.id=rs.session_id
+        JOIN maps kb ON kb.id=$2 WHERE s.id=$1`, [sessionId, kb.id],
+      )).rows[0];
+      const before = await oldReferences();
+      assert.equal(before.research_kit_definition_id, goal.kitDefinitionId);
+      assert.equal(before.kit_definition_id, goal.kitDefinitionId);
+      const { data: copy } = await research(`/research/goal-maps/${goal.id}/copy`, "POST", {
+        title: "TEST ONLY copied direction " + randomUUID(),
+      }, 201);
+      const originalDirection = (await research(`/maps/${copy.id}`)).data.links[0];
+      await research(`/links/${originalDirection.id}/reconnect`, "PATCH", {
+        sourceConceptId: originalDirection.targetConceptId,
+        targetConceptId: originalDirection.sourceConceptId,
+      });
+      const saved = (await research(`/maps/${copy.id}`)).data;
+      const savedConcepts = (await pool.query<{ id: string; label: string; x: number; y: number }>(
+        "SELECT id,label,position_x AS x,position_y AS y FROM concepts WHERE map_id=$1 ORDER BY id",
+        [copy.id],
+      )).rows;
+      const reversedLink = saved.links[0];
+      const signature = createHash("sha256").update(JSON.stringify([
+        copy.id,
+        savedConcepts.map(({ id, label, x, y }) => [id, label, x, y]),
+        [[reversedLink.id, reversedLink.label, reversedLink.sourceConceptId, reversedLink.targetConceptId,
+          reversedLink.labelPositionX ?? null, reversedLink.labelPositionY ?? null]],
+      ])).digest("hex");
+      const { data: newKit } = await research(`/maps/${copy.id}/kits`, "POST", {
+        name: "TEST ONLY copied kit", conceptIds: savedConcepts.map(({ id }) => id),
+        linkIds: [reversedLink.id], expectedGoalMapSignature: signature,
+      }, 201);
+      const { rows: newParts } = await pool.query<{ id: string; source: string }>(
+        "SELECT id,source_concept_id AS source FROM kit_concept_items WHERE kit_definition_id=$1 ORDER BY id",
+        [newKit.id],
+      );
+      const { data: next } = await research(`/research/materials/${mat.id}/next-draft`, "POST", {}, 201);
+      const { data: nextSaved } = await research(`/research/materials/${next.id}`, "PUT", {
+        expectedRevision: next.editRevision, body: { ...body, kitId: newKit.id, seedConceptItemIds: [newParts[0].id] },
+      });
+      const { data: newVersion } = await research(`/research/materials/${next.id}/publish`, "POST", {
+        expectedRevision: nextSaved.editRevision,
+      });
+      const { data: lateOld } = await research(`${root}/${run.id}/participants`, "POST", {
+        participantLabel: "TEST ONLY after copy in old run",
+      }, 201);
+      participantAddedAfterGoalCopy = true;
+      const { data: newRun } = await research(root, "POST", {
+        name: "TEST ONLY run with copied kit", catalogVersionId: newVersion.id, plannedParticipants: 1,
+      }, 201);
+      const { data: newcomer } = await research(`${root}/${newRun.id}/participants`, "POST", {
+        participantLabel: "TEST ONLY copied kit participant",
+      }, 201);
+      const assignment = async (session: string) => (await pool.query(
+        `SELECT research_kit_definition_id AS kit, ARRAY(SELECT kit_concept_item_id
+          FROM session_seed_concepts WHERE session_id=s.id ORDER BY kit_concept_item_id) AS seeds
+          FROM sessions s WHERE id=$1`, [session],
+      )).rows[0];
+      assert.deepEqual(await assignment(lateOld.sessionId), { kit: goal.kitDefinitionId, seeds: [body.seedConceptItemIds[0]] });
+      assert.deepEqual(await assignment(newcomer.sessionId), { kit: newKit.id, seeds: [newParts[0].id] });
+      assert.deepEqual(await oldReferences(), before);
+      const after = (await call(`/maps/${kb.id}/kit-feedback`)).data;
+      const comparable = ({ concepts, relations, linkResults, missingPairs, matched, configurationComplete, mapSignature }: typeof good) =>
+        ({ concepts, relations, linkResults, missingPairs, matched, configurationComplete, mapSignature });
+      assert.deepEqual(comparable(after), comparable(good));
+
+      await research(`${root}/${newRun.id}/start`, "POST", {});
+      await claim(newcomer.issuedCode);
+      const copiedFlow = (await call(`/sessions/${newcomer.sessionId}/flow`)).data;
+      const newStage = (type: string) => copiedFlow.stages.find((stage: { stageType: string }) => stage.stageType === type).id;
+      await call(`/sessions/${newcomer.sessionId}/start`, "POST", {});
+      await call(`/session-stages/${newStage("LESSON")}/start`, "POST", {});
+      await call(`/session-stages/${newStage("LESSON")}/complete`, "POST", {});
+      await call(`/session-stages/${newStage("PRIOR_MAP")}/start`, "POST", {});
+      const { data: newSb } = await call(`/session-stages/${newStage("PRIOR_MAP")}/prior-map`, "POST", {}, 201);
+      await call(`/maps/${newSb.id}/submit`, "POST", {});
+      await call(`/session-stages/${newStage("KB_MAP")}/start`, "POST", {});
+      const { data: newKb } = await call(`/kits/${newKit.id}/kb-map`, "POST", { sessionStageId: newStage("KB_MAP") }, 201);
+      const copiedNodes = new Map<string, string>();
+      for (const item of newParts) {
+        const { data: node } = await call(`/maps/${newKb.id}/kit-concepts/${item.id}/import`, "POST", {
+          positionX: 100 + 250 * copiedNodes.size, positionY: 100,
+        }, 201);
+        copiedNodes.set(item.source, node.id);
+      }
+      const linkItem = (await pool.query("SELECT id FROM kit_link_items WHERE kit_definition_id=$1", [newKit.id])).rows[0].id;
+      const { data: newAnswerLink } = await call(`/maps/${newKb.id}/kit-links/${linkItem}`, "POST", {
+        sourceConceptId: copiedNodes.get(originalDirection.sourceConceptId),
+        targetConceptId: copiedNodes.get(originalDirection.targetConceptId),
+      }, 201);
+      assert.deepEqual((await call(`/maps/${newKb.id}/kit-feedback`)).data.relations, { matched: 0, total: 1 });
+      await call(`/maps/${newKb.id}/submit`, "POST", {}, 409);
+      await call(`/links/${newAnswerLink.id}/reconnect`, "PATCH", {
+        sourceConceptId: copiedNodes.get(reversedLink.sourceConceptId),
+        targetConceptId: copiedNodes.get(reversedLink.targetConceptId),
+      });
+      const newGrade = (await call(`/maps/${newKb.id}/kit-feedback`)).data;
+      assert.deepEqual(newGrade.relations, { matched: 1, total: 1 });
+      assert.deepEqual(newGrade.linkResults, [{ linkId: newAnswerLink.id, matched: true }]);
+      await call(`/maps/${newKb.id}/submit`, "POST", {});
+      await claim(token);
+      console.log("Goal map editable copy: old run and saved KB grade unchanged; new run grades the reversed direction PASS");
+    }
     assert.deepEqual(
       Object.keys(good).sort(),
       [
@@ -1370,7 +1485,7 @@ learnerVerification: try {
   );
   const manualOutput = (await research(`${root}/${run.id}/research.json`)).data;
   assert.equal(manualOutput.run.integrationDeadlineMode, "manual_only");
-  assert.equal(manualOutput.sessions.length, 2);
+  assert.equal(manualOutput.sessions.length, participantAddedAfterGoalCopy ? 3 : 2);
   assert.ok(manualOutput.sessions.every((entry: { experiment: { integrationDeadlineMode: string } }) => entry.experiment.integrationDeadlineMode === "manual_only"));
   if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1") {
     const result=await checkExperimentResearch({pool,base,token:researcher,learner:late.issuedCode,runId:run.id,timedRunId,timedSessionId:timedParticipant.sessionId,versionId:mat.id,sessionIds:[p.sessionId,late.sessionId]});

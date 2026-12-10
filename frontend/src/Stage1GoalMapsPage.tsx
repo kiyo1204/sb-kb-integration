@@ -17,6 +17,7 @@ export default function Stage1GoalMapsPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [transferBusy, setTransferBusy] = useState(false);
+  const [copySourceId, setCopySourceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadGoalMaps = useCallback(async () => {
@@ -113,6 +114,8 @@ export default function Stage1GoalMapsPage() {
 
   async function importGoalMap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const edit = submitter instanceof HTMLButtonElement && submitter.value === "edit";
     const input = event.currentTarget.elements.namedItem("goal-map-json") as HTMLInputElement | null;
     const file = input?.files?.[0];
     if (!file || transferBusy) return;
@@ -127,7 +130,7 @@ export default function Stage1GoalMapsPage() {
       } catch {
         throw new Error("JSONを読み取れませんでした。ファイルの内容を確認してください。");
       }
-      const response = await apiFetch("/api/research/goal-maps/import", {
+      const response = await apiFetch(edit ? "/api/research/goal-maps/import?mode=edit" : "/api/research/goal-maps/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(document),
@@ -136,10 +139,38 @@ export default function Stage1GoalMapsPage() {
       if (!response.ok || !payload || typeof payload.id !== "string") {
         throw new Error(payload?.message ?? "ゴールマップを取り込めませんでした。");
       }
+      if (edit) {
+        window.location.assign(`/maps/${encodeURIComponent(payload.id)}`);
+        return;
+      }
       if (input) input.value = "";
       await loadGoalMaps();
     } catch (importError) {
       setError(importError instanceof Error ? uiText(importError.message) : "ゴールマップを取り込めませんでした。");
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
+  async function copyGoalMap(event: FormEvent<HTMLFormElement>, sourceId: string) {
+    event.preventDefault();
+    const title = String(new FormData(event.currentTarget).get("copy-title") ?? "").trim();
+    if (!title || transferBusy) return;
+    setTransferBusy(true);
+    setError(null);
+    try {
+      const response = await apiFetch(`/api/research/goal-maps/${encodeURIComponent(sourceId)}/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      const payload = (await response.json().catch(() => null)) as { id?: string; message?: string } | null;
+      if (!response.ok || typeof payload?.id !== "string") {
+        throw new Error(payload?.message ?? "編集用コピーを作成できませんでした。");
+      }
+      window.location.assign(`/maps/${encodeURIComponent(payload.id)}`);
+    } catch (copyError) {
+      setError(copyError instanceof Error ? uiText(copyError.message) : "編集用コピーを作成できませんでした。");
     } finally {
       setTransferBusy(false);
     }
@@ -197,7 +228,10 @@ export default function Stage1GoalMapsPage() {
           <div className="goal-map-create-control">
             <input id="goal-map-json" name="goal-map-json" type="file" accept="application/json,.json" required />
             <button type="submit" className="home-primary-button" disabled={transferBusy}>
-              {transferBusy ? "処理中…" : "取り込む"}
+              取り込んでキット登録
+            </button>
+            <button type="submit" value="edit" className="home-refresh-button" disabled={transferBusy}>
+              取り込んで編集
             </button>
           </div>
         </form>
@@ -293,6 +327,20 @@ export default function Stage1GoalMapsPage() {
                 <button type="button" className="home-refresh-button" disabled={transferBusy} onClick={() => void exportGoalMap(map.id)}>
                   JSONを書き出す
                 </button>
+                {map.kitDefinitionId && (copySourceId === map.id ? (
+                  <form className="goal-map-create-form" onSubmit={(event) => void copyGoalMap(event, map.id)}>
+                    <label htmlFor={`copy-title-${map.id}`}>コピーのゴールマップ名</label>
+                    <div className="goal-map-create-control">
+                      <input id={`copy-title-${map.id}`} name="copy-title" maxLength={120} required disabled={transferBusy} />
+                      <button type="submit" className="home-primary-button" disabled={transferBusy}>コピーして編集</button>
+                      <button type="button" className="home-refresh-button" disabled={transferBusy} onClick={() => setCopySourceId(null)}>キャンセル</button>
+                    </div>
+                  </form>
+                ) : (
+                  <button type="button" className="home-refresh-button" disabled={transferBusy} onClick={() => setCopySourceId(map.id)}>
+                    編集用コピーを作る
+                  </button>
+                ))}
               </li>
             ))}
           </ul>

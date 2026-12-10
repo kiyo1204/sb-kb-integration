@@ -337,38 +337,123 @@ try {
   assert.equal(lockedPosition.status, 409);
   assert.equal((await lockedPosition.json()).error, "goal_map_kit_source_read_only");
   assert.deepEqual((await readMap(id)).links, saved.links);
+  console.log("Goal map editor: direct editing, saved graph and registered read-only state PASS");
 
   const importedTitle = `合成取込 ${randomUUID()}`;
-  const imported = await fetch(new URL("/api/research/goal-maps/import", api), {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      format: "sb-kb-goal-map",
-      schemaVersion: 1,
-      goalMap: {
-        title: importedTitle,
-        concepts: [
-          { id: "a", label: "取込A", position: { x: 40, y: 70 } },
-          { id: "b", label: "取込B", position: { x: 360, y: 120 } },
-        ],
-        links: [
-          { id: "ab", label: "取込の関係", sourceId: "a", targetId: "b", labelPosition: { x: 260, y: 90 } },
-        ],
-      },
-    }),
+  const documentForImport = (title: string) => ({
+    format: "sb-kb-goal-map",
+    schemaVersion: 1,
+    goalMap: {
+      title,
+      concepts: [
+        { id: "a", label: "取込A", position: { x: 40, y: 70 } },
+        { id: "b", label: "取込B", position: { x: 360, y: 120 } },
+      ],
+      links: [
+        { id: "ab", label: "取込の関係", sourceId: "a", targetId: "b", labelPosition: { x: 260, y: 90 } },
+      ],
+    },
   });
-  assert.equal(imported.status, 201);
+  async function selectImportFile(title: string) {
+    await page.getByLabel("JSONファイル（4MB以内）").setInputFiles({
+      name: "synthetic-goal.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(documentForImport(title))),
+    });
+  }
+  await page.goto(list);
+  await selectImportFile(importedTitle);
+  const importedResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/research/goal-maps/import" && response.request().method() === "POST");
+  await page.getByRole("button", { name: "取り込んでキット登録", exact: true }).click();
+  const imported = await importedResponse;
+  assert.equal(imported.status(), 201, "immediate import response");
   const { id: importedId } = (await imported.json()) as { id: string };
   const importedBefore = await readMap(importedId);
   assert.deepEqual(importedBefore.links.map(({ labelPositionX, labelPositionY }) => [labelPositionX, labelPositionY]), [[260, 90]]);
-  await page.goto(list);
-  await page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: importedTitle, exact: true }) })
-    .getByRole("link", { name: /内容を確認/ }).click();
+  const mapRow = (title: string) => page.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: title, exact: true }),
+  });
+  await mapRow(importedTitle).getByRole("link", { name: /内容を確認/ }).click();
   await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
   await page.reload();
   await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
   assert.deepEqual(await readMap(importedId), importedBefore);
-  console.log("Goal map Scratch-Build: PASS (isolated API and synthetic PostgreSQL)");
+  console.log("Goal map editor: immediate import and registered original after reload PASS");
+
+  async function verifyEditedAndRegistered(title: string) {
+    await page.getByRole("heading", { name: title, exact: true }).waitFor();
+    await concept("取込A").click({ position: { x: 18, y: 18 } });
+    await drawer.getByLabel("概念名").fill("編集後の概念");
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
+    await concept("編集後の概念").waitFor();
+    await drawer.waitFor({ state: "detached" });
+    await page.reload();
+    await concept("編集後の概念").waitFor();
+    await page.getByRole("button", { name: "Kitとして登録" }).click();
+    await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "＋ 概念", exact: true }).count(), 0);
+  }
+  const draftTitle = `合成編集取込 ${randomUUID()}`;
+  await page.goto(list);
+  await selectImportFile(draftTitle);
+  await page.getByRole("button", { name: "取り込んで編集", exact: true }).click();
+  await verifyEditedAndRegistered(draftTitle);
+  console.log("Goal map editor: editable import, edit, save, reload and registration PASS");
+
+  const copyTitle = `合成編集コピー ${randomUUID()}`;
+  await page.goto(list);
+  await mapRow(importedTitle).getByRole("button", { name: "編集用コピーを作る", exact: true }).click();
+  await mapRow(importedTitle).getByLabel("コピーのゴールマップ名").fill(copyTitle);
+  await mapRow(importedTitle).getByRole("button", { name: "コピーして編集", exact: true }).click();
+  await page.getByRole("heading", { name: copyTitle, exact: true }).waitFor();
+  const copyId = new URL(page.url()).pathname.split("/").at(-1)!;
+  const copied = await readMap(copyId);
+  assert.notEqual(copyId, importedId);
+  assert.equal(copied.concepts.some((node) => importedBefore.concepts.some(({ id }) => id === node.id)), false);
+  assert.notEqual(copied.links[0].id, importedBefore.links[0].id);
+  assert.deepEqual(
+    copied.concepts.map(({ label, positionX, positionY }) => [label, positionX, positionY]).sort(),
+    importedBefore.concepts.map(({ label, positionX, positionY }) => [label, positionX, positionY]).sort(),
+  );
+  assert.deepEqual(
+    copied.links.map(({ label, labelPositionX, labelPositionY }) => [label, labelPositionX, labelPositionY]),
+    importedBefore.links.map(({ label, labelPositionX, labelPositionY }) => [label, labelPositionX, labelPositionY]),
+  );
+  assert.equal(copied.links[0].sourceConceptId, copied.concepts.find(({ label }) => label === "取込A")?.id);
+  assert.equal(copied.links[0].targetConceptId, copied.concepts.find(({ label }) => label === "取込B")?.id);
+
+  await page.route(`**/api/maps/${copyId}/kits`, async (route) => {
+    const link = copied.links[0];
+    const concurrent = await fetch(new URL(`/api/links/${link.id}/reconnect`, api), {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ sourceConceptId: link.targetConceptId, targetConceptId: link.sourceConceptId }),
+    });
+    assert.equal(concurrent.status, 200);
+    await route.fallback();
+  }, { times: 1 });
+  const stale = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/maps/${copyId}/kits`);
+  await page.getByRole("button", { name: "Kitとして登録" }).click();
+  const rejected = await stale;
+  assert.equal(rejected.status(), 409);
+  assert.equal((await rejected.json()).error, "goal_map_changed");
+  await page.getByRole("alert").filter({ hasText: "保存済みのゴールマップが変わりました" }).waitFor();
+  console.log("Goal map editor: copy structure and stale registration after saved reconnection PASS");
+  await page.reload();
+  await page.getByRole("button", { name: "Kitとして登録" }).waitFor();
+  const registeredResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === `/api/maps/${copyId}/kits` && response.ok());
+  await verifyEditedAndRegistered(copyTitle);
+  const registration = await registeredResponse;
+  const replay = await fetch(new URL(`/api/maps/${copyId}/kits`, api), {
+    method: "POST", headers, body: registration.request().postData()!,
+  });
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).error, "goal_map_changed");
+  assert.equal((await readMap(copyId)).links[0].sourceConceptId, copied.links[0].targetConceptId);
+  assert.deepEqual(await readMap(importedId), importedBefore);
+  console.log("Goal map Scratch-Build: PASS (immediate import, draft import, copy, stale and repeated registration, isolated PostgreSQL)");
 } finally {
   await browser?.close();
   await vite.close();

@@ -23,6 +23,7 @@ import { operationCommitted,reliableOperation, registerOperationContext } from "
 import { safeServerErrorCode } from "./safe-server-error.js";
 import express, { type Request, type Response } from "express";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import {
   assertStageIsCurrent,
@@ -3813,6 +3814,14 @@ app.post("/api/maps/:goalMapId/kits", async (request, response) => {
   const name = typeof payload.name === "string" ? payload.name.trim() : "";
   const conceptIds = payload.conceptIds ?? [];
   const linkIds = payload.linkIds ?? [];
+  const expectedSignature = payload.expectedGoalMapSignature;
+  const registerSavedGoal = expectedSignature !== undefined;
+  if (registerSavedGoal && (typeof expectedSignature !== "string" || !/^[a-f0-9]{64}$/.test(expectedSignature))) {
+    return response.status(400).json({
+      error: "invalid_goal_map_signature",
+      message: "ゴールマップを再読み込みしてから登録してください。",
+    });
+  }
 
   if (!name) {
     return response.status(400).json({
@@ -3859,6 +3868,7 @@ app.post("/api/maps/:goalMapId/kits", async (request, response) => {
         }
       | { kind: "map_not_found" }
       | { kind: "map_type_not_supported"; mapType: MapType }
+      | { kind: "goal_map_changed" }
       | { kind: "concept_map_mismatch" }
       | { kind: "link_map_mismatch" }
       | { kind: "link_concept_missing" };
@@ -3869,39 +3879,63 @@ app.post("/api/maps/:goalMapId/kits", async (request, response) => {
       if (map.mapType !== "GOAL") {
         return { kind: "map_type_not_supported", mapType: map.mapType };
       }
+      if (registerSavedGoal && (map.mapStatus !== "DRAFT" || map.hasKitDefinition)) {
+        return { kind: "goal_map_changed" };
+      }
 
-      const conceptsResult = await client.query<{ id: string }>(
+      const conceptsResult = await client.query<{ id: string; label: string; x: number; y: number }>(
         `
-          SELECT id
+          SELECT id, label, position_x AS x, position_y AS y
           FROM concepts
-          WHERE map_id = $1::uuid AND id = ANY($2::uuid[])
+          WHERE map_id = $1::uuid AND ($3 OR id = ANY($2::uuid[]))
+          ORDER BY id
         `,
-        [goalMapId, selectedConceptIds],
+        [goalMapId, selectedConceptIds, registerSavedGoal],
       );
       if (conceptsResult.rows.length !== selectedConceptIds.length) {
-        return { kind: "concept_map_mismatch" };
+        return { kind: registerSavedGoal ? "goal_map_changed" : "concept_map_mismatch" };
       }
 
       const linksResult = await client.query<{
         id: string;
         sourceConceptId: string;
         targetConceptId: string;
+        label: string;
+        x: number | null;
+        y: number | null;
       }>(
         `
           SELECT
-            id,
+            id, label, label_position_x AS x, label_position_y AS y,
             source_concept_id AS "sourceConceptId",
             target_concept_id AS "targetConceptId"
           FROM links
-          WHERE map_id = $1::uuid AND id = ANY($2::uuid[])
+          WHERE map_id = $1::uuid AND ($3 OR id = ANY($2::uuid[]))
+          ORDER BY id
         `,
-        [goalMapId, selectedLinkIds],
+        [goalMapId, selectedLinkIds, registerSavedGoal],
       );
       if (linksResult.rows.length !== selectedLinkIds.length) {
-        return { kind: "link_map_mismatch" };
+        return { kind: registerSavedGoal ? "goal_map_changed" : "link_map_mismatch" };
       }
 
       const selectedConceptSet = new Set(selectedConceptIds);
+      if (registerSavedGoal) {
+        const selectedLinkSet = new Set(selectedLinkIds);
+        if (!conceptsResult.rows.length ||
+            conceptsResult.rows.some(({ id }) => !selectedConceptSet.has(id)) ||
+            linksResult.rows.some(({ id }) => !selectedLinkSet.has(id))) {
+          return { kind: "goal_map_changed" };
+        }
+        // Keep the tuple format in sync with the editor's saved-goal signature.
+        const signature = createHash("sha256").update(JSON.stringify([
+          goalMapId,
+          conceptsResult.rows.map(({ id, label, x, y }) => [id, label, x, y]),
+          linksResult.rows.map(({ id, label, sourceConceptId, targetConceptId, x, y }) =>
+            [id, label, sourceConceptId, targetConceptId, x, y]),
+        ])).digest("hex");
+        if (signature !== expectedSignature) return { kind: "goal_map_changed" };
+      }
       if (
         linksResult.rows.some(
           (link) =>
@@ -3967,6 +4001,13 @@ app.post("/api/maps/:goalMapId/kits", async (request, response) => {
       return response.status(404).json({
         error: "map_not_found",
         message: "Goal Mapが見つかりません。",
+      });
+    }
+
+    if (outcome.kind === "goal_map_changed") {
+      return response.status(409).json({
+        error: "goal_map_changed",
+        message: "保存済みのゴールマップが変わりました。再読み込みして最新の内容を確認してください。",
       });
     }
 
