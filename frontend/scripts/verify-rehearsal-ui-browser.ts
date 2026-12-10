@@ -1680,14 +1680,22 @@ try {
     const performTemporaryLink = activeTutorialPanel.locator(".link-connector.is-temporary");
     await performTemporaryLink.waitFor({ state: "visible" });
     await performTemporaryLink.locator(".is-target").dragTo(activeTutorialPanel.locator(".concept-node").nth(1));
+    const kitFeedback = activeTutorialPanel.getByRole("region", { name: "キットのフィードバック" });
+    async function assertFeedbackWithoutAnswers(count: string) {
+      await kitFeedback.locator(".kit-feedback-counts").filter({ hasText: count }).waitFor();
+      assert.equal(await kitFeedback.locator(".kit-feedback-counts").innerText(), count);
+      assert.doesNotMatch(await kitFeedback.innerText(), /不足する関係|植物\s*→\s*光合成|光合成\s*→\s*二酸化炭素/);
+    }
     const initialDraftCheck = checkResponse();
     await checkButton.click();
-    assert.deepEqual((await (await initialDraftCheck).json()).relations, { matched: 0, total: 2 });
-    const initialFeedbackHints = activeTutorialPanel.getByRole("region", { name: "接続のヒント" });
-    assert.match(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), /関係 0\/2/);
-    assert.doesNotMatch(await initialFeedbackHints.innerText(), /：(?:未接続|片側接続)/);
-    await initialFeedbackHints.getByText("不足する関係：植物 → 光合成", { exact: true }).waitFor();
-    await initialFeedbackHints.getByText("不足する関係：光合成 → 二酸化炭素", { exact: true }).waitFor();
+    const initialDraftResult = await (await initialDraftCheck).json();
+    assert.deepEqual(initialDraftResult.relations, { matched: 0, total: 2 });
+    assert.deepEqual(initialDraftResult.missingPairs, [
+      { from: "植物", to: "光合成" }, { from: "光合成", to: "二酸化炭素" },
+    ]);
+    await assertFeedbackWithoutAnswers("関係 0/2");
+    await kitFeedback.getByText("接続編集中の確認です。練習の達成状況には反映されません。").waitFor();
+    assert.equal(await performTemporaryLink.locator(".kit-practice-feedback").count(), 0);
     await performTemporaryLink.getByRole("button", { name: "行うをキャンセル" }).click();
     await performTemporaryLink.waitFor({ state: "detached" });
     await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 290, y: 205 });
@@ -1892,7 +1900,7 @@ try {
       .and(activeTutorialPanel.getByRole("button", { name: new RegExp(requiredLinkId) }));
     const judgedLinks = activeTutorialPanel.locator("[data-practice-link-result]");
     async function assertRequiredLinkColor(status: "match" | "mismatch") {
-      const label = status === "match" ? "一致" : "不一致";
+      const label = status === "match" ? "一致" : "誤接続";
       const rgb = status === "match" ? "rgb(21, 128, 61)" : "rgb(185, 28, 28)";
       assert.equal(await requiredHitTarget.getAttribute("aria-description"), `判定：${label}`);
       const expected = {
@@ -1998,7 +2006,6 @@ try {
     assert.equal(await judgedLinks.count(), 0, "no grading colors during a reconnection draft");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects a saved Kit link source");
     assert.equal(await requiredReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "double-click disconnects a saved Kit link target");
-    const hints = activeTutorialPanel.getByRole("region", { name: "接続のヒント" });
     async function checkDraftState() {
       const checked = checkResponse();
       const progressBefore = await activeTutorialPanel.locator(".tutorial-task-progress").innerText();
@@ -2006,15 +2013,16 @@ try {
       const result = await (await checked).json();
       assert.deepEqual(result.relations, { matched: 1, total: 2 });
       assert.ok(!(tutorialPracticeBodies.at(-1) as { links: Array<{ id: string }> }).links.some((link: { id: string }) => link.id === requiredLinkId));
-      assert.doesNotMatch(await hints.innerText(), /：(?:未接続|片側接続)/);
-      await hints.getByText("不足する関係：光合成 → 二酸化炭素", { exact: true }).waitFor();
+      assert.deepEqual(result.missingPairs, [{ from: "光合成", to: "二酸化炭素" }]);
+      await assertFeedbackWithoutAnswers("関係 1/2");
+      await kitFeedback.getByText("接続編集中の確認です。練習の達成状況には反映されません。").waitFor();
       assert.equal(await requiredReconnect.locator(".kit-practice-feedback").count(), 0);
       assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress").innerText(), progressBefore);
     }
     const checksBeforeReconnect = tutorialPracticeBodies.length;
     await checkDraftState();
     await activeTutorialPanel.getByRole("button", { name: "フィードバックを消す" }).click();
-    await hints.waitFor({ state: "detached" });
+    await kitFeedback.waitFor({ state: "detached" });
     assert.equal(await judgedLinks.count(), 0);
     assert.equal(await activeTutorialPanel.locator(".kit-feedback-result-heading").count(), 0);
     await requiredReconnect.waitFor({ state: "visible" });
@@ -2111,7 +2119,8 @@ try {
     const wrongDirectionCheck = checkResponse();
     await checkButton.click();
     assert.equal((await wrongDirectionCheck).status(), 200, "reversed Kit check uses its synthetic fixture");
-    await activeTutorialPanel.getByText("! 不一致（赤）").waitFor();
+    await assertFeedbackWithoutAnswers("関係 1/2");
+    await kitFeedback.getByText("! 誤接続（赤）", { exact: true }).waitFor();
     assert.equal(await judgedLinks.locator(".concept-edge-hit-target[aria-description='判定：一致']").count(), 1);
     await assertRequiredLinkColor("mismatch");
     await requiredHitTarget.press("Enter");
@@ -2141,6 +2150,33 @@ try {
       /関係 1\/2/,
       "retry keeps the incorrect-direction result",
     );
+    await assertFeedbackWithoutAnswers("関係 1/2");
+    if (inlineP02) {
+      await tutorialPage.setViewportSize({ width: 390, height: 844 });
+      await assertNoHorizontalOverflow(tutorialPage, "KB practice feedback", 390);
+      for (const item of [
+        kitFeedback.locator(".kit-feedback-counts"),
+        kitFeedback.getByText("✓ 一致（緑）", { exact: true }),
+        kitFeedback.getByText("! 誤接続（赤）", { exact: true }),
+        kitFeedback.getByText("青い枠は選択中のリンクです。", { exact: true }),
+        kitFeedback.getByRole("button", { name: "フィードバックを消す" }),
+        checkButton,
+      ]) {
+        const box = await item.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= 390, "KB feedback control fits at 390px");
+      }
+      await tutorialPage.setViewportSize({ width, height });
+    }
+    const progressBeforeClear = await activeTutorialPanel.locator(".tutorial-task-progress").innerText();
+    const positionBeforeClear = await requiredEdge.getAttribute("style");
+    const clear = kitFeedback.getByRole("button", { name: "フィードバックを消す" });
+    await clear.press("Enter");
+    await kitFeedback.waitFor({ state: "detached" });
+    assert.equal(await checkButton.evaluate((button) => button === document.activeElement), true);
+    assert.equal(await judgedLinks.count(), 0);
+    assert.equal(await requiredEdge.getAttribute("style"), positionBeforeClear);
+    assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress").innerText(), progressBeforeClear);
+    await assertDirection(requiredLinkId, "二酸化炭素", "必要とする", "光合成");
 
     await requiredEdge.locator(".link-connector-label").dblclick();
     await requiredReconnect.waitFor({ state: "visible" });
@@ -2158,6 +2194,7 @@ try {
     await checkButton.click();
     assert.equal((await correctedCheck).status(), 200, "corrected Kit check uses its synthetic fixture");
     await activeTutorialPanel.locator(".kit-feedback-result-heading").filter({ hasText: /^一致$/ }).waitFor();
+    await assertFeedbackWithoutAnswers("関係 2/2");
     await assertRequiredLinkColor("match");
     await assertDirection(requiredLinkId, "光合成", "必要とする", "二酸化炭素");
     const checkedDirection = (tutorialPracticeBodies.at(-1) as { links: Array<{ id: string; sourceConceptId: string; targetConceptId: string }> }).links.find(({ id }) => id === requiredLinkId);
