@@ -1423,10 +1423,12 @@ learnerVerification: try {
       if (checkAfterDeadline) {
         const row = (await pool.query(
           `SELECT m.status, m.auto_submitted_at,
+             m.submitted_at > st.started_at + s.group_activity_seconds * interval '1 second' AS submitted_after_deadline,
              EXISTS(SELECT 1 FROM research_events WHERE map_id=m.id AND event_type='MAP_AUTO_SUBMIT') AS auto_event
-           FROM maps m WHERE id=$1`, [int.id],
+           FROM maps m JOIN session_stages st ON st.id=m.session_stage_id
+           JOIN sessions s ON s.id=st.session_id WHERE m.id=$1`, [int.id],
         )).rows[0];
-        assert.deepEqual(row, { status: "SUBMITTED", auto_submitted_at: null, auto_event: false });
+        assert.deepEqual(row, { status: "SUBMITTED", auto_submitted_at: null, submitted_after_deadline: true, auto_event: false });
         await call(`/maps/${int.id}/concepts`, "POST", { label: "blocked", positionX: 20, positionY: 20 }, 404);
       }
     }

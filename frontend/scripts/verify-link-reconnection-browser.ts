@@ -948,7 +948,7 @@ try {
     const kitSelect = page.locator("#integration-kit-definition");
     assert.equal(await mergeSelect.isDisabled(), false);
     assert.equal(await kitSelect.isDisabled(), false);
-    await begin();
+    await beginFromDrawer();
     assert.equal(await page.locator(root + ".is-reconnecting").count(), 1);
     assert.equal(await mergeSelect.isDisabled(), true, "Merge must be blocked during reconnect");
     assert.equal(await kitSelect.isDisabled(), true, "Kit assignment must be blocked during reconnect");

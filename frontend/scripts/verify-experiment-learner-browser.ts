@@ -84,26 +84,29 @@ function tracePractice(testCase: string, phase: string, kind: string) {
 }
 async function verifyManualIntegrationAfterDeadline(page: import("playwright").Page) {
   const mapUrl = page.url();
-  const readFlow = () => page.waitForResponse((response) =>
-    response.request().method() === "GET" &&
-    new URL(response.url()).pathname === `/api/sessions/${sid}/flow` &&
-    response.ok(),
-  );
-  const returning = readFlow();
+  // Read from the settled Session page so navigation cannot discard the response body.
+  const readFlow = () => page.evaluate(async (sessionId) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(`/api/sessions/${sessionId}/flow`);
+    if (!response.ok) throw new Error(`integration Session flow read failed: ${response.status}`);
+    return response.json();
+  }, sid);
+  const heading = page.getByRole("heading", { name: "統合マップ", exact: true });
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
-  const flow = await (await returning).json();
+  await page.waitForURL(`**/sessions/${sid}`);
+  await heading.waitFor();
+  const flow = await readFlow();
   assert.equal(flow.session.integrationDeadlineMode, "manual_only");
   assert.equal(flow.currentStage.stageType, "INTEGRATION_MAP");
   assert.equal(flow.currentMapSubmitted, false);
   const oldDeadline = Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, oldDeadline - Date.parse(flow.serverNow)) + 2200));
-  const refreshed = readFlow();
   await page.reload();
-  const after = await (await refreshed).json();
+  await heading.waitFor();
+  const after = await readFlow();
   assert.ok(Date.parse(after.serverNow) > oldDeadline);
   assert.equal(after.currentMapSubmitted, false);
   assert.equal(after.currentMapAutoSubmittedAt, null);
-  await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
   assert.equal(await page.getByRole("heading", { name: "進行状況", exact: true }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "活動終了", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "活動を終了する", exact: true }).count(), 0);
@@ -2074,7 +2077,12 @@ learnerFlow: try {
   assert.equal(savedKitLink.targetConceptId, targetId);
   assert.equal(savedKitLink.kitLinkItemId, importedLink.kitLinkItemId);
   const submittedConnectorStyle = await integrationEditor.locator(`[data-connector-id="${importedLink.id}"]`).getAttribute("style");
+  const submitPath = `/api${new URL(page.url()).pathname}/submit`;
+  const submitted = page.waitForResponse((response) =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === submitPath,
+  );
   await page.getByRole("button", { name: "最終提出", exact: true }).click();
+  assert.equal((await submitted).status(), 200, "manual integration submission after former deadline");
   const integrationEnded = page.getByRole("heading", { name: "活動終了", exact: true });
   await integrationEnded.waitFor();
   await page.reload();
@@ -2107,6 +2115,7 @@ learnerFlow: try {
   assert.equal(await reopenedLink.getAttribute("style"), submittedConnectorStyle,
     "reload restores the same submitted relation position and direction");
   await verifyCompletedMapHandleZoom(reopened, "reloaded submitted integration map");
+  console.log("Manual integration after former deadline: HTTP 200, completion and submitted map reload PASS");
   await page.screenshot({ path: join(dir, "p08.png"), fullPage: true });
   console.log("Completed map browser: three submitted maps and same-tab reload PASS");
   console.log(

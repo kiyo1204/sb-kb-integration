@@ -5561,7 +5561,7 @@ export function ConceptCanvas({
       setLinkReconnectFeedback({
         linkId: link.id,
         type: "saving",
-        message: japanesePractice ? "リンクを再接続中…" : "Linkを再接続中…",
+        message: japanesePractice || participantJapaneseCopy ? "リンクを再接続中…" : "Linkを再接続中…",
       });
       try {
         await onLinkReconnect(link, sourceConceptId, targetConceptId);
