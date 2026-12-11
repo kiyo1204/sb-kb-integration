@@ -26,6 +26,9 @@ type Run = {
   registeredSessions: number;
   state: string;
   createdAt: string;
+  hiddenAt: string | null;
+  visibilityRevision: number;
+  canHide: boolean;
 };
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await apiFetch("/api/research/experiment-runs" + path, init).catch(
@@ -296,13 +299,16 @@ function CreateRun() {
   );
 }
 function RunList() {
+  const showHidden = new URLSearchParams(window.location.search).get("visibility") === "hidden";
   const [runs, setRuns] = useState<Run[] | null>(null),
     [error, setError] = useState<string | null>(null),
     [reload, setReload] = useState(0),
     [loading, setLoading] = useState(true);
+  const [changing, setChanging] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     let mounted = true;
-    request<{ runs: Run[] }>("")
+    request<{ runs: Run[] }>(showHidden ? "?visibility=hidden" : "")
       .then((d) => {
         if (mounted) {
           setRuns(d.runs);
@@ -320,7 +326,31 @@ function RunList() {
     return () => {
       mounted = false;
     };
-  }, [reload]);
+  }, [reload, showHidden]);
+
+  async function changeVisibility(run: Run) {
+    if (changing || loading) return;
+    if (!showHidden && !window.confirm(
+      `「${run.name}」（${run.id}）を非表示にします。他の研究者の通常一覧からも外れます。「非表示の実施」から復元できます。`,
+    )) return;
+    setChanging(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await request<Run>(`/${run.id}/visibility`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: !showHidden, expectedRevision: run.visibilityRevision }),
+      });
+      setRuns((current) => current?.filter(({ id }) => id !== run.id) ?? null);
+      setNotice(showHidden ? "実施を通常一覧へ復元しました。" : "実施を非表示にしました。");
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "実施一覧を更新して表示状態を確認してください。");
+    } finally {
+      setChanging(false);
+    }
+  }
+
   const created = new URLSearchParams(window.location.search).get("created"),
     saved = runs?.find((r) => r.id === created);
   return (
@@ -334,10 +364,11 @@ function RunList() {
           </div>
           <div className="material-actions">
             <button
-              disabled={loading}
+              disabled={loading || changing}
               onClick={() => {
                 setLoading(true);
                 setError(null);
+                setNotice(null);
                 setReload((n) => n + 1);
               }}
             >
@@ -351,6 +382,13 @@ function RunList() {
             </a>
           </div>
         </div>
+        <nav className="material-actions" aria-label="実施一覧の表示">
+          <a className="session-secondary-button" href="/research/experiment-runs"
+            aria-current={showHidden ? undefined : "page"}>通常一覧</a>
+          <a className="session-secondary-button" href="/research/experiment-runs?visibility=hidden"
+            aria-current={showHidden ? "page" : undefined}>非表示の実施</a>
+        </nav>
+        {notice && <p role="status">{notice}</p>}
         {saved && (
           <p role="status" className="run-created-note">
             「{saved.name}」は準備中で保存されています。登録済み参加者Sessionは
@@ -364,13 +402,15 @@ function RunList() {
         )}
         {loading && <p role="status">{loadingMessage("実施一覧")}</p>}
         <section className="material-panel material-series">
-          <h2>登録された実施</h2>
+          <h2>{showHidden ? "非表示の実施" : "登録された実施"}</h2>
           <p className="material-muted">
-            登録済み数は所属するSessionの数です。予定人数・人物数とは異なります。実施詳細から参加者登録・コード管理ができます。実施詳細でフローの利用可否を確認し、開始・終了を行ってください。
+            {showHidden
+              ? "復元すると、すべての研究者の通常一覧に戻ります。"
+              : "登録済み数は現在有効なSessionの数です。参加者登録や実施開始は実施詳細から行います。"}
           </p>
           {runs?.length === 0 && !loading ? (
             <p>
-              実施はまだありません。完成教材版を選んで実施を作成してください。
+              {showHidden ? "非表示の実施はありません。" : "実施はまだありません。完成教材版を選んで実施を作成してください。"}
             </p>
           ) : (
             runs && (
@@ -391,7 +431,7 @@ function RunList() {
                         Session数
                       </th>
                       <th scope="col" role="columnheader">状態</th>
-                      <th scope="col" role="columnheader">作成日時（JST）</th>
+                      <th scope="col" role="columnheader">{showHidden ? "非表示日時（JST）" : "作成日時（JST）"}</th>
                       <th scope="col" role="columnheader">操作</th>
                     </tr>
                   </thead>
@@ -402,7 +442,7 @@ function RunList() {
                         key={r.id}
                         className={r.id === created ? "is-new-run" : ""}
                       >
-                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">実施名</span><div>{r.name}<br /><span className="material-muted">{r.runKind === "rehearsal" ? "リハーサル実施" : "通常実施"}</span></div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">実施名</span><div>{r.name}<br /><span className="material-muted">{r.runKind === "rehearsal" ? "リハーサル実施" : "通常実施"}</span>{showHidden && <><br /><code>{r.id}</code></>}</div></td>
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">使用教材版</span><div>
                           <a href={`/research/materials/${r.catalogVersionId}`}>
                             {r.materialTitle} / バージョン {r.materialVersion}
@@ -422,8 +462,17 @@ function RunList() {
                               : r.state === "RUNNING" ? "実施中" : r.state === "ENDED" ? "終了" : "未対応の状態"}
                           </span>
                         </div></td>
-                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">作成日時（JST）</span><div>{date(r.createdAt)}</div></td>
-                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">操作</span><div><a className="session-secondary-button" href={`/research/experiment-runs/${r.id}`}>実施詳細</a></div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">{showHidden ? "非表示日時（JST）" : "作成日時（JST）"}</span><div>{date(r.hiddenAt ?? r.createdAt)}</div></td>
+                        <td role="cell">
+                          <span className="run-mobile-label" aria-hidden="true">操作</span>
+                          <div>
+                            <a className="session-secondary-button" href={`/research/experiment-runs/${r.id}`}>実施詳細</a>
+                            {(showHidden || r.canHide) && (
+                              <button type="button" className="session-secondary-button" disabled={loading || changing}
+                                onClick={() => void changeVisibility(r)}>{showHidden ? "通常一覧へ復元" : "非表示にする"}</button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

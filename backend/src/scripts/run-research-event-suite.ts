@@ -20,7 +20,7 @@ async function stop() {
   }
   api = undefined;
 }
-async function start() {
+async function start(env: NodeJS.ProcessEnv = {}) {
   const listener = createServer();
   await new Promise<void>((r) => listener.listen(0, "127.0.0.1", r));
   const addr = listener.address();
@@ -29,7 +29,7 @@ async function start() {
   await new Promise<void>((r) => listener.close(() => r()));
   process.env.API_BASE_URL = "http://127.0.0.1:" + port;
   api = spawn(process.execPath, ["dist/index.js"], {
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, ...env, PORT: String(port) },
     stdio: "ignore",
     windowsHide: true,
   });
@@ -176,6 +176,11 @@ try {
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:researcher-ui-layout-browser", true);
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") await run("test:r05-analysis-ui-browser", true);
   await stop();
+  if (!selected.length || selected.includes("test:run-visibility")) {
+    await start({ STAGE1_EXPERIMENT_LEARNER_PREVIEW: "1", STAGE1_EXPERIMENT_LEARNER_ENABLED: "0" });
+    await run("test:run-visibility");
+    await stop();
+  }
   await run("test:experiment-learner");
   await run("test:experiment-enablement");
   await run("test:link-expected-connection");

@@ -9,6 +9,7 @@ import {
   type ExperimentProof,
 } from "./experiment-participant-access.js";
 import { isUuid } from "./delivery-reliability.js";
+import { isExperimentRunHidden } from "./experiment-run-visibility.js";
 // Capability does not replace per-run, credential or device authorization.
 export type ExperimentLearnerMode = "disabled" | "preview" | "enabled";
 let mode: ExperimentLearnerMode = "disabled";
@@ -178,18 +179,15 @@ export function registerExperimentExecutionRoutes(app: Express, pool: Pool) {
   app.post("/api/research/experiment-runs/:runId/start", async (req, res) => {
     if (principalOf(res).role !== "researcher")
       return res.status(403).json({ error: "forbidden" });
-    if (!experimentLearnerEnabled())
-      return res
-        .status(409)
-        .json({
-          error: "experiment_learner_flow_unavailable",
-          message:
-            experimentAvailabilityMessage(),
-        });
+    const available = experimentLearnerEnabled();
+    const unavailable = () => res.status(409).json({
+      error: "experiment_learner_flow_unavailable",
+      message: experimentAvailabilityMessage(),
+    });
     const id = req.params.runId,
       key = req.header("Idempotency-Key");
     if (!isUuid(id) || !isUuid(key) || Object.keys(req.body ?? {}).length)
-      return res.status(400).json({ error: "invalid_start" });
+      return available ? res.status(400).json({ error: "invalid_start" }) : unavailable();
     let c: PoolClient | null = null;
     const rollbackAndRelease = async () => {
       if (!c) return;
@@ -202,10 +200,31 @@ export function registerExperimentExecutionRoutes(app: Express, pool: Pool) {
       code = "ok";
     try {
       c = await pool.connect();
-      await c.query("BEGIN");
+      await c.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
         "experiment-start:" + key.toLowerCase(),
       ]);
+      const run = (
+        await c.query(
+          "SELECT r.* FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id WHERE r.id=$1 FOR UPDATE OF r",
+          [id],
+        )
+      ).rows[0];
+      if (run && await isExperimentRunHidden(c, id)) {
+        await rollbackAndRelease();
+        const saved = await pool.query(
+          "INSERT INTO experiment_start_audit(run_id,http_status,outcome,reason_code) VALUES($1,409,'REJECTED','run_hidden')",
+          [id],
+        ).then(() => true, () => false);
+        return res.status(409).set("X-Experiment-Start-Audit-Saved", String(saved)).json({
+          error: "run_hidden",
+          message: "非表示の実施です。一覧へ復元してから開始してください。",
+        });
+      }
+      if (!available) {
+        await rollbackAndRelease();
+        return unavailable();
+      }
       const previous = (
         await c.query(
           "SELECT run_id,started_at FROM experiment_start_receipts WHERE request_key=$1",
@@ -225,12 +244,6 @@ export function registerExperimentExecutionRoutes(app: Express, pool: Pool) {
           });
         }
       }
-      const run = (
-        await c.query(
-          "SELECT r.* FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id WHERE r.id=$1 FOR UPDATE OF r",
-          [id],
-        )
-      ).rows[0];
       if (!run) {
         status = 404;
         code = "not_found";

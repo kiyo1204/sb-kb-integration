@@ -59,6 +59,7 @@
     "test:goal-map-transfer": "tsx src/scripts/verify-goal-map-transfer.ts",
     "test:experiment-foundation": "tsx src/scripts/verify-experiment-foundation.ts",
     "test:material-catalog": "tsx src/scripts/verify-material-catalog.ts",
+    "test:run-visibility": "tsx src/scripts/verify-run-visibility.ts",
     "test:run-management": "tsx src/scripts/verify-run-management.ts",
     "test:participant-access": "tsx src/scripts/verify-participant-access.ts",
     "test:experiment-withdrawal-acceptance": "tsx src/scripts/verify-experiment-withdrawal-acceptance.ts",

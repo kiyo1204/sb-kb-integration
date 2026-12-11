@@ -13,6 +13,7 @@ import {
   type AccessAction,
 } from "./experiment-participant-access.js";
 const messages: Record<string, string> = {
+  run_hidden: "非表示の実施です。一覧へ復元してから参加者を登録してください。",
   not_found: "対象の実施・参加者・接続候補を確認できません。",
   access_invalid_request:
     "入力項目を確認してください。参加者ラベルには実名や認証情報を含めないでください。",

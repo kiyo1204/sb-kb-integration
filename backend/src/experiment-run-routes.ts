@@ -9,6 +9,7 @@ import {
   listManagedRuns,
   listRunMaterials,
   runManagementFailure,
+  setManagedRunVisibility,
   writeRunAudit,
   type RunAction,
 } from "./experiment-run-management.js";
@@ -17,6 +18,8 @@ const messages: Record<string, string> = {
   run_invalid_request:
     "実施名、完成教材版、予定人数と実施区分を確認してください。予定人数は非負の整数で、保存形式は32bit整数です。登録人数の上限には使いません。",
   run_material_unavailable: "完成登録された教材版を選び直してください。",
+  run_visibility_ineligible: "参加者の登録履歴や開始・終了記録があるか、準備中ではありません。一覧を更新してください。",
+  run_visibility_conflict: "別の画面で表示状態が変わりました。一覧を更新してください。",
   run_sensitive_text:
     "実施名に認証情報を含めることはできません。入力を確認してください。",
   run_request_conflict:
@@ -36,16 +39,17 @@ export function registerExperimentRunRoutes(app: Express, pool: Pool) {
       : r.status(404).json({ error: "not_found" }),
   );
   function handle(
-    action: RunAction,
+    action: RunAction | ((q: Request) => RunAction),
     work: (q: Request, r: Response) => Promise<unknown>,
     status = 200,
     atomic = false,
   ) {
     return async (q: Request, r: Response) => {
       const target = isMaterialId(q.params.id) ? q.params.id : null;
+      const auditAction = typeof action === "function" ? action(q) : action;
       try {
         const out = await work(q, r);
-        if (!atomic) await writeRunAudit(pool, action, target, status, "ok");
+        if (!atomic) await writeRunAudit(pool, auditAction, target, status, "ok");
         return r.status(status).set("X-Run-Audit-Saved", "true").json(out);
       } catch (error) {
         const safe = runManagementFailure(error),
@@ -57,7 +61,7 @@ export function registerExperimentRunRoutes(app: Express, pool: Pool) {
               : safe.status;
         let saved = false;
         try {
-          await writeRunAudit(pool, action, target, status, safe.code);
+          await writeRunAudit(pool, auditAction, target, status, safe.code);
           saved = true;
         } catch {
           /* No free text, credential or exception logging. */
@@ -74,7 +78,7 @@ export function registerExperimentRunRoutes(app: Express, pool: Pool) {
   }
   router.get(
     "/",
-    handle("LIST", (_q, r) => listManagedRuns(pool, principalOf(r))),
+    handle("LIST", (q, r) => listManagedRuns(pool, principalOf(r), q.query.visibility)),
   );
   router.get(
     "/material-versions",
@@ -83,6 +87,15 @@ export function registerExperimentRunRoutes(app: Express, pool: Pool) {
   router.get(
     "/:id",
     handle("READ", (q, r) => getManagedRun(pool, principalOf(r), q.params.id)),
+  );
+  router.put(
+    "/:id/visibility",
+    handle(
+      (q) => q.body?.hidden === false ? "RESTORE" : "HIDE",
+      (q, r) => setManagedRunVisibility(pool, principalOf(r), q.params.id, q.body),
+      200,
+      true,
+    ),
   );
   router.post(
     "/",

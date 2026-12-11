@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { isExperimentRunHidden } from "./experiment-run-visibility.js";
 import type { principalOf } from "./access-control.js";
 import { digest } from "./delivery-reliability.js";
 import { validMapLabel } from "./research-event-map-v2.js";
@@ -35,7 +36,7 @@ async function transaction<T>(
     .connect()
     .catch(() => fail("foundation_storage_unavailable"));
   try {
-    await c.query("BEGIN");
+    await c.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     const value = await work(c);
     await c.query("COMMIT");
     return value;
@@ -292,6 +293,7 @@ async function registerExperimentSessionImpl(
       )
     ).rows[0];
     if (!v) fail("foundation_run_not_found");
+    if (await isExperimentRunHidden(c, input.runId)) fail("run_hidden");
     const id = (
       await c.query(
         `INSERT INTO sessions(protocol_key,participant_code,lesson_video_url,research_kit_definition_id,group_activity_seconds)

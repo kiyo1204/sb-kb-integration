@@ -1,7 +1,7 @@
 // TEST ONLY fixtures. Real disposable DB/API, except stated UI failure/gate cases.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -238,6 +238,81 @@ try {
       () => document.documentElement.scrollWidth <= window.innerWidth + 1,
     ),
   );
+
+  const other = await browser.newPage({ acceptDownloads: true });
+  other.on("pageerror", (e) => errors.push(e.name));
+  await other.addInitScript((t) => sessionStorage.setItem("stage1-access-token", t), token);
+  await other.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ response: await route.fetch({ url: base + url.pathname + url.search }) });
+  });
+  const listUrl = origin + "research/experiment-runs";
+  for (const runKind of ["normal", "rehearsal"]) {
+    const runName = "TEST ONLY browser visibility " + runKind + " " + randomUUID().slice(0, 8);
+    const run = await api("/research/experiment-runs", "POST", {
+      name: runName, catalogVersionId: material.id, plannedParticipants: 2, runKind,
+    });
+    await page.goto(listUrl);
+    const visibleRow = page.getByRole("row").filter({ hasText: runName });
+    const hide = visibleRow.getByRole("button", { name: "非表示にする", exact: true });
+    await hide.waitFor();
+    if (runKind === "normal") {
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await hide.click();
+      assert.equal((await api("/research/experiment-runs/" + run.id)).hidden, false);
+    }
+    const message = page.waitForEvent("dialog").then(async (dialog) => {
+      const copy = dialog.message();
+      await dialog.accept();
+      return copy;
+    });
+    await hide.click();
+    assert.match(await message, /他の研究者の通常一覧からも外れます/);
+    await page.getByRole("status").filter({ hasText: "実施を非表示にしました" }).waitFor();
+    await visibleRow.waitFor({ state: "hidden" });
+
+    await other.goto(listUrl);
+    await other.getByRole("table").waitFor();
+    const discovered = other.getByRole("row").filter({ hasText: runName });
+    assert.equal(await discovered.count(), 0);
+    await other.getByRole("link", { name: "非表示の実施", exact: true }).click();
+    await discovered.getByText(run.id, { exact: true }).waitFor();
+    const detailUrl = listUrl + "/" + run.id;
+    await other.goto(detailUrl);
+    await other.getByRole("heading", { name: runName, exact: true }).waitFor();
+    await other.getByText(/先に通常一覧へ復元してください/).waitFor();
+    assert.ok(await other.getByRole("button", { name: /^実施開始/ }).isDisabled());
+    assert.ok(await other.getByRole("button", { name: /参加者Session・.*コードを追加/ }).isDisabled());
+    const rawExport = other.getByRole("button", { name: "実施の研究用JSON", exact: true });
+    if (runKind === "normal") {
+      assert.ok(await rawExport.isEnabled());
+      const downloaded = other.waitForEvent("download");
+      await rawExport.click();
+      const file = await downloaded;
+      assert.equal(file.suggestedFilename(), "research.json");
+      const exported = JSON.parse(await readFile(await file.path(), "utf8"));
+      assert.equal(exported.run.id, run.id);
+      assert.deepEqual(exported.sessions, []);
+      await other.goto(listUrl + "?visibility=hidden");
+      await discovered.getByRole("button", { name: "通常一覧へ復元", exact: true }).click();
+    } else {
+      assert.equal(await rawExport.count(), 0);
+      const downloaded = other.waitForEvent("download");
+      await other.getByRole("button", { name: "操作ログ（閲覧用）", exact: true }).click();
+      assert.match((await downloaded).suggestedFilename(), /リハーサル-operation-log\.xlsx$/);
+      await other.getByRole("button", { name: "通常一覧へ復元", exact: true }).click();
+    }
+    await other.getByRole("status").filter({ hasText: "実施を通常一覧へ復元しました" }).waitFor();
+    await other.goto(listUrl);
+    await discovered.waitFor();
+    await other.goto(detailUrl);
+    await other.locator("#participant-label").fill("TEST ONLY restored participant");
+    await other.getByRole("button", { name: /参加者Session・.*コードを追加/ }).click();
+    await other.getByRole("cell", { name: "TEST ONLY restored participant" }).waitFor();
+  }
+  await other.close();
+  console.log("Run visibility browser: PASS (both run kinds, cancel, shared list, direct details/exports, restore, registration)");
+
   const empty = await browser.newPage();
   await empty.addInitScript(
     (t) => sessionStorage.setItem("stage1-access-token", t),
@@ -309,6 +384,7 @@ try {
           "lost committed ACK retries same key, no duplicate and input retained",
           "R07 create/reload/counts/state/JST, no R08/start/register controls",
           "refresh failure keeps prior rows; desktop/mobile geometry",
+          "normal/rehearsal visibility and restore across two real API browser contexts",
           "mock empty-selection and learner UI gates; backend real authorization checked separately",
         ],
       },
