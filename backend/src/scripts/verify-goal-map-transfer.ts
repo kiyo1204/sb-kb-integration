@@ -418,6 +418,220 @@ try {
     return session;
   };
   const sessionOne = await makeSession("1");
+
+  const goalPath = "/research/goal-maps/";
+  const preview = (id: string) => api<{ id: string; title: string; conceptCount: number; linkCount: number; signature: string }>(
+    goalPath + id + "/deletion-preview", 200,
+  );
+  const remove = (id: string, signature: string, status = 204, token = researcher) =>
+    api(goalPath + id, status, "DELETE", { confirmed: true, signature }, token);
+  const emptyDraft = async () => {
+    const row = await api<{ id: string }>(goalPath.slice(0, -1), 201, "POST", { title: "MOCK delete " + randomUUID() });
+    mapsToDelete.push(row.id);
+    return row.id;
+  };
+  const newCopy = async () => {
+    const row = await api<{ id: string }>(copyPath, 201, "POST", { title: "MOCK delete copy " + randomUUID() });
+    mapsToDelete.push(row.id);
+    return row.id;
+  };
+  const remaining = async (id: string) => (await pool.query(
+    `SELECT ARRAY[(SELECT count(*)::int FROM maps WHERE id=$1),
+      (SELECT count(*)::int FROM concepts WHERE map_id=$1), (SELECT count(*)::int FROM links WHERE map_id=$1)] AS counts`,
+    [id],
+  )).rows[0].counts;
+  const empty = await emptyDraft();
+  const emptyPreview = await preview(empty);
+  assert.deepEqual([emptyPreview.id, emptyPreview.conceptCount, emptyPreview.linkCount], [empty, 0, 0]);
+  await api(goalPath + empty, 400, "DELETE", { confirmed: false, signature: emptyPreview.signature });
+  await api(goalPath + empty + "/deletion-preview", 401, "GET", undefined, "");
+  await api(goalPath + empty + "/deletion-preview", 403, "GET", undefined, sessionOne.learnerAccessToken);
+  await remove(empty, emptyPreview.signature, 401, "");
+  await remove(empty, emptyPreview.signature, 403, sessionOne.learnerAccessToken);
+  await remove(empty, emptyPreview.signature);
+  assert.deepEqual(await remaining(empty), [0, 0, 0]);
+
+  const draftPreview = await preview(draft.id);
+  assert.deepEqual([draftPreview.conceptCount, draftPreview.linkCount], [2, 1]);
+  const originalGraph = await remaining(imported.id);
+  await remove(draft.id, draftPreview.signature);
+  assert.deepEqual(await remaining(draft.id), [0, 0, 0]);
+  const freshCopy = await newCopy();
+  await remove(freshCopy, (await preview(freshCopy)).signature);
+  assert.deepEqual(await remaining(freshCopy), [0, 0, 0]);
+  assert.deepEqual(await remaining(imported.id), originalGraph);
+
+  const rejectedAsProtected = async (id: string, signature: string) => {
+    assert.equal((await api(goalPath + id + "/deletion-preview", 409)).error, "goal_map_delete_protected");
+    assert.equal((await remove(id, signature, 409)).error, "goal_map_delete_protected");
+  };
+  await rejectedAsProtected(imported.id, emptyPreview.signature);
+  await rejectedAsProtected(copy.id, emptyPreview.signature);
+
+  const edited = await newCopy();
+  const editedBefore = await preview(edited);
+  const editedConcept = (await pool.query<{ id: string }>(
+    "SELECT id FROM concepts WHERE map_id=$1 ORDER BY id LIMIT 1", [edited],
+  )).rows[0].id;
+  await api("/concepts/" + editedConcept + "/label", 200, "PATCH", { label: "MOCK edited and logged" });
+  await rejectedAsProtected(edited, editedBefore.signature);
+  assert.deepEqual(await remaining(edited), [1, 2, 1]);
+  assert.equal((await pool.query("SELECT 1 FROM map_operation_logs WHERE map_id=$1", [edited])).rowCount, 1);
+
+  const titleChanged = await emptyDraft();
+  const titleBefore = await preview(titleChanged);
+  await pool.query("UPDATE maps SET title=$2 WHERE id=$1", [titleChanged, "MOCK renamed " + randomUUID()]);
+  assert.equal((await remove(titleChanged, titleBefore.signature, 409)).error, "goal_map_changed");
+  assert.deepEqual(await remaining(titleChanged), [1, 0, 0]);
+
+  const receiptKey = randomUUID();
+  const receiptTarget = await newCopy();
+  const receiptPreview = await preview(receiptTarget);
+  const receiptLinkId = (await pool.query("SELECT id FROM links WHERE map_id=$1", [receiptTarget])).rows[0].id;
+  try {
+    await pool.query(
+      "INSERT INTO operation_receipts VALUES('RESEARCHER',$1,'mock',jsonb_build_object('linkId',$2::text),now())",
+      [receiptKey, receiptLinkId],
+    );
+    await rejectedAsProtected(receiptTarget, receiptPreview.signature);
+    assert.equal((await pool.query("SELECT 1 FROM operation_receipts WHERE operation_key=$1", [receiptKey])).rowCount, 1);
+    assert.deepEqual(await remaining(receiptTarget), [1, 2, 1]);
+  } finally {
+    await pool.query("DELETE FROM operation_receipts WHERE operation_key=$1", [receiptKey]);
+  }
+
+  const history = await emptyDraft();
+  const historyPreview = await preview(history);
+  await pool.query(
+    "INSERT INTO map_initial_snapshots(map_id,snapshot_version,snapshot) VALUES($1,1,'{}')",
+    [history],
+  );
+  await rejectedAsProtected(history, historyPreview.signature);
+  assert.equal((await pool.query("SELECT 1 FROM map_initial_snapshots WHERE map_id=$1", [history])).rowCount, 1);
+  await pool.query("DELETE FROM map_initial_snapshots WHERE map_id=$1", [history]);
+
+
+  const provenanceSource = await newCopy();
+  const provenanceTarget = await newCopy();
+  const provenancePreview = await preview(provenanceSource);
+  const sourceId = (await pool.query("SELECT id FROM concepts WHERE map_id=$1 LIMIT 1", [provenanceSource])).rows[0].id;
+  const targetId = (await pool.query("SELECT id FROM concepts WHERE map_id=$1 LIMIT 1", [provenanceTarget])).rows[0].id;
+  const edge = (await pool.query(
+    "INSERT INTO concept_provenance(source_concept_id,target_concept_id,relation_type) VALUES($1,$2,'CLONED_FROM') RETURNING id",
+    [sourceId, targetId],
+  )).rows[0].id;
+  try {
+    await rejectedAsProtected(provenanceSource, provenancePreview.signature);
+    assert.equal((await pool.query("SELECT 1 FROM concept_provenance WHERE id=$1", [edge])).rowCount, 1);
+    assert.deepEqual(await remaining(provenanceSource), [1, 2, 1]);
+    assert.deepEqual(await remaining(provenanceTarget), [1, 2, 1]);
+  } finally {
+    await pool.query("DELETE FROM concept_provenance WHERE id=$1", [edge]);
+  }
+
+  const derived = await emptyDraft();
+  const referenced = await emptyDraft();
+  const referencedBefore = await preview(referenced);
+  const registering = await newCopy();
+  const registeringBefore = await preview(registering);
+  const reconnecting = await newCopy();
+  const reconnectingBefore = await preview(reconnecting);
+  const writer = await pool.connect();
+  try {
+    await writer.query("BEGIN");
+    await writer.query("UPDATE maps SET based_on_map_id=$1 WHERE id=$2", [referenced, derived]);
+    assert.equal((await remove(referenced, referencedBefore.signature, 409)).error, "goal_map_delete_conflict");
+    await writer.query("COMMIT");
+    await rejectedAsProtected(referenced, referencedBefore.signature);
+    assert.equal((await pool.query("SELECT based_on_map_id FROM maps WHERE id=$1", [derived])).rows[0].based_on_map_id, referenced);
+    assert.deepEqual(await remaining(referenced), [1, 0, 0]);
+
+    await writer.query("BEGIN");
+    const kit = (await writer.query(
+      "INSERT INTO kit_definitions(goal_map_id,name) VALUES($1,'MOCK parallel kit') RETURNING id", [registering],
+    )).rows[0];
+    assert.equal((await remove(registering, registeringBefore.signature, 409)).error, "goal_map_delete_conflict");
+    await writer.query("COMMIT");
+    kitsToDelete.push(kit.id);
+    await rejectedAsProtected(registering, registeringBefore.signature);
+    assert.equal((await pool.query("SELECT goal_map_id FROM kit_definitions WHERE id=$1", [kit.id])).rows[0].goal_map_id, registering);
+    assert.deepEqual(await remaining(registering), [1, 2, 1]);
+
+    await writer.query("BEGIN");
+    // Test-only direct write isolates the signature check from the editor's log protection.
+    await writer.query(
+      "UPDATE links SET source_concept_id=target_concept_id,target_concept_id=source_concept_id WHERE map_id=$1",
+      [reconnecting],
+    );
+    assert.equal((await remove(reconnecting, reconnectingBefore.signature, 409)).error, "goal_map_delete_conflict");
+    await writer.query("COMMIT");
+    assert.equal((await remove(reconnecting, reconnectingBefore.signature, 409)).error, "goal_map_changed");
+    assert.deepEqual(await remaining(reconnecting), [1, 2, 1]);
+    assert.notEqual((await preview(reconnecting)).signature, reconnectingBefore.signature);
+  } finally {
+    await writer.query("ROLLBACK").catch(() => undefined);
+    writer.release();
+  }
+
+  // Hold the real DELETE after its eligibility check, then add a competing SET NULL reference.
+  const deleteFirst = await emptyDraft();
+  const deleteFirstBefore = await preview(deleteFirst);
+  const other = await emptyDraft();
+  await pool.query("UPDATE maps SET title='MOCK goal delete wins' WHERE id=$1", [deleteFirst]);
+  const confirmed = await preview(deleteFirst);
+  assert.notEqual(confirmed.signature, deleteFirstBefore.signature);
+  const gate = await pool.connect();
+  const contender = await pool.connect();
+  let deleting: Promise<object> | undefined;
+  let inserting: Promise<unknown> | undefined;
+  try {
+    await pool.query(`
+      CREATE FUNCTION stage1_mock_hold_goal_delete() RETURNS trigger LANGUAGE plpgsql AS $goal_delete$
+      BEGIN
+        IF OLD.title='MOCK goal delete wins' THEN PERFORM pg_advisory_xact_lock(73142156); END IF;
+        RETURN OLD;
+      END $goal_delete$;
+      CREATE TRIGGER stage1_mock_hold_goal_delete BEFORE DELETE ON maps FOR EACH ROW
+      EXECUTE FUNCTION stage1_mock_hold_goal_delete();
+    `);
+    await gate.query("SELECT pg_advisory_lock(73142156)");
+    const gatePid = (await gate.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    const contenderPid = (await contender.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    deleting = remove(deleteFirst, confirmed.signature);
+    const deleteOutcome = Promise.allSettled([deleting]);
+    let deletePid: number | undefined;
+    for (let attempt = 0; attempt < 45 && deletePid === undefined; attempt++) {
+      deletePid = (await pool.query<{ pid: number }>(
+        "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE 'DELETE FROM maps WHERE id=%'",
+        [gatePid],
+      )).rows[0]?.pid;
+      if (deletePid === undefined) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(deletePid, "delete reached the gate while holding the target row");
+    inserting = contender.query("UPDATE maps SET based_on_map_id=$1 WHERE id=$2", [deleteFirst, other])
+      .then(() => null, (error: { code?: string }) => error.code);
+    let waitsForDelete = false;
+    for (let attempt = 0; attempt < 35 && !waitsForDelete; attempt++) {
+      waitsForDelete = (await pool.query<{ waiting: boolean }>(
+        "SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS waiting", [deletePid, contenderPid],
+      )).rows[0].waiting;
+      if (!waitsForDelete) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(waitsForDelete, "the new foreign key was blocked by the pending deletion");
+    await gate.query("SELECT pg_advisory_unlock(73142156)");
+    assert.equal((await deleteOutcome)[0].status, "fulfilled");
+    assert.equal(await inserting, "23503");
+    assert.deepEqual(await remaining(deleteFirst), [0, 0, 0]);
+    assert.equal((await pool.query("SELECT based_on_map_id FROM maps WHERE id=$1", [other])).rows[0].based_on_map_id, null);
+  } finally {
+    await gate.query("SELECT pg_advisory_unlock(73142156)");
+    await Promise.allSettled([deleting, inserting]);
+    gate.release();
+    contender.release();
+    await pool.query("DROP TRIGGER IF EXISTS stage1_mock_hold_goal_delete ON maps; DROP FUNCTION IF EXISTS stage1_mock_hold_goal_delete()");
+  }
+  checkNames.push("unused GOAL deletion, authorization, preserved history and receipts, same-count stale graph, kit and SET NULL reference races");
+
   const beforeLearnerRequests = await counts();
   await api(copyPath, 403, "POST", { title: "MOCK learner copy" }, sessionOne.learnerAccessToken);
   await api("/research/goal-maps/import?mode=edit", 403, "POST", editDocument, sessionOne.learnerAccessToken);

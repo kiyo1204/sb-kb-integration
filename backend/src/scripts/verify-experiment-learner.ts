@@ -1124,6 +1124,20 @@ learnerVerification: try {
       const before = await oldReferences();
       assert.equal(before.research_kit_definition_id, goal.kitDefinitionId);
       assert.equal(before.kit_definition_id, goal.kitDefinitionId);
+
+      const { data: discardedCopy } = await research("/research/goal-maps/" + goal.id + "/copy", "POST", {
+        title: "TEST ONLY discarded copy " + randomUUID(),
+      }, 201);
+      const discardPath = "/research/goal-maps/" + discardedCopy.id;
+      const { data: discardPreview } = await research(discardPath + "/deletion-preview");
+      assert.equal(discardPreview.id, discardedCopy.id);
+      assert.equal(discardPreview.conceptCount, before.concepts.length);
+      assert.equal(discardPreview.linkCount, before.links.length);
+      await research(discardPath, "DELETE", { confirmed: true, signature: discardPreview.signature }, 204);
+      assert.equal((await pool.query("SELECT 1 FROM maps WHERE id=$1", [discardedCopy.id])).rowCount, 0);
+      assert.deepEqual(await oldReferences(), before);
+      console.log("Unused goal copy deletion: original, old kit, fixed material and existing run preserved PASS");
+
       const { data: copy } = await research(`/research/goal-maps/${goal.id}/copy`, "POST", {
         title: "TEST ONLY copied direction " + randomUUID(),
       }, 201);

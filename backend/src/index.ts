@@ -23,7 +23,6 @@ import { operationCommitted,reliableOperation, registerOperationContext } from "
 import { safeServerErrorCode } from "./safe-server-error.js";
 import express, { type Request, type Response } from "express";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import {
   assertStageIsCurrent,
@@ -57,6 +56,7 @@ import { registerAudit, auditCurrent, auditCommitted, recordAudit } from "./serv
 import { observeExpiredStages } from "./system-submission.js";
 import { MAX_MAP_STATE_BYTES } from "./research-event-map-v2.js";
 import { registerGoalMapTransferRoutes } from "./goal-map-transfer.js";
+import { registerGoalMapDeletionRoutes, savedGoalMapSignature } from "./goal-map-deletion.js";
 import { releaseMerge, MergeReleaseUnavailableError } from "./merge-release.js";
 import { evaluatePhotosynthesisKitPractice } from "./tutorial-kit-practice.js";
 
@@ -1634,6 +1634,7 @@ app.use(
   },
 );
 registerGoalMapTransferRoutes(app, pool);
+registerGoalMapDeletionRoutes(app, pool);
 registerOperationContext(app);
 app.use("/api",seededConceptGuard(pool));
 registerAudit(app, pool);
@@ -3927,13 +3928,7 @@ app.post("/api/maps/:goalMapId/kits", async (request, response) => {
             linksResult.rows.some(({ id }) => !selectedLinkSet.has(id))) {
           return { kind: "goal_map_changed" };
         }
-        // Keep the tuple format in sync with the editor's saved-goal signature.
-        const signature = createHash("sha256").update(JSON.stringify([
-          goalMapId,
-          conceptsResult.rows.map(({ id, label, x, y }) => [id, label, x, y]),
-          linksResult.rows.map(({ id, label, sourceConceptId, targetConceptId, x, y }) =>
-            [id, label, sourceConceptId, targetConceptId, x, y]),
-        ])).digest("hex");
+        const signature = savedGoalMapSignature(goalMapId, conceptsResult.rows, linksResult.rows);
         if (signature !== expectedSignature) return { kind: "goal_map_changed" };
       }
       if (
