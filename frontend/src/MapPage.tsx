@@ -7884,6 +7884,7 @@ export function IntegrationConceptMergeForm({
   onMerge,
   onSelectionChange,
   localPractice = false,
+  resultNameLabel = "マージ後の名称",
 }: {
   concepts: Concept[];
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
@@ -7892,6 +7893,7 @@ export function IntegrationConceptMergeForm({
   onMerge: (conceptIds: [string, string], label: string) => Promise<void>;
   onSelectionChange?: (conceptIds: [string, string]) => void;
   localPractice?: boolean;
+  resultNameLabel?: string;
 }) {
   const [firstConceptId, setFirstConceptId] = useState("");
   const [secondConceptId, setSecondConceptId] = useState("");
@@ -8037,7 +8039,7 @@ export function IntegrationConceptMergeForm({
             </select>
           </label>
           <label className="integration-concept-merge-label">
-            マージ後の名称
+            {resultNameLabel}
             <input
               type="text"
               value={label}
