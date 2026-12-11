@@ -5,6 +5,7 @@ import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   ConceptCanvas,
   IntegrationConceptMergeForm,
+  ReadOnlyMapSnapshot,
   type MapLink,
   type PracticeReconnectionDraft,
   type PracticeReconnectionConnector,
@@ -24,6 +25,7 @@ import {
   type IntegrationPracticeConcept,
   type IntegrationPracticeProgress,
   type KitPracticeProgress,
+  type PracticeLink,
   type SbPracticeProgress,
 } from "./practice-progress";
 
@@ -65,6 +67,7 @@ export default function IntegrationPractice({
   onComplete: (step: "INTEGRATION") => void;
   retainedTasks: readonly string[];
 }) {
+  const [optionalPracticeOpen, setOptionalPracticeOpen] = useState(false);
   const [initialSb] = useState(sbProgress);
   const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored, saved } = usePracticeProgress(
     sessionId,
@@ -244,38 +247,10 @@ export default function IntegrationPractice({
       throw new Error("Scratch-Build由来とKit-Build由来の同名概念を選択してください。");
     }
 
-    if (valueRef.current.links?.some((link) =>
-      link.sourceConceptId !== link.targetConceptId &&
-      ids.includes(link.sourceConceptId) && ids.includes(link.targetConceptId)
-    )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
-
-    const now = new Date().toISOString();
-    const mergedKitConceptItemIds = [first, second].flatMap(integrationConceptKitItemIds);
-    const mergedConcept: IntegrationPracticeConcept = {
-      id: `practice-integration-merged-${newClientId()}`,
-      label: label.trim(),
-      positionX: Math.round(
-        (first.positionX + second.positionX) / 2,
-      ),
-      positionY: Math.round(
-        (first.positionY + second.positionY) / 2,
-      ),
-      createdAt: now,
-      updatedAt: now,
-      isMergeResult: true,
-      practiceOrigin: "MERGED",
-      mergedSourceIds: ids,
-      ...(mergedKitConceptItemIds.length > 0 && { mergedKitConceptItemIds }),
-    };
-    const remapEndpoint = (id: string) => ids.includes(id) ? mergedConcept.id : id;
+    const graph = mergePracticeGraph(currentConcepts, valueRef.current.links ?? [], [first, second], label);
     if (!editMap((current) => ({
       ...current,
-      concepts: [...current.concepts.filter((concept) => !ids.includes(concept.id)), mergedConcept],
-      links: current.links.map((link) => ({
-        ...link,
-        sourceConceptId: remapEndpoint(link.sourceConceptId),
-        targetConceptId: remapEndpoint(link.targetConceptId),
-      })),
+      ...graph,
       completed: [...new Set([...current.completed, "merge"] as const)],
     }))) throw new Error("練習状態を保存できませんでした。もう一度お試しください。");
     setDrawer({ kind: "closed" });
@@ -310,6 +285,15 @@ export default function IntegrationPractice({
   const sbDisplayName = sbPhotosynthesis && displayLabelsByConceptId.get(sbPhotosynthesis.id);
   const kbDisplayName = kbPhotosynthesis && displayLabelsByConceptId.get(kbPhotosynthesis.id);
 
+  if (optionalPracticeOpen) return (
+    <>
+      <button type="button" className="session-secondary-button" onClick={() => setOptionalPracticeOpen(false)}>
+        必須練習へ戻る
+      </button>
+      <OptionalMergePractice />
+    </>
+  );
+
   return (
     <>
       <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
@@ -335,6 +319,9 @@ export default function IntegrationPractice({
           achieved: achievements.has(task.key),
           completed: completed.includes(task.key),
         }))} />
+        <button type="button" className="session-secondary-button" onClick={() => setOptionalPracticeOpen(true)}>
+          異なる名前の概念で練習する
+        </button>
         {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
         {!merged && !kbPhotosynthesis && (
           <p className="tutorial-practice-description">キット一覧から「光合成」をマップにドラッグして、もう一つ追加します。</p>
@@ -498,5 +485,97 @@ export default function IntegrationPractice({
         </div>
       </div>
     </>
+  );
+}
+
+function mergePracticeGraph(
+  concepts: IntegrationPracticeConcept[],
+  links: PracticeLink[],
+  [first, second]: [IntegrationPracticeConcept, IntegrationPracticeConcept],
+  label: string,
+) {
+  const ids: [string, string] = [first.id, second.id];
+  if (links.some((link) =>
+    link.sourceConceptId !== link.targetConceptId &&
+    ids.includes(link.sourceConceptId) && ids.includes(link.targetConceptId)
+  )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
+
+  const now = new Date().toISOString();
+  const mergedKitConceptItemIds = [first, second].flatMap(integrationConceptKitItemIds);
+  const mergedConcept: IntegrationPracticeConcept = {
+    id: `practice-integration-merged-${newClientId()}`,
+    label: label.trim(),
+    positionX: Math.round(
+      (first.positionX + second.positionX) / 2,
+    ),
+    positionY: Math.round(
+      (first.positionY + second.positionY) / 2,
+    ),
+    createdAt: now,
+    updatedAt: now,
+    isMergeResult: true,
+    practiceOrigin: "MERGED",
+    mergedSourceIds: ids,
+    ...(mergedKitConceptItemIds.length > 0 && { mergedKitConceptItemIds }),
+  };
+  const remapEndpoint = (id: string) => ids.includes(id) ? mergedConcept.id : id;
+  return {
+    concepts: [...concepts.filter((concept) => !ids.includes(concept.id)), mergedConcept],
+    links: links.map((link) => ({
+      ...link,
+      sourceConceptId: remapEndpoint(link.sourceConceptId),
+      targetConceptId: remapEndpoint(link.targetConceptId),
+    })),
+  };
+}
+
+const optionalMapId = "optional-merge-practice";
+const optionalKitPart = { id: "optional-kit-sunlight-part", label: "日光" };
+const optionalConcepts = ([
+  { id: "optional-sb-light", label: "葉が受ける光", positionX: 80, positionY: 150, practiceOrigin: "SB" },
+  { id: "optional-kit-light", label: optionalKitPart.label, positionX: 380, positionY: 150, practiceOrigin: "KIT", kitConceptItemId: optionalKitPart.id },
+  { id: "optional-sb-plant", label: "植物", positionX: 80, positionY: 360, practiceOrigin: "SB" },
+  { id: "optional-sb-leaf", label: "葉", positionX: 380, positionY: 360, practiceOrigin: "SB" },
+] satisfies Array<Omit<IntegrationPracticeConcept, "createdAt" | "updatedAt">>).map((concept): IntegrationPracticeConcept => ({
+  ...concept, createdAt: "", updatedAt: "",
+}));
+const optionalLinks: PracticeLink[] = [
+  { id: "optional-receives", sourceConceptId: "optional-sb-plant", targetConceptId: "optional-sb-light", label: "受ける" },
+  { id: "optional-illuminates", sourceConceptId: "optional-kit-light", targetConceptId: "optional-sb-leaf", label: "照らす" },
+].map((link) => ({ ...link, mapId: optionalMapId }));
+
+function OptionalMergePractice() {
+  const [graph, setGraph] = useState({ concepts: optionalConcepts, links: optionalLinks });
+  const displayLabels = buildDuplicateConceptDisplayLabels(graph.concepts);
+  const kitUsed = graph.concepts.some((concept) => integrationConceptKitItemIds(concept).includes(optionalKitPart.id));
+
+  return (
+    <section className="tutorial-map-editor" aria-labelledby="optional-merge-heading">
+      <h3 id="optional-merge-heading">異なる名前の概念をマージする（任意）</h3>
+      <p>異なる名前の2つの概念を選び、統合後の名前を入力します。</p>
+      <IntegrationConceptMergeForm
+        concepts={graph.concepts}
+        displayLabelsByConceptId={displayLabels}
+        disabled={false}
+        localPractice
+        resultNameLabel="統合後の名前"
+        onCancel={async () => undefined}
+        onMerge={async ([firstId, secondId], label) => {
+          const first = graph.concepts.find(({ id }) => id === firstId);
+          const second = graph.concepts.find(({ id }) => id === secondId);
+          if (!first || !second || first.label === second.label) {
+            throw new Error("異なる名前の2つの概念を選択してください。");
+          }
+          setGraph(mergePracticeGraph(graph.concepts, graph.links, [first, second], label));
+        }}
+      />
+      <p>キット部品：{optionalKitPart.label}（{kitUsed ? "使用済み" : "未使用"}）</p>
+      <ReadOnlyMapSnapshot title="任意練習のマップ" allowZoom snapshot={{
+        mapId: optionalMapId,
+        mapType: "INTEGRATION",
+        concepts: graph.concepts.map((concept) => ({ ...concept, mapId: optionalMapId, mergedIntoConceptId: null })),
+        links: graph.links,
+      }} />
+    </section>
   );
 }

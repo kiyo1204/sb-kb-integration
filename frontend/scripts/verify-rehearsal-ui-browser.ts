@@ -2975,6 +2975,53 @@ try {
               assert.equal(await canvas.locator(`.link-connector[data-connector-id="${id}"] .link-connector-label`).innerText(), label);
             }
             assert.equal(await readSaved(), record, "opening and reloading do not rewrite the previous format");
+            if (!resume && !merged && !value.completed.includes("identify")) {
+              const openOptional = panel.getByRole("button", { name: "異なる名前の概念で練習する" });
+              const returnToRequired = panel.getByRole("button", { name: "必須練習へ戻る" });
+              await page.setViewportSize({ width: 390, height: 844 });
+              await openOptional.click();
+              await returnToRequired.click();
+              assert.equal(await readSaved(), record, "returning before a merge does not change required progress");
+              await openOptional.click();
+              const optional = panel.getByRole("region", { name: "異なる名前の概念をマージする（任意）" });
+              const first = optional.getByLabel("概念A");
+              const second = optional.getByLabel("概念B");
+              const result = optional.getByLabel("統合後の名前");
+              const merge = optional.getByRole("button", { name: "マージ", exact: true });
+              await first.selectOption("optional-sb-light");
+              await second.selectOption("optional-sb-plant");
+              assert.equal(await result.inputValue(), "");
+              assert.ok(await merge.isDisabled());
+              await result.fill("光と植物");
+              page.once("dialog", (dialog) => dialog.accept());
+              await merge.click();
+              await optional.getByText("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。", { exact: true }).waitFor();
+              assert.equal(await optional.locator(".concept-node").count(), 4);
+              await second.selectOption("optional-kit-light");
+              assert.equal(await result.inputValue(), "");
+              assert.ok(await merge.isDisabled());
+              for (const control of [first, second, result, merge, returnToRequired]) {
+                const box = await control.boundingBox();
+                assert.ok(box && box.x >= 0 && box.x + box.width <= 390, "optional merge controls fit at 390px");
+              }
+              await result.fill("葉に届く日光");
+              page.once("dialog", (dialog) => dialog.accept());
+              await merge.click();
+              await optional.getByRole("heading", { name: "葉に届く日光", exact: true }).waitFor();
+              assert.equal(await optional.locator(".concept-node").count(), 3);
+              for (const direction of ["植物 → 受ける → 葉に届く日光", "葉に届く日光 → 照らす → 葉"]) {
+                const hit = optional.getByRole("button", { name: new RegExp(direction + "$") });
+                await hit.waitFor({ state: "attached" });
+                assert.equal(await hit.locator("..").locator(".concept-edge-path[marker-end]").count(), 1);
+              }
+              await optional.getByText("キット部品：日光（使用済み）", { exact: true }).waitFor();
+              assert.equal(await panel.locator(".tutorial-task-progress").count(), 0);
+              await returnToRequired.click();
+              assert.equal(await readSaved(), record, "optional merge never writes required progress");
+              assert.equal(await panel.locator(".tutorial-task-progress [role='status']").innerText(), tasks);
+              await page.setViewportSize({ width, height });
+              console.log("Optional integration merge: 390px form, self-loop refusal, directions, kit use and return to unchanged required practice PASS");
+            }
           }
           if (!(await panel.getByRole("searchbox", { name: "キット一覧を検索" }).isVisible())) {
             await panel.getByRole("button", { name: "キット一覧", exact: true }).click();
