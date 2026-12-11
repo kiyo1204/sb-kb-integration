@@ -133,8 +133,6 @@
 .is-experiment .kit-feedback-actions {display:contents;}
 .is-experiment .kit-feedback-actions > p:first-child {display:none;}
 .is-experiment .kit-feedback-check-button {order:4;}
-.is-experiment .kit-feedback-summary {order:8;font-size:12px;}
-.is-experiment .kit-feedback-review-button {order:9;}
 .is-experiment .map-editor-save-status {margin-left:auto;order:6;}
 .is-experiment .map-editor-submit-button {order:7;}
 .is-experiment .map-editor-back-link {order:10;font-size:12px;}
@@ -173,7 +171,6 @@
 .experiment-learner .is-experiment .canvas-connection-area:has(.canvas-connection-guidance:empty) {display:none;}
 .is-experiment .map-editor-history-actions {display:flex;position:relative;gap:6px;flex-wrap:nowrap;}
 .is-experiment .map-editor-history-actions > span {position:absolute;top:100%;left:0;font-size:11px;white-space:nowrap;}
-.is-experiment .kit-feedback-summary {order:11;flex-basis:100%;margin:0;}
 
 /* New-protocol SB/KB guidance stays visible before a concept is selected. */
 .is-experiment .experiment-state-guidance {
@@ -187,7 +184,6 @@
   font-size: 13px;
   line-height: 1.6;
 }
-.is-experiment .kit-feedback-summary[hidden] { display: none; }
 .is-experiment .experiment-state-guidance p { margin: 0; }
 .is-experiment .experiment-submission-note { font-size: 12px; margin-top: 4px; }
 
