@@ -737,6 +737,21 @@ async function dispatchSyntheticKitPartDrop(
 const sbReconnectGuidance = "リンクのラベルをダブルクリックすると、両端の接続が外れます。";
 const sbDragGuidance = "選択したリンクの端を接続する概念へドラッグしてください。";
 
+async function readPracticeDrawerLayout(drawer: Locator) {
+  await drawer.waitFor();
+  return drawer.evaluate((element) => {
+    const { left, top, width } = element.getBoundingClientRect();
+    const heading = element.querySelector("h2")!.getBoundingClientRect();
+    const field = element.querySelector("input")!.getBoundingClientRect();
+    return {
+      left: left + window.scrollX, top: top + window.scrollY, width,
+      padding: getComputedStyle(element).padding,
+      headingInset: [heading.left - left, heading.top - top],
+      fieldInset: field.left - left,
+    };
+  });
+}
+
 async function assertSbGuidanceFits(guidance: Locator) {
   assert.ok(await guidance.isVisible());
   const fits = await guidance.evaluate((element) => {
@@ -1485,11 +1500,10 @@ try {
     const sbLink = activeTutorialPanel.locator(".link-connector:not(.is-temporary)").first();
     const sbLinkId = await sbLink.getAttribute("data-connector-id");
     assert.ok(sbLinkId, "the connected SB link has a stable ID");
-    let activePractice = "SB";
-    const assertDirection = async (linkId: string, source: string, label: string, target: string) => {
+    const assertDirection = async (linkId: string, source: string, label: string, target: string, linkTerm = "リンク") => {
       const hit = activeTutorialPanel.locator(".concept-edge-hit-target")
         .and(activeTutorialPanel.getByRole("button", {
-          name: `${activePractice === "KB" ? "リンク" : "Link"} ${linkId}: ${source} → ${label} → ${target}`,
+          name: `${linkTerm} ${linkId}: ${source} → ${label} → ${target}`,
           exact: true,
         }));
       // A horizontal SVG path has a zero-height box even when it is drawn.
@@ -1513,17 +1527,36 @@ try {
       assert.ok(geometry.distance < 3, `arrow must end at ${target}: ${JSON.stringify(geometry)}`);
     };
     await assertDirection(sbLinkId, "合成A変更", "合成リンク", "合成B");
-    assert.equal(await sbLink.locator(".link-connector-label").innerText(), "合成リンク");
-    await sbLink.locator(".link-connector-label").dblclick();
+    const sbLabel = sbLink.getByRole("button", { name: /^リンク 合成リンクの中央/ });
+    assert.equal(await sbLabel.innerText(), "合成リンク");
+    const sbDrawer = activeTutorialPanel.getByRole("complementary", { name: "マップ編集", exact: true });
+    const closeSbDrawer = sbDrawer.getByRole("button", { name: "編集を閉じる", exact: true });
+    await activeTutorialPanel.locator(".concept-node").first().press("Enter");
+    await sbDrawer.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
+    const conceptDrawerLayout = await readPracticeDrawerLayout(sbDrawer);
+    await closeSbDrawer.click();
+    const sbSavedPosition = await sbLink.getAttribute("style");
+    await sbLabel.click();
+    await sbDrawer.getByRole("heading", { name: "リンクを編集", exact: true }).waitFor();
+    assert.deepEqual(await readPracticeDrawerLayout(sbDrawer), conceptDrawerLayout);
+    await sbDrawer.getByRole("button", { name: "リンクを削除", exact: true }).waitFor();
+    assert.equal(await sbDrawer.getByRole("button", { name: "接続を編集", exact: true }).count(), 0);
+    await closeSbDrawer.click();
+    await sbDrawer.waitFor({ state: "detached" });
+    await sbLabel.click();
+    await sbDrawer.getByRole("button", { name: "接続を解除", exact: true }).click();
     const sbReconnect = activeTutorialPanel.locator(`.link-connector.is-reconnecting[data-connector-id="${sbLinkId}"]`);
     await sbReconnect.waitFor({ state: "visible" });
-    assert.equal(await sbReconnect.locator(".link-connector-label").innerText(), "合成リンク", "double-click preserves the SB link label");
+    assert.equal(await sbReconnect.getAttribute("style"), sbSavedPosition, "disconnect keeps the position of the selected link");
+    assert.equal(await sbReconnect.locator(".link-connector-label").innerText(), "合成リンク", "disconnect preserves the SB link label");
     assert.equal(await sbReconnect.locator(".connection-handle-guide:visible").count(), 0, "disconnected SB endpoint guides are hidden while round handles remain available");
     assert.equal(await activeTutorialPanel.getByText(/端[AB]/).filter({ visible: true }).count(), 0, "endpoint names are not shown during reconnection");
     assert.equal(await sbReconnect.locator(".link-connector-handle").count(), 2, "both SB endpoint handles remain available");
-    assert.equal(await activeTutorialPanel.locator(".map-editor-drawer").count(), 0, "double-click does not leave the label editor open");
-    assert.equal(await sbReconnect.locator(".link-connector-handle.is-source.is-connected").count(), 0, "double-click disconnects the SB link source");
-    assert.equal(await sbReconnect.locator(".link-connector-handle.is-target.is-connected").count(), 0, "double-click disconnects the SB link target");
+    await sbDrawer.waitFor({ state: "detached" });
+    assert.equal(await sbReconnect.locator(".link-connector-handle.is-connected").count(), 0, "the button disconnects both ends");
+    assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "5 / 6 件達成");
+    await sbReconnect.locator(".link-connector-label").dblclick();
+    assert.equal(await sbReconnect.locator(".link-connector-handle.is-connected").count(), 0, "double-clicking an unconnected link leaves both ends disconnected");
     const sbLabelBounds = await sbReconnect.locator(".link-connector-label").boundingBox();
     assert.ok(sbLabelBounds);
     const sbPositionBeforeMove = await sbReconnect.getAttribute("style");
@@ -1548,6 +1581,14 @@ try {
     const sbRestoredLink = activeTutorialPanel.locator(`.link-connector:not(.is-temporary):not(.is-reconnecting)[data-connector-id="${sbLinkId}"]`);
     await sbRestoredLink.waitFor({ state: "visible" });
     assert.equal(await sbRestoredLink.locator(".link-connector-label").innerText(), "合成リンク", "reconnecting preserves the original SB link and label");
+    await assertDirection(sbLinkId, "合成B", "合成リンク", "合成A変更");
+    const sbMovedPosition = await sbRestoredLink.getAttribute("style");
+    await sbRestoredLink.locator(".link-connector-label").dblclick();
+    await sbReconnect.waitFor();
+    assert.equal(await sbReconnect.getAttribute("style"), sbMovedPosition);
+    assert.equal(await sbReconnect.locator(".link-connector-handle.is-connected").count(), 0, "double-click also disconnects a saved link");
+    await sbReconnect.getByRole("button", { name: "合成リンクの接続編集を取消", exact: true }).click();
+    await sbRestoredLink.waitFor();
     await assertDirection(sbLinkId, "合成B", "合成リンク", "合成A変更");
     await tutorialPage.getByRole("button", { name: "＋ 概念", exact: true }).click();
     await tutorialPage.getByLabel("概念名").fill("片端確認");
@@ -1598,6 +1639,7 @@ try {
       const resumedSbLink = activeTutorialPanel.locator(`.link-connector:not(.is-temporary):not(.is-reconnecting)[data-connector-id="${sbLinkId}"]`);
       await resumedSbLink.waitFor({ state: "visible" });
       assert.equal(await resumedSbLink.locator(".link-connector-label").innerText(), "合成リンク", "same-tab practice resume restores the saved link ID and label");
+      assert.equal(await resumedSbLink.getAttribute("style"), sbLinkPosition);
       await assertDirection(sbLinkId, "片端確認", "合成リンク", "合成B");
       await tutorialPage.getByRole("button", { name: "Kit-Buildの練習", exact: true }).click();
       practiceRequestIndex = tutorialApiRequests.length;
@@ -1608,7 +1650,6 @@ try {
       await tutorialPage.getByRole("button", { name: "次へ：Kit-Buildの練習", exact: true }).click();
     }
     await tutorialPage.getByRole("heading", { name: "Kit-Buildの練習" }).waitFor();
-    activePractice = "KB";
     await activeTutorialPanel.getByRole("region", { name: "キット一覧" }).getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
     await activeTutorialPanel.getByRole("region", { name: "キットの一致確認" }).waitFor();
     assert.equal(
@@ -2383,8 +2424,7 @@ try {
     assert.ok(await photosynthesisPart.isEnabled());
     const copiedNodes = activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-sb-"]');
     assert.deepEqual(await readNodes(copiedNodes), sbSnapshot, "initial integration copies SB labels and placement");
-    activePractice = "INTEGRATION";
-    await assertDirection("practice-integration-link-0", "片端確認", "合成リンク", "合成B");
+    await assertDirection("practice-integration-link-0", "片端確認", "合成リンク", "合成B", "Link");
     assert.equal(await activeTutorialPanel.locator('.link-connector[data-connector-id="practice-integration-link-0"]').getAttribute("style"),
       sbLinkPosition, "initial integration copies the SB link label position");
     // Edit the copied link and add a temporary concept and link through the shared editor.
@@ -4105,12 +4145,53 @@ try {
   await mobilePage.getByRole("button", { name: "概念を追加" }).click();
   assert.equal(await mobilePage.locator(".tutorial-practice-panel:not([hidden]) .concept-node").count(), 1);
   await assertNoHorizontalOverflow(mobilePage, "mobile practice after concept creation", 390);
+  await mobileSbPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
+  await mobileSbPanel.getByLabel("概念名").fill("390pxの接続先");
+  await mobileSbPanel.getByRole("button", { name: "概念を追加" }).click();
+  const mobileNodes = mobileSbPanel.locator(".concept-node");
+  await mobileSbPanel.getByRole("button", { name: "全体表示", exact: true }).click();
   await mobileSbPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
   await mobileSbPanel.getByLabel("リンクラベル").fill("390px合成リンク");
   await mobileSbPanel.getByRole("button", { name: "接続を開始" }).click();
   const mobileSbEnd = mobileSbPanel.locator(".link-connector.is-temporary .link-connector-handle.is-source");
-  await dragSbLinkEnd(mobileSbPanel, mobileSbEnd, mobileSbPanel.locator(".concept-node"), true);
+  await dragSbLinkEnd(mobileSbPanel, mobileSbEnd, mobileNodes.first(), true);
   assert.ok(await mobileSbEnd.evaluate((element) => element.classList.contains("is-connected")));
+  await dragSbLinkEnd(mobileSbPanel, mobileSbPanel.locator(".is-temporary .is-target"), mobileNodes.nth(1), true);
+  const mobileSbLink = mobileSbPanel.locator(".link-connector:not(.is-temporary)");
+  const mobileSbLabel = mobileSbLink.getByRole("button", { name: /^リンク 390px合成リンクの中央/ });
+  await mobileSbLabel.waitFor();
+  const mobileLinkId = await mobileSbLink.getAttribute("data-connector-id");
+  assert.ok(mobileLinkId);
+  const mobileDrawer = mobileSbPanel.getByRole("complementary", { name: "マップ編集", exact: true });
+  const closeMobileDrawer = mobileDrawer.getByRole("button", { name: "編集を閉じる", exact: true });
+  await mobileNodes.first().press("Enter");
+  await mobileDrawer.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
+  const mobileConceptLayout = await readPracticeDrawerLayout(mobileDrawer);
+  await closeMobileDrawer.press("Enter");
+  await mobileDrawer.waitFor({ state: "detached" });
+  await mobileSbLabel.press("Enter");
+  await mobileDrawer.getByRole("heading", { name: "リンクを編集", exact: true }).waitFor();
+  assert.deepEqual(await readPracticeDrawerLayout(mobileDrawer), mobileConceptLayout);
+  await assertNoHorizontalOverflow(mobilePage, "390px SB link editor", 390);
+  await closeMobileDrawer.press("Enter");
+  await mobileDrawer.waitFor({ state: "detached" });
+  await mobileSbLabel.press("Space");
+  await closeMobileDrawer.waitFor();
+  for (let tab = 0; tab < 12 && !await closeMobileDrawer.evaluate((element) => element === document.activeElement); tab++) {
+    await mobilePage.keyboard.press("Tab");
+  }
+  assert.ok(await closeMobileDrawer.evaluate((element) => element === document.activeElement));
+  await mobilePage.keyboard.press("Tab");
+  assert.ok(await mobileDrawer.getByLabel("リンクラベル").evaluate((element) => element === document.activeElement));
+  await mobilePage.keyboard.press("Tab");
+  const mobileDisconnect = mobileDrawer.getByRole("button", { name: "接続を解除", exact: true });
+  assert.ok(await mobileDisconnect.evaluate((element) =>
+    element.matches(":focus-visible") && getComputedStyle(element).outlineStyle !== "none"));
+  await mobilePage.keyboard.press("Enter");
+  await mobileDrawer.waitFor({ state: "detached" });
+  const mobileReconnect = mobileSbPanel.locator(`.is-reconnecting[data-connector-id="${mobileLinkId}"]`);
+  await mobileReconnect.waitFor();
+  assert.equal(await mobileReconnect.locator(".link-connector-handle.is-connected").count(), 0);
   const mobilePracticeRequests = mobileApiRequests.slice(beforeMobilePractice);
   assert.deepEqual(
     mobilePracticeRequests.filter((request) => request.method !== "GET"),

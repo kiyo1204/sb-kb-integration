@@ -526,9 +526,7 @@ function SbPracticeCanvas({
           </div>
         )}
 
-        <div
-          className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${drawer.kind === "edit-link" ? " is-sb-link-selection" : ""}`}
-        >
+        <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               mapId={mapId}
@@ -600,6 +598,7 @@ function SbPracticeCanvas({
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
               learnerConnectionGestures
+              participantJapaneseCopy
               selectedMapConceptId={activeConcept?.id}
               fitRef={canvasTools}
               practiceReconnectionDraft={reconnectionDraft}
@@ -625,6 +624,7 @@ function SbPracticeCanvas({
               addConcept={addConcept}
               startLinkCreation={startLinkCreation}
               editConnection={() => { if (activeLink) canvasTools.current?.editConnection?.(activeLink); }}
+              connectionAction="disconnect"
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
             />
