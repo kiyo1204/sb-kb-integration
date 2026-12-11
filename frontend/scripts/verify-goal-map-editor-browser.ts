@@ -453,6 +453,56 @@ try {
   assert.equal((await replay.json()).error, "goal_map_changed");
   assert.equal((await readMap(copyId)).links[0].sourceConceptId, copied.links[0].targetConceptId);
   assert.deepEqual(await readMap(importedId), importedBefore);
+
+  await page.goto(list);
+  const deletableTitle = "合成 削除取消 " + randomUUID();
+  const conflictTitle = "合成 削除競合 " + randomUUID();
+  async function createUnusedCopy(title: string) {
+    const response = await fetch(new URL("/api/research/goal-maps/" + importedId + "/copy", api), {
+      method: "POST", headers, body: JSON.stringify({ title }),
+    });
+    assert.equal(response.status, 201);
+    return (await response.json() as { id: string }).id;
+  }
+  const deletableId = await createUnusedCopy(deletableTitle);
+  const conflictId = await createUnusedCopy(conflictTitle);
+  await page.getByRole("button", { name: "再読み込み", exact: true }).click();
+  const deletions: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "DELETE" && new URL(request.url()).pathname.startsWith("/api/research/goal-maps/"))
+      deletions.push(new URL(request.url()).pathname);
+  });
+  const deletionDialog = page.getByRole("dialog", { name: "ゴールマップの下書きを削除" });
+  await mapRow(deletableTitle).getByRole("button", { name: "下書きを削除", exact: true }).click();
+  await deletionDialog.getByText(deletableTitle, { exact: true }).waitFor();
+  await deletionDialog.getByText(deletableId, { exact: true }).waitFor();
+  await deletionDialog.getByText("概念 2 件、リンク 1 件", { exact: true }).waitFor();
+  await deletionDialog.getByText("削除すると元に戻せません。", { exact: true }).waitFor();
+  await deletionDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await deletionDialog.waitFor({ state: "detached" });
+  assert.deepEqual(deletions, []);
+  await mapRow(deletableTitle).waitFor();
+  await mapRow(deletableTitle).getByRole("button", { name: "下書きを削除", exact: true }).click();
+  await deletionDialog.getByRole("button", { name: "この下書きを削除", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: /^ゴールマップの下書きを削除しました。$/ }).waitFor();
+  await mapRow(deletableTitle).waitFor({ state: "detached" });
+  assert.deepEqual(deletions, ["/api/research/goal-maps/" + deletableId]);
+
+  await mapRow(conflictTitle).getByRole("button", { name: "下書きを削除", exact: true }).click();
+  await deletionDialog.getByText(conflictId, { exact: true }).waitFor();
+  const conflictMap = await readMap(conflictId);
+  const edit = await fetch(new URL("/api/concepts/" + conflictMap.concepts[0].id + "/label", api), {
+    method: "PATCH", headers, body: JSON.stringify({ label: "削除確認後の編集" }),
+  });
+  assert.equal(edit.status, 200);
+  await deletionDialog.getByRole("button", { name: "この下書きを削除", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "一覧を再読み込み" }).waitFor();
+  await page.getByRole("button", { name: "再読み込み", exact: true }).click();
+  await mapRow(conflictTitle).getByRole("link", { name: /編集する/ }).click();
+  await concept("削除確認後の編集").waitFor();
+  assert.deepEqual(await readMap(importedId), importedBefore);
+  console.log("Unused goal draft browser: details, cancel, delete, concurrent edit refused and reload PASS");
+
   console.log("Goal map Scratch-Build: PASS (immediate import, draft import, copy, stale and repeated registration, isolated PostgreSQL)");
 } finally {
   await browser?.close();

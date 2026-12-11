@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, uiText } from "./auth-client";
 
 type GoalMap = {
@@ -11,6 +11,57 @@ type GoalMap = {
   kitDefinitionName: string | null;
 };
 
+type DeletionPreview = {
+  id: string;
+  title: string;
+  conceptCount: number;
+  linkCount: number;
+  signature: string;
+};
+
+function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete }: {
+  preview: DeletionPreview;
+  busy: boolean;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="participant-code-dialog"
+      aria-labelledby="goal-map-delete-title"
+      aria-describedby="goal-map-delete-warning"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+    >
+      <h2 id="goal-map-delete-title">ゴールマップの下書きを削除</h2>
+      <dl>
+        <dt>対象名</dt>
+        <dd>{preview.title}</dd>
+        <dt>マップID</dt>
+        <dd><code>{preview.id}</code></dd>
+        <dt>削除される内容</dt>
+        <dd>概念 {preview.conceptCount} 件、リンク {preview.linkCount} 件</dd>
+      </dl>
+      <p id="goal-map-delete-warning">削除すると元に戻せません。</p>
+      <div className="goal-map-create-control">
+        <button type="button" className="home-refresh-button" autoFocus disabled={busy} onClick={onCancel}>キャンセル</button>
+        <button type="button" className="home-primary-button" disabled={busy} onClick={onDelete}>
+          {busy ? "削除中…" : "この下書きを削除"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 export default function Stage1GoalMapsPage() {
   const [goalMaps, setGoalMaps] = useState<GoalMap[]>([]);
   const [title, setTitle] = useState("");
@@ -19,6 +70,8 @@ export default function Stage1GoalMapsPage() {
   const [transferBusy, setTransferBusy] = useState(false);
   const [copySourceId, setCopySourceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deletion, setDeletion] = useState<DeletionPreview | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadGoalMaps = useCallback(async () => {
     const response = await apiFetch("/api/research/goal-maps");
@@ -176,6 +229,51 @@ export default function Stage1GoalMapsPage() {
     }
   }
 
+  async function previewDeletion(mapId: string) {
+    if (transferBusy) return;
+    setTransferBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await apiFetch("/api/research/goal-maps/" + encodeURIComponent(mapId) + "/deletion-preview", {
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => null)) as (DeletionPreview & { message?: string }) | null;
+      if (!response.ok || payload?.id !== mapId) {
+        throw new Error(payload?.message ?? "削除する下書きを確認できませんでした。");
+      }
+      setDeletion(payload);
+    } catch (problem) {
+      setError(problem instanceof Error ? uiText(problem.message) : "削除する下書きを確認できませんでした。");
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
+  async function confirmDeletion() {
+    if (!deletion || transferBusy) return;
+    setTransferBusy(true);
+    setError(null);
+    try {
+      const response = await apiFetch("/api/research/goal-maps/" + encodeURIComponent(deletion.id), {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmed: true, signature: deletion.signature }),
+      });
+      if (response.status !== 204) {
+        const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(payload?.message ?? "削除の状態を確認できませんでした。一覧を再読み込みしてください。");
+      }
+      setGoalMaps((maps) => maps.filter(({ id }) => id !== deletion.id));
+      setNotice("ゴールマップの下書きを削除しました。");
+    } catch (problem) {
+      setError(problem instanceof Error ? uiText(problem.message) : "削除の状態を確認できませんでした。一覧を再読み込みしてください。");
+    } finally {
+      setDeletion(null);
+      setTransferBusy(false);
+    }
+  }
+
   async function exportGoalMap(mapId: string) {
     if (transferBusy) return;
     setTransferBusy(true);
@@ -273,6 +371,9 @@ export default function Stage1GoalMapsPage() {
         </form>
       </section>
 
+      {notice && <p role="status">{notice}</p>}
+      {deletion && <DeleteGoalMapDialog preview={deletion} busy={transferBusy}
+        onCancel={() => setDeletion(null)} onDelete={() => void confirmDeletion()} />}
       {error && (
         <p className="goal-map-error" role="alert">
           {error}
@@ -327,6 +428,12 @@ export default function Stage1GoalMapsPage() {
                 <button type="button" className="home-refresh-button" disabled={transferBusy} onClick={() => void exportGoalMap(map.id)}>
                   JSONを書き出す
                 </button>
+                {!map.kitDefinitionId && (
+                  <button type="button" className="home-refresh-button" disabled={transferBusy}
+                    onClick={() => void previewDeletion(map.id)}>
+                    下書きを削除
+                  </button>
+                )}
                 {map.kitDefinitionId && (copySourceId === map.id ? (
                   <form className="goal-map-create-form" onSubmit={(event) => void copyGoalMap(event, map.id)}>
                     <label htmlFor={`copy-title-${map.id}`}>コピーのゴールマップ名</label>
