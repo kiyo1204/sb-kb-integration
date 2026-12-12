@@ -1,10 +1,11 @@
 import { useId, type FormEvent } from "react";
+import ConceptNameField from "./ConceptNameField";
 import type { PracticeConcept, PracticeLink } from "./practice-progress";
 
 export default function PracticeEditorDrawer({
   drawer, close, conceptLabel, setConceptLabel, linkLabel, setLinkLabel, editLabel, setEditLabel,
   activeConcept, activeLink, links, addConcept, startLinkCreation, editConnection,
-  connectionAction = "edit", saveSelection, deleteSelection,
+  connectionAction = "edit", saveSelection, deleteSelection, duplicateNameConcepts,
 }: {
   drawer: { kind: "add-concept" | "add-link" | "edit-concept" | "edit-link" };
   close: () => void;
@@ -15,6 +16,7 @@ export default function PracticeEditorDrawer({
   editLabel: string;
   setEditLabel: (value: string) => void;
   activeConcept: PracticeConcept | undefined;
+  duplicateNameConcepts?: readonly PracticeConcept[];
   activeLink: PracticeLink | undefined;
   links: PracticeLink[];
   addConcept: (event: FormEvent) => void;
@@ -48,14 +50,12 @@ export default function PracticeEditorDrawer({
       {drawer.kind === "add-concept" && (
         <form className="map-editor-drawer-form" onSubmit={addConcept}>
           <label htmlFor={fieldId}>概念名</label>
-          <input
+          <ConceptNameField
             id={fieldId}
-            type="text"
-            autoComplete="off"
             autoFocus
             value={conceptLabel}
+            concepts={duplicateNameConcepts}
             onChange={(event) => setConceptLabel(event.target.value)}
-            required
           />
           <div className="map-editor-drawer-actions">
             <button type="button" className="is-secondary" onClick={close}>
@@ -103,13 +103,13 @@ export default function PracticeEditorDrawer({
                 {links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。
               </p>
               <label htmlFor={fieldId}>概念名</label>
-              <input
+              <ConceptNameField
+                key={activeConcept.id}
                 id={fieldId}
-                type="text"
-                autoComplete="off"
                 value={editLabel}
+                concepts={duplicateNameConcepts}
+                editedConcept={activeConcept}
                 onChange={(event) => setEditLabel(event.target.value)}
-                required
               />
             </>
           ) : activeLink ? (

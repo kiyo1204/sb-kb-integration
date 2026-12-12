@@ -1,5 +1,6 @@
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
+import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -42,7 +43,7 @@ const stages = (["lesson", "prior", "kb", "integration"] as const).map(
 const vite = await createServer({ server: { host: "127.0.0.1", port: 0 } });
 await vite.listen();
 let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
-const directory = join(tmpdir(), "sbkb-learner-layout-20261114");
+const directory = process.env.SBKB_BROWSER_SCREENSHOTS ?? join(tmpdir(), "sbkb-learner-layout-20261114");
 const captureSuffix = process.env.LEARNER_LAYOUT_CAPTURE_SUFFIX ?? "after";
 
 try {
@@ -297,6 +298,18 @@ try {
           screen === "prior" || screen === "kb" ? 0 : 1,
           "Scratch-Build and Kit-Build hide the redundant operation paragraph; integration retains guidance",
         );
+      }
+      if (screen === "prior" || screen === "integration") {
+        const drawer = page.locator(".map-editor-drawer");
+        await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+        if (screen === "prior") {
+          await verifyDuplicateConceptWarning(drawer, "合成概念A", "概念を追加", directory, "sb-main-duplicate");
+        } else {
+          await drawer.getByLabel("概念名", { exact: true }).fill("合成概念A");
+          assert.equal(await drawer.getByText(duplicateConceptWarning, { exact: true }).count(), 0);
+        }
+        await drawer.getByRole("button", { name: "キャンセル", exact: true }).press("Enter");
+        await drawer.waitFor({ state: "hidden" });
       }
       if (screen === "integration") {
         const materials = page.getByRole("region", { name: "統合に使う資料" });

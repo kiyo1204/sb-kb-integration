@@ -1,6 +1,7 @@
 // Synthetic display fixtures only. No database, credentials or real participant data.
 import assert from "node:assert/strict";
 import { verifyKitDrawerDrop } from "./kit-drawer-drop-check";
+import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { requestDigest } from "../src/client-identity";
 import type { IntegrationPracticeProgress } from "../src/practice-progress";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -787,7 +788,7 @@ async function dragSbLinkEnd(panel: Locator, handle: Locator, node: Locator, mob
   }
 }
 
-const directory = join(tmpdir(), `sbkb-kb-practice-${Date.now()}-${process.pid}`);
+const directory = process.env.SBKB_BROWSER_SCREENSHOTS ?? join(tmpdir(), `sbkb-kb-practice-${Date.now()}-${process.pid}`);
 const viteCacheDir = join(process.cwd(), `.kb-practice-vite-cache-${Date.now()}-${process.pid}`);
 await mkdir(directory, { recursive: true });
 const vite = await createServer({
@@ -1604,6 +1605,9 @@ try {
     const sbTaskCount = activeTutorialPanel.locator('.tutorial-task-progress [role="status"]');
     assert.equal(await sbTaskCount.innerText(), "6 / 6 件達成");
     await activeTutorialPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
+    if (!inlineP02) {
+      await verifyDuplicateConceptWarning(sbDrawer, "合成B", "概念を追加", directory, "sb-practice-duplicate");
+    }
     await activeTutorialPanel.getByLabel("概念名").fill("削除する概念");
     await activeTutorialPanel.getByRole("button", { name: "概念を追加", exact: true }).click();
     await activeTutorialPanel.getByRole("heading", { name: "削除する概念", exact: true }).click();
@@ -1620,15 +1624,28 @@ try {
     const sbLinkPosition = await activeTutorialPanel.locator(`.link-connector[data-connector-id="${sbLinkId}"]`).getAttribute("style");
     if (inlineP02) {
       const priorKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:PRIOR`;
+      const sourceId = await sbThird.getAttribute("data-concept-id");
+      const targetId = await sbNodes.nth(1).getAttribute("data-concept-id");
+      assert.ok(sourceId && targetId);
+      const conceptById = (id: string) => activeTutorialPanel.locator(`[data-concept-id="${id}"]`);
+      const ids = await sbNodes.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-concept-id")));
+      await activeTutorialPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
+      await verifyDuplicateConceptWarning(sbDrawer, "合成B", "概念を追加", directory, "sb-practice-duplicate");
+      await sbDrawer.getByRole("button", { name: "概念を追加", exact: true }).press("Enter");
+      await sbDrawer.waitFor({ state: "hidden" });
+      const addedId = await sbNodes.evaluateAll((nodes, before) =>
+        nodes.map((node) => node.getAttribute("data-concept-id")).find((id) => !before.includes(id)), ids);
+      assert.ok(addedId);
+      await conceptById(sourceId).press("Enter");
+      await verifyDuplicateConceptWarning(sbDrawer, "合成B", "保存");
+      await sbDrawer.getByRole("button", { name: "保存", exact: true }).press("Enter");
+      await sbDrawer.waitFor({ state: "hidden" });
       const savedDirection = await tutorialPage.evaluate(({ key, id }) => {
         const value = JSON.parse(sessionStorage.getItem(key) ?? "null")?.value;
         const link = value?.links.find((candidate: { id: string }) => candidate.id === id);
         return [link?.sourceConceptId, link?.targetConceptId];
       }, { key: priorKey, id: sbLinkId });
-      assert.deepEqual(savedDirection, [
-        await sbThird.getAttribute("data-concept-id"),
-        await activeTutorialPanel.locator(".concept-node").nth(1).getAttribute("data-concept-id"),
-      ]);
+      assert.deepEqual(savedDirection, [sourceId, targetId]);
       await tutorialPage.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
       await tutorialPage.getByRole("heading", { name: "活動の案内" }).waitFor();
       await tutorialPage.reload();
@@ -1640,7 +1657,21 @@ try {
       await resumedSbLink.waitFor({ state: "visible" });
       assert.equal(await resumedSbLink.locator(".link-connector-label").innerText(), "合成リンク", "same-tab practice resume restores the saved link ID and label");
       assert.equal(await resumedSbLink.getAttribute("style"), sbLinkPosition);
+      assert.equal(await activeTutorialPanel.getByText(duplicateConceptWarning, { exact: true }).count(), 0);
+      for (const id of [sourceId, targetId, addedId]) {
+        assert.equal(await conceptById(id).locator("h3").innerText(), "合成B", "resume preserves each duplicate concept ID");
+      }
+      await conceptById(sourceId).press("Enter");
+      const reopenedName = sbDrawer.getByLabel("概念名", { exact: true });
+      await reopenedName.fill(" 合成B　");
+      assert.equal(await sbDrawer.getByText(duplicateConceptWarning, { exact: true }).count(), 0, "unchanged name with whitespace stays quiet even with duplicates");
+      await reopenedName.fill("片端確認");
+      await sbDrawer.getByRole("button", { name: "保存", exact: true }).click();
+      await conceptById(addedId).press("Enter");
+      await sbDrawer.getByRole("button", { name: "削除", exact: true }).click();
+      assert.deepEqual(await readNodes(sbNodes), sbSnapshot);
       await assertDirection(sbLinkId, "片端確認", "合成リンク", "合成B");
+      console.log(`SB practice duplicate warning: keyboard, composition events, stable IDs and link after resume PASS (${width}px)`);
       await tutorialPage.getByRole("button", { name: "Kit-Buildの練習", exact: true }).click();
       practiceRequestIndex = tutorialApiRequests.length;
       tutorialClaimsBeforePractice = tutorialClaimSecrets.length;

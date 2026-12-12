@@ -1,6 +1,7 @@
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
 import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
+import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -32,6 +33,21 @@ const deliveryRouteTasks = new Set<Promise<void>>();
 const practiceTrace: { case: string; phase: string; kind: string }[] = [];
 const practiceGates = new Set<() => void>();
 const practiceRouteTasks = new Set<Promise<void>>();
+
+async function exposedConceptPoint(target: import("playwright").Locator) {
+  return target.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    for (const y of [0.5, 0.25, 0.75]) {
+      for (const x of [0.5, 0.25, 0.75]) {
+        const offset = { x: rect.width * x, y: rect.height * y };
+        const point = { x: rect.left + offset.x, y: rect.top + offset.y };
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (hit && node.contains(hit)) return { offset, point };
+      }
+    }
+    throw new Error(`No exposed drop point on concept ${node.getAttribute("data-concept-id")}`);
+  });
+}
 async function assertReferenceMapFits(region: import("playwright").Locator, label: string) {
   await region.getByText("100%", { exact: true }).waitFor();
   const bounds = await region.evaluate(async (section) => {
@@ -924,7 +940,7 @@ learnerFlow: try {
       body: JSON.stringify({ positionX: 1250, positionY: 720 }),
     });
     if (!moved.ok) throw new Error("scroll fixture position unavailable");
-    return { mapId, seedId: seed.id };
+    return { mapId, seedId: seed.id, seedLabel: seed.label as string };
   }, sid);
   // Hold only genuine observation transport; Map PATCHes still use the API.
   let releaseGate!: () => void;
@@ -1131,6 +1147,72 @@ learnerFlow: try {
   await page
     .getByRole("button", { name: "編集欄を閉じる", exact: true })
     .click();
+  const duplicateName = "TEST ONLY duplicate SB concept";
+  const sbDrawer = page.locator(".map-editor-drawer");
+  const sbNameInput = sbDrawer.getByLabel("概念名", { exact: true });
+  const sbMapPath = `/api/maps/${scrollSeed.mapId}`;
+  async function addSbConcept(label: string, duplicate: boolean) {
+    await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+    if (duplicate) {
+      await verifyDuplicateConceptWarning(sbDrawer, label, "概念を追加");
+    } else {
+      await sbNameInput.fill(label);
+    }
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `${sbMapPath}/concepts`),
+      sbDrawer.getByRole("button", { name: "概念を追加", exact: true }).press("Enter"),
+    ]);
+    assert.equal(response.status(), 201);
+    await sbDrawer.waitFor({ state: "hidden" });
+    return await response.json() as { id: string; positionX: number; positionY: number };
+  }
+  const firstDuplicate = await addSbConcept(duplicateName, false);
+  const firstDuplicateId = firstDuplicate.id;
+  const { id: secondDuplicateId } = await addSbConcept(duplicateName, true);
+  assert.notEqual(firstDuplicateId, secondDuplicateId);
+  const duplicateLinkId = await page.evaluate(async ({ path, sourceConceptId, targetConceptId }) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(`${path}/links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceConceptId, targetConceptId, label: "TEST ONLY duplicate endpoints", clientTimestamp: new Date().toISOString() }),
+    });
+    if (response.status !== 201) throw new Error(`SB test link creation failed: ${response.status}`);
+    return (await response.json()).id as string;
+  }, { path: sbMapPath, sourceConceptId: firstDuplicateId, targetConceptId: secondDuplicateId });
+  await reopenCurrentMap();
+  const duplicateNode = (id: string) => page.locator(`.concept-node[data-concept-id="${id}"]`);
+  for (const id of [firstDuplicateId, secondDuplicateId]) {
+    assert.equal(await duplicateNode(id).locator("h3").innerText(), duplicateName);
+  }
+  await page.locator(`.link-connector[data-connector-id="${duplicateLinkId}"]`).waitFor();
+  assert.equal(await page.getByText(duplicateConceptWarning, { exact: true }).count(), 0);
+  await duplicateNode(secondDuplicateId).press("Enter");
+  await sbNameInput.fill(` ${duplicateName}\u3000`);
+  assert.equal(await sbDrawer.getByText(duplicateConceptWarning, { exact: true }).count(), 0);
+  await sbNameInput.fill("TEST ONLY separate SB name");
+  await sbDrawer.getByRole("button", { name: "保存", exact: true }).press("Enter");
+  await sbDrawer.waitFor({ state: "hidden" });
+  await duplicateNode(secondDuplicateId).press("Enter");
+  await verifyDuplicateConceptWarning(sbDrawer, duplicateName, "保存");
+  await sbDrawer.getByRole("button", { name: "保存", exact: true }).press("Enter");
+  await sbDrawer.waitFor({ state: "hidden" });
+  const savedDuplicates = await page.evaluate(async ({ path, name, linkId }) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(path);
+    if (!response.ok) throw new Error("SB duplicate map read failed");
+    const map = await response.json();
+    const link = map.links.find((candidate: { id: string }) => candidate.id === linkId);
+    return {
+      ids: map.concepts.filter((concept: { label: string }) => concept.label === name)
+        .map((concept: { id: string }) => concept.id).sort(),
+      endpoints: [link?.sourceConceptId, link?.targetConceptId],
+    };
+  }, { path: sbMapPath, name: duplicateName, linkId: duplicateLinkId });
+  assert.deepEqual(savedDuplicates, {
+    ids: [firstDuplicateId, secondDuplicateId].sort(),
+    endpoints: [firstDuplicateId, secondDuplicateId],
+  });
   await page.context().setOffline(true);
   await page
     .getByText("オフライン：保存・提出はできません。", { exact: false })
@@ -1146,8 +1228,13 @@ learnerFlow: try {
       .isDisabled(),
   );
   await page.context().setOffline(false);
-  await page.getByRole("button", { name: "最終提出", exact: true }).click();
+  const [sbSubmit] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `${sbMapPath}/submit`),
+    page.getByRole("button", { name: "最終提出", exact: true }).click(),
+  ]);
+  assert.equal(sbSubmit.status(), 200);
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
+  console.log("SB duplicate warning: saved, reopened, edited and submitted with same IDs and link PASS");
   const skipInput = page.getByRole("textbox", { name: "リハーサル操作コード", exact: true });
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
     await page.getByRole("button", { name: "開始する", exact: true }).click();
@@ -1503,18 +1590,8 @@ learnerFlow: try {
     const target = nodeFor(conceptId);
     await handle.scrollIntoViewIfNeeded();
     await target.scrollIntoViewIfNeeded();
-    // The floating connector can overlap a corner of the destination node.
-    const targetPosition = await target.evaluate((node) => {
-      const rect = node.getBoundingClientRect();
-      for (const y of [0.5, 0.25, 0.75]) {
-        for (const x of [0.5, 0.25, 0.75]) {
-          const hit = document.elementFromPoint(rect.left + rect.width * x, rect.top + rect.height * y);
-          if (hit && node.contains(hit)) return { x: rect.width * x, y: rect.height * y };
-        }
-      }
-      throw new Error("No exposed drop point on the KB concept");
-    });
-    await handle.dragTo(target, { targetPosition });
+    const { offset } = await exposedConceptPoint(target);
+    await handle.dragTo(target, { targetPosition: offset });
   };
   const zoomKBTo80 = async () => {
     assert.equal(page.viewportSize()?.width, 1366);
@@ -1805,7 +1882,9 @@ learnerFlow: try {
     "production reference materials start at the third of five sizes");
   await sbReference.locator(".concept-node").first().waitFor();
   await kbReference.locator(".concept-node").first().waitFor();
-  const submittedSbLabels = await sbReference.locator(".concept-node h3").allTextContents();
+  for (const id of [firstDuplicateId, secondDuplicateId]) {
+    assert.equal(await sbReference.locator(`.concept-node[data-concept-id="${id}"] h3`).innerText(), duplicateName);
+  }
   await assertReferenceMapFits(sbReference, "production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
   await materialsSize.press("End");
@@ -1851,21 +1930,34 @@ learnerFlow: try {
   await kbReference.locator(".concept-node").first().waitFor();
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await page.locator(".kit-palette").waitFor();
-  const integrationEditor = page.locator(".is-map-editor-canvas .concept-canvas");
+  const integrationCanvasSection = page.locator(".map-editor-page.is-integration .is-map-editor-canvas");
+  const integrationEditor = integrationCanvasSection.locator(".concept-canvas");
   const integrationMapId = new URL(page.url()).pathname.split("/").at(-1);
   const initialForMerge = await page.evaluate(async (mapId) => {
     const { apiFetch } = await import("/src/auth-client.ts");
     const response = await apiFetch(`/api/maps/${mapId}`);
     if (!response.ok) throw new Error("Cannot read synthetic integration map");
     return response.json() as Promise<{
-      concepts: { id: string; label: string; isSeed?: boolean }[];
+      concepts: { id: string; label: string; positionX: number; positionY: number; isSeed?: boolean }[];
       kitConcepts: { kitConceptItemId: string; label: string; imported: boolean }[];
+      kitLinks: { kitLinkItemId: string; label: string; used: boolean }[];
     }>;
   }, integrationMapId);
   const kitConcept = initialForMerge.kitConcepts.find((item) => !item.imported &&
     !initialForMerge.concepts.some((concept) => concept.label === item.label));
-  const sbConcept = initialForMerge.concepts.find((concept) => !concept.isSeed && submittedSbLabels.includes(concept.label));
-  assert.ok(kitConcept && sbConcept, "synthetic fixture needs an unused Kit part and an editable SB clone");
+  // The learner map API exposes the clone's label and position, but does not expose its source ID.
+  const seedClones = initialForMerge.concepts.filter((concept) =>
+    concept.label === scrollSeed.seedLabel &&
+    concept.positionX === reloadedPosition.positionX && concept.positionY === reloadedPosition.positionY);
+  assert.equal(seedClones.length, 1, "the editor has one clone of the submitted SB seed at its saved position");
+  const [seedClone] = seedClones;
+  const duplicateClones = initialForMerge.concepts.filter((concept) =>
+    concept.label === duplicateName &&
+    concept.positionX === firstDuplicate.positionX && concept.positionY === firstDuplicate.positionY);
+  assert.equal(duplicateClones.length, 1, "the first same-name SB concept has one clone at its saved position");
+  const [sbConcept] = duplicateClones;
+  assert.ok(kitConcept && !sbConcept.isSeed,
+    "synthetic fixture needs an unused Kit part and an editable clone from the submitted SB map");
   const conceptNode = (id: string) => integrationEditor.locator(`.concept-node[data-concept-id="${id}"]`);
   const conceptPart = page.locator(".kit-palette-part.is-concept").filter({
     has: page.getByText(kitConcept.label, { exact: true }),
@@ -2029,7 +2121,11 @@ learnerFlow: try {
   console.log(JSON.stringify(mergeEvidence));
   if (process.env.EXPERIMENT_BROWSER_KIT_MERGE_EVIDENCE)
     await writeFile(process.env.EXPERIMENT_BROWSER_KIT_MERGE_EVIDENCE, JSON.stringify(mergeEvidence));
-  const relationPart = page.locator(".kit-palette-part.is-link:not(:disabled)").first();
+  const expectedKitLink = initialForMerge.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId);
+  assert.ok(expectedKitLink && !expectedKitLink.used, "the original KB link part is available for integration");
+  const relationPart = integrationCanvasSection.getByRole("list", { name: "リンクパレット" })
+    .locator(".kit-palette-part.is-link").filter({ has: page.getByText(expectedKitLink.label, { exact: true }) });
+  assert.ok(await relationPart.isEnabled());
   await relationPart.scrollIntoViewIfNeeded();
   const kitTransfer = await page.evaluateHandle(() => new DataTransfer());
   await relationPart.dispatchEvent("dragstart", { dataTransfer: kitTransfer });
@@ -2045,24 +2141,55 @@ learnerFlow: try {
   }, kitTransfer);
   await kitTransfer.dispose();
   const importedDraft = integrationEditor.locator(".link-connector.is-temporary");
-  const integrationNodes = integrationEditor.locator(".concept-node");
-  const source = integrationNodes.first();
-  const target = integrationNodes.last();
-  const sourceId = await source.getAttribute("data-concept-id");
-  const targetId = await target.getAttribute("data-concept-id");
-  assert.ok(sourceId && targetId && sourceId !== targetId);
+  const sourceId = seedClone.id;
+  const targetId = submittedMergeId;
+  assert.notEqual(sourceId, targetId);
+  const source = conceptNode(sourceId);
+  const target = conceptNode(targetId);
   const sourceLabel = await source.locator("h3").innerText();
   const targetLabel = await target.locator("h3").innerText();
-  await importedDraft.locator(".is-target").dragTo(source);
-  const imported = page.waitForResponse((r) =>
-    r.request().method() === "POST" && /\/kit-links\/[^/]+\/import$/.test(new URL(r.url()).pathname),
-  );
-  await importedDraft.locator(".is-source").dragTo(target);
-  const importResponse = await imported;
+  const connectEndpoint = async (endpoint: "source" | "target", node: import("playwright").Locator) => {
+    const handle = importedDraft.locator(`.is-${endpoint}`);
+    await handle.scrollIntoViewIfNeeded();
+    const bounds = await handle.boundingBox();
+    assert.ok(bounds);
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down();
+    try {
+      await handle.and(importedDraft.locator(".is-connecting")).waitFor();
+      await node.scrollIntoViewIfNeeded();
+      const { point } = await exposedConceptPoint(node);
+      await page.mouse.move(point.x, point.y, { steps: 12 });
+      await node.and(integrationEditor.locator(".is-connection-target")).waitFor();
+    } catch (error) {
+      await page.keyboard.press("Escape");
+      throw error;
+    } finally {
+      await page.mouse.up();
+    }
+  };
+  // The first attached end becomes the source when the second end is attached.
+  await connectEndpoint("target", source);
+  await importedDraft.locator(".is-target.is-connected").waitFor();
+  assert.equal(await importedDraft.locator(".is-source.is-connected").count(), 0);
+  const importLinkPath = `/api/maps/${integrationMapId}/kit-links/${kitLinkItemId}/import`;
+  const isImportRequest = (request: import("playwright").Request) =>
+    request.method() === "POST" && new URL(request.url()).pathname === importLinkPath;
+  const [importResponse] = await Promise.all([
+    page.waitForResponse((response) => isImportRequest(response.request())),
+    page.waitForRequest(isImportRequest).then((request) => {
+      const body = request.postDataJSON();
+      assert.equal(body.sourceConceptId, sourceId);
+      assert.equal(body.targetConceptId, targetId);
+      console.log(JSON.stringify({ check: "integration-kit-link-import-request", kitLinkItemId, sourceId, targetId }));
+    }),
+    connectEndpoint("source", target),
+  ]);
   assert.equal(importResponse.status(), 201);
   const importedLink = await importResponse.json();
   assert.equal(importedLink.sourceConceptId, sourceId);
   assert.equal(importedLink.targetConceptId, targetId);
+  assert.equal(importedLink.kitLinkItemId, kitLinkItemId);
   await importedDraft.waitFor({ state: "detached" });
   const importedLinkLabel = await integrationEditor.locator(`[data-connector-id="${importedLink.id}"] .link-connector-label`).innerText();
   await page.reload();
