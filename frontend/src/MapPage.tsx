@@ -4542,7 +4542,7 @@ function MapEditorShell({
                   </div>
                 </dl>
                 <p className="map-editor-drawer-hint">
-                  接続先を変えるには、キャンバス上でリンクの端をドラッグします。
+                  接続元・接続先を変えるには、キャンバス上でリンクの端をドラッグします。
                 </p>
                 <div className="map-editor-drawer-actions">
                   <button
@@ -4773,9 +4773,6 @@ export function ConceptCanvas({
   kitDefinitionName: string | null;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
-
-  /** Tutorial-only wording; keep production and legacy Map terminology unchanged. */
-
   integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
