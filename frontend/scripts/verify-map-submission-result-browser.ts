@@ -66,6 +66,8 @@ const vite = await createServer({
 });
 const results: Record<string, unknown>[] = [];
 const failures: string[] = [];
+let executed = 0;
+let passed = 0;
 try {
   await vite.listen();
   const origin = vite.resolvedUrls?.local[0];
@@ -106,6 +108,7 @@ try {
           console.error("Page error:", error.message),
         );
         const scenarioKey = type + "-" + scenario;
+        executed++;
         try {
           let submitted = false;
           let label = serverLabel;
@@ -504,6 +507,7 @@ try {
                 submitted,
                 ignoredLateResponse: true,
               });
+              passed++;
               console.log(scenarioKey, "late response ignored");
               continue;
             } finally {
@@ -661,6 +665,7 @@ try {
           assert.ok(submitted || draftSurvived);
           if (incorrect.length)
             failures.push(scenarioKey + ": " + incorrect.join(", "));
+          else passed++;
           console.log(
             scenarioKey,
             message,
@@ -688,6 +693,20 @@ try {
   await writeFile(
     join(output, "results.json"),
     JSON.stringify({ results, failures }, null, 2),
+  );
+}
+console.log(
+  `Submission regression summary: executed=${executed}, passed=${passed}, failed=${executed - passed}`,
+);
+assert.ok(executed > 0, "No submission regression cases selected.");
+if (
+  !process.env.SUBMISSION_VERIFICATION_TYPE &&
+  !process.env.SUBMISSION_VERIFICATION_CASE
+) {
+  assert.equal(
+    executed,
+    45,
+    "The full submission regression must run all 45 cases.",
   );
 }
 for (const failure of failures) console.error(failure);

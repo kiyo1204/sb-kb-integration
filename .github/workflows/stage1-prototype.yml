@@ -100,6 +100,14 @@ jobs:
         run: npm run test:rehearsal-ui-browser --prefix frontend
       - name: Learner layout (synthetic API)
         run: npm run test:learner-layout-browser --prefix frontend
+      - name: Map submission results (synthetic API, 45 cases)
+        working-directory: frontend
+        env:
+          SUBMISSION_VERIFICATION_TYPE: ''
+          SUBMISSION_VERIFICATION_CASE: ''
+        run: |
+          export SUBMISSION_VERIFICATION_OUTPUT="$RUNNER_TEMP/submission-result-browser"
+          node --import tsx scripts/verify-map-submission-result-browser.ts
 
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,
