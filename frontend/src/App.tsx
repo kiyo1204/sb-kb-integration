@@ -126,7 +126,7 @@ export default function App() {
   return (
     <>
       <div
-        className={`auth-toolbar${principal?.role === "learner" ? " is-learner" : ""}`}
+        className={`auth-toolbar${principal?.role === "learner" ? " is-learner" : principal?.role === "researcher" ? " is-researcher" : ""}`}
       >
         <button
           type="button"
