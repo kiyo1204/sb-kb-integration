@@ -325,7 +325,7 @@ try {
   );
   await page.getByLabel("始点", { exact: true }).selectOption(source.id);
   await page.getByLabel("終点", { exact: true }).selectOption(target.id);
-  await page.getByLabel("Kit関係部品", { exact: true }).selectOption(l.id);
+  await page.getByLabel("キットの関係語", { exact: true }).selectOption(l.id);
   await page
     .getByRole("button", { name: "関係部品を接続", exact: true })
     .click();

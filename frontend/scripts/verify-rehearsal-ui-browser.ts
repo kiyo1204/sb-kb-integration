@@ -1465,7 +1465,7 @@ try {
       "deleting a concept earns the deletion task",
     );
     await tutorialPage.getByRole("button", { name: "＋ リンク", exact: true }).click();
-    await tutorialPage.getByLabel("リンクラベル").fill("合成リンク");
+    await tutorialPage.getByLabel("リンク名").fill("合成リンク");
     await tutorialPage.getByRole("button", { name: "接続を開始" }).click();
 
     await activeTutorialPanel.getByText(/リンクの両端を対応する概念へドラッグしてください。/).waitFor();
@@ -1488,7 +1488,7 @@ try {
     await activeTutorialPanel.getByRole("button", { name: "合成リンクをキャンセル" }).click();
     await activeTutorialPanel.locator(".link-connector.is-temporary").waitFor({ state: "detached" });
     await tutorialPage.getByRole("button", { name: "＋ リンク", exact: true }).click();
-    await tutorialPage.getByLabel("リンクラベル").fill("合成リンク");
+    await tutorialPage.getByLabel("リンク名").fill("合成リンク");
     await tutorialPage.getByRole("button", { name: "接続を開始" }).click();
     await connectTemporary(0, 1, inlineP02 ? "target" : "source");
     assert.equal(await sbZoom.percentage.innerText(), "150%", "SB link handles work after zoom and scroll");
@@ -1501,10 +1501,10 @@ try {
     const sbLink = activeTutorialPanel.locator(".link-connector:not(.is-temporary)").first();
     const sbLinkId = await sbLink.getAttribute("data-connector-id");
     assert.ok(sbLinkId, "the connected SB link has a stable ID");
-    const assertDirection = async (linkId: string, source: string, label: string, target: string, linkTerm = "リンク") => {
+    const assertDirection = async (linkId: string, source: string, label: string, target: string) => {
       const hit = activeTutorialPanel.locator(".concept-edge-hit-target")
         .and(activeTutorialPanel.getByRole("button", {
-          name: `${linkTerm} ${linkId}: ${source} → ${label} → ${target}`,
+          name: `リンク ${linkId}: ${source} → ${label} → ${target}`,
           exact: true,
         }));
       // A horizontal SVG path has a zero-height box even when it is drawn.
@@ -1681,10 +1681,10 @@ try {
       await tutorialPage.getByRole("button", { name: "次へ：Kit-Buildの練習", exact: true }).click();
     }
     await tutorialPage.getByRole("heading", { name: "Kit-Buildの練習" }).waitFor();
-    await activeTutorialPanel.getByRole("region", { name: "キット一覧" }).getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
+    await activeTutorialPanel.getByRole("region", { name: "パレット" }).getByRole("heading", { name: "パレット", exact: true }).waitFor();
     await activeTutorialPanel.getByRole("region", { name: "キットの一致確認" }).waitFor();
     assert.equal(
-      await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(),
+      await activeTutorialPanel.getByRole("searchbox", { name: "パレットを検索" }).count(),
       1,
       "KB practice reuses the production Kit palette",
     );
@@ -2455,7 +2455,7 @@ try {
     assert.ok(await photosynthesisPart.isEnabled());
     const copiedNodes = activeTutorialPanel.locator('.concept-node[data-concept-id^="practice-integration-sb-"]');
     assert.deepEqual(await readNodes(copiedNodes), sbSnapshot, "initial integration copies SB labels and placement");
-    await assertDirection("practice-integration-link-0", "片端確認", "合成リンク", "合成B", "Link");
+    await assertDirection("practice-integration-link-0", "片端確認", "合成リンク", "合成B");
     assert.equal(await activeTutorialPanel.locator('.link-connector[data-connector-id="practice-integration-link-0"]').getAttribute("style"),
       sbLinkPosition, "initial integration copies the SB link label position");
     // Edit the copied link and add a temporary concept and link through the shared editor.
@@ -2485,7 +2485,7 @@ try {
       await draft.locator(".is-source").dragTo(copiedNodes.nth(0));
       await draft.waitFor({ state: "detached" });
       await copiedLabel.click();
-      await activeTutorialPanel.getByLabel("リンクラベル").fill("統合側リンク");
+      await activeTutorialPanel.getByLabel("リンク名").fill("統合側リンク");
       await activeTutorialPanel.getByRole("button", { name: "保存", exact: true }).click();
       await activeTutorialPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
       await activeTutorialPanel.getByLabel("概念名").fill("追加概念");
@@ -2495,7 +2495,7 @@ try {
       await activeTutorialPanel.getByLabel("概念名").fill("統合の追加概念");
       await activeTutorialPanel.getByRole("button", { name: "保存", exact: true }).click();
       await activeTutorialPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
-      await activeTutorialPanel.getByLabel("リンクラベル").fill("追加リンク");
+      await activeTutorialPanel.getByLabel("リンク名").fill("追加リンク");
       await activeTutorialPanel.getByRole("button", { name: "接続を開始" }).click();
       const temporary = activeTutorialPanel.locator(".link-connector.is-temporary");
       await temporary.locator(".is-source").dragTo(added);
@@ -2552,14 +2552,14 @@ try {
     const savedIntegrationLink = integrationCanvas.locator(".link-connector-label").getByText("行う", { exact: true });
     await savedIntegrationLink.click();
     const integrationDrawer = activeTutorialPanel.getByRole("complementary", { name: "マップ編集" });
-    await integrationDrawer.getByText("キット由来のリンク名称：").waitFor();
-    await integrationDrawer.getByRole("button", { name: "Linkを削除", exact: true }).click();
+    await integrationDrawer.getByText("キット由来のリンク名：").waitFor();
+    await integrationDrawer.getByRole("button", { name: "リンクを削除", exact: true }).click();
     await savedIntegrationLink.waitFor({ state: "detached" });
     assert.ok(await importedLinkPart.isEnabled(), "removing the imported relation makes the kit item available again");
     const editedCopy = await readNodes(copiedNodes);
     assert.notDeepEqual(editedCopy, sbSnapshot, "the copied concept is editable in integration");
 
-    const practiceMergePanel = tutorialPage.getByRole("region", { name: "概念のマージ" });
+    const practiceMergePanel = tutorialPage.getByRole("region", { name: "概念をマージ" });
     const practiceMergeButton = practiceMergePanel.getByRole("button", { name: "マージ", exact: true });
     const practiceSubmitButton = tutorialPage.getByRole("button", { name: "練習内で提出", exact: true });
     assert.equal(await practiceMergeButton.isDisabled(), true);
@@ -2616,7 +2616,7 @@ try {
     await practiceMergePanel.getByLabel("概念A").selectOption("practice-sb-photosynthesis");
     await practiceMergePanel.getByLabel("概念B").selectOption(importedPhotosynthesisId);
     assert.equal(
-      await practiceMergePanel.getByLabel("マージ後の名称").inputValue(),
+      await practiceMergePanel.getByLabel("統合後の名前").inputValue(),
       "光合成",
       "the display ordinal is not copied into the merge label",
     );
@@ -2632,7 +2632,7 @@ try {
       const readProgress = () => tutorialPage.evaluate((key) => sessionStorage.getItem(key), integrationKey);
       const bridgeLabel = "マージ前に見直すリンク";
       await activeTutorialPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
-      await activeTutorialPanel.getByLabel("リンクラベル").fill(bridgeLabel);
+      await activeTutorialPanel.getByLabel("リンク名").fill(bridgeLabel);
       await activeTutorialPanel.getByRole("button", { name: "接続を開始" }).click();
       const bridgeDraft = activeTutorialPanel.locator(".link-connector.is-temporary");
       await bridgeDraft.locator(".is-source").dragTo(practiceSbNode, { targetPosition: { x: 16, y: 16 } });
@@ -2657,7 +2657,7 @@ try {
       assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress").innerText(), progressText);
 
       await activeTutorialPanel.locator(`.concept-edge-hit-target[aria-label*="${bridgeLabel}"]`).press("Enter");
-      await activeTutorialPanel.locator(".map-editor-drawer").getByRole("button", { name: "Linkを削除", exact: true }).click();
+      await activeTutorialPanel.locator(".map-editor-drawer").getByRole("button", { name: "リンクを削除", exact: true }).click();
       await bridge.waitFor({ state: "detached" });
       integrationRecoverySeed = await readProgress();
       assert.ok(integrationRecoverySeed, "the pre-merge integration map is saved before its concepts are removed");
@@ -2695,7 +2695,7 @@ try {
     await practiceMergePanel.getByLabel("概念A").selectOption(mergeOptions[0]);
     await practiceMergePanel.getByLabel("概念B").selectOption(mergeOptions[1]);
     assert.equal(await practiceMergeButton.isEnabled(), true, "merging again remains available after earning the task");
-    await practiceMergePanel.getByLabel("マージ後の名称").fill("二酸化炭素");
+    await practiceMergePanel.getByLabel("統合後の名前").fill("二酸化炭素");
     tutorialPage.once("dialog", (dialog) => dialog.accept());
     await practiceMergeButton.click();
     assert.equal(await activeTutorialPanel.locator(".concept-node").count(), sbSnapshot.length + 2);
@@ -3070,7 +3070,7 @@ try {
           } else {
             await assertPhotosynthesisUsed(page);
             assert.equal(await readSaved(), record);
-            const form = panel.getByRole("region", { name: "概念のマージ" });
+            const form = panel.getByRole("region", { name: "概念をマージ" });
             const kitConcept = value.concepts.find(({ kitConceptItemId }) => kitConceptItemId === tutorialKitConceptItems.photosynthesis);
             assert.ok(kitConcept);
             await form.getByLabel("概念A").selectOption("practice-sb-photosynthesis");
@@ -3226,7 +3226,7 @@ try {
           }
           assert.equal(await progress.innerText(), "1 / 3 件達成");
           const imported = (await readRecord())!;
-          const form = panel.getByRole("region", { name: "概念のマージ" });
+          const form = panel.getByRole("region", { name: "概念をマージ" });
           const kitPhotosynthesisId = await panel.locator('.concept-node[data-concept-id^="practice-integration-kit-"]')
             .filter({ has: page.getByRole("heading", { name: /^光合成/ }) }).getAttribute("data-concept-id");
           assert.ok(kitPhotosynthesisId);
@@ -3429,14 +3429,14 @@ try {
       assert.equal(await productionSbNode.locator("h3").innerText(), "光合成 (1)");
       assert.equal(await productionKbNode.locator("h3").innerText(), "光合成 (2)");
       const firstOptions = await integrationMapPage
-        .getByRole("region", { name: "概念のマージ" })
+        .getByRole("region", { name: "概念をマージ" })
         .getByLabel("概念A")
         .locator("option")
         .allTextContents();
       assert.ok(firstOptions.some((option) => option.includes("光合成 (1)")));
       assert.ok(firstOptions.some((option) => option.includes("光合成 (2)")));
       assert.ok(firstOptions.every((option) => !option.includes("ID末尾")));
-      const productionOptionIds = await integrationMapPage.getByRole("region", { name: "概念のマージ" }).getByLabel("概念A").locator("option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+      const productionOptionIds = await integrationMapPage.getByRole("region", { name: "概念をマージ" }).getByLabel("概念A").locator("option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
       assert.ok(productionOptionIds.includes(productionDuplicateConceptIds.sb));
       assert.ok(productionOptionIds.includes(productionDuplicateConceptIds.kb));
     };
@@ -3452,10 +3452,10 @@ try {
     await integrationMapPage.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
     await assertProductionDuplicateOrdinals();
 
-    const productionMergePanel = integrationMapPage.getByRole("region", { name: "概念のマージ" });
+    const productionMergePanel = integrationMapPage.getByRole("region", { name: "概念をマージ" });
     await productionMergePanel.getByLabel("概念A").selectOption(productionDuplicateConceptIds.sb);
     await productionMergePanel.getByLabel("概念B").selectOption(productionDuplicateConceptIds.kb);
-    assert.equal(await productionMergePanel.getByLabel("マージ後の名称").inputValue(), "光合成");
+    assert.equal(await productionMergePanel.getByLabel("統合後の名前").inputValue(), "光合成");
     const productionMergeResponsePromise = integrationMapPage.waitForResponse((response) =>
       new URL(response.url()).pathname === `/api/maps/${productionIntegrationMapId}/concepts/merge` &&
       response.request().method() === "POST",
@@ -4229,7 +4229,7 @@ try {
   const mobileNodes = mobileSbPanel.locator(".concept-node");
   await mobileSbPanel.getByRole("button", { name: "全体表示", exact: true }).click();
   await mobileSbPanel.getByRole("button", { name: "＋ リンク", exact: true }).click();
-  await mobileSbPanel.getByLabel("リンクラベル").fill("390px合成リンク");
+  await mobileSbPanel.getByLabel("リンク名").fill("390px合成リンク");
   await mobileSbPanel.getByRole("button", { name: "接続を開始" }).click();
   const mobileSbEnd = mobileSbPanel.locator(".link-connector.is-temporary .link-connector-handle.is-source");
   await dragSbLinkEnd(mobileSbPanel, mobileSbEnd, mobileNodes.first(), true);
@@ -4260,7 +4260,7 @@ try {
   }
   assert.ok(await closeMobileDrawer.evaluate((element) => element === document.activeElement));
   await mobilePage.keyboard.press("Tab");
-  assert.ok(await mobileDrawer.getByLabel("リンクラベル").evaluate((element) => element === document.activeElement));
+  assert.ok(await mobileDrawer.getByLabel("リンク名").evaluate((element) => element === document.activeElement));
   await mobilePage.keyboard.press("Tab");
   const mobileDisconnect = mobileDrawer.getByRole("button", { name: "接続を解除", exact: true });
   assert.ok(await mobileDisconnect.evaluate((element) =>

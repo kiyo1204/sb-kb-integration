@@ -70,7 +70,7 @@ export default function PracticeEditorDrawer({
 
       {drawer.kind === "add-link" && (
         <form className="map-editor-drawer-form" onSubmit={startLinkCreation}>
-          <label htmlFor={fieldId}>リンクラベル</label>
+          <label htmlFor={fieldId}>リンク名</label>
           <input
             id={fieldId}
             type="text"
@@ -118,10 +118,10 @@ export default function PracticeEditorDrawer({
                 選択中のリンク：<strong>{activeLink.label}</strong>
               </p>
               {activeLink.kitLinkItemId ? (
-                <p className="link-label-fixed">キット由来のリンク名称：<strong>{activeLink.label}</strong></p>
+                <p className="link-label-fixed">キット由来のリンク名：<strong>{activeLink.label}</strong></p>
               ) : (
                 <>
-                  <label htmlFor={fieldId}>リンクラベル</label>
+                  <label htmlFor={fieldId}>リンク名</label>
                   <input
                     id={fieldId}
                     type="text"
@@ -144,7 +144,7 @@ export default function PracticeEditorDrawer({
           ) : null}
           <div className="map-editor-drawer-actions">
             <button type="button" className="is-danger" onClick={deleteSelection}>
-              {drawer.kind === "edit-concept" ? "削除" : connectionAction === "disconnect" ? "リンクを削除" : "Linkを削除"}
+              {drawer.kind === "edit-concept" ? "削除" : "リンクを削除"}
             </button>
             {!activeLink?.kitLinkItemId && (
               <button type="submit" disabled={!editLabel.trim()}>保存</button>

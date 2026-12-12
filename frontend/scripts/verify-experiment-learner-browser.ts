@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { chromium } from "playwright";
+import { expect } from "playwright/test";
 import { createServer } from "vite";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -670,7 +671,7 @@ learnerFlow: try {
     await page.getByRole("button", { name: "概念を追加", exact: true }).click();
     await page.getByRole("heading", { name: conceptName, exact: true }).waitFor();
     await page.getByRole("button", { name: "＋ リンク", exact: true }).click();
-    await page.getByLabel("リンクラベル", { exact: true }).fill(linkName);
+    await page.getByLabel("リンク名", { exact: true }).fill(linkName);
     await page.getByRole("button", { name: "接続を開始", exact: true }).click();
     const pendingLink = page.getByRole("button", {
       name: `${linkName}の中央をドラッグして移動`,
@@ -1315,8 +1316,8 @@ learnerFlow: try {
     .waitFor();
   await page.keyboard.press("Alt+Shift+k");
   assert.equal(await skipInput.count(), 0);
-  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
-  await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
+  await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "パレットを検索", exact: true }).waitFor();
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
   assert.equal(await page.getByRole("button", { name: "一致状況を確認", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "一時提出", exact: true }).count(), 1);
@@ -1547,7 +1548,7 @@ learnerFlow: try {
   await page
     .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
-  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
+  await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
   assert.ok(
     await page
       .getByRole("button", { name: "最終提出", exact: true })
@@ -1758,7 +1759,7 @@ learnerFlow: try {
   };
   await coloredLinks.first().waitFor();
   assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：一致");
-  const legend = page.getByLabel("リンク判定の凡例");
+  const legend = page.getByLabel("関係判定の凡例");
   await legend.getByText("✓ 一致（緑）").waitFor();
   await legend.getByText("! 誤接続（赤）").waitFor();
   await legend.getByText("青い枠は選択中のリンクです。").waitFor();
@@ -2015,11 +2016,12 @@ learnerFlow: try {
     assert.deepEqual(rejected, [409, "kit_concept_already_imported"], phase);
     assert.equal(await integrationEditor.locator(".concept-node").count(), before, phase);
   };
+  const mergedConceptLabel = "TEST ONLY Kit provenance merge";
   const mergeKitConcept = async (conceptId: string) => {
-    const form = page.getByRole("region", { name: "概念のマージ" });
+    const form = page.getByRole("region", { name: "概念をマージ" });
     await form.getByLabel("概念A").selectOption(sbConcept.id);
     await form.getByLabel("概念B").selectOption(conceptId);
-    await form.getByLabel("マージ後の名称").fill("TEST ONLY Kit provenance merge");
+    await form.getByLabel("統合後の名前").fill(mergedConceptLabel);
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/maps/${integrationMapId}/concepts/merge` &&
       r.request().method() === "POST");
     await form.getByRole("button", { name: "マージ", exact: true }).click();
@@ -2062,18 +2064,24 @@ learnerFlow: try {
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await assertKitConceptUsed("reload");
 
-  const deleteConcept = async (id: string, releaseMerge = false) => {
+  const addConcept = page.getByRole("button", { name: "＋ 概念", exact: true });
+  const deleteConcept = async (id: string, expectedLabel: string, releaseMerge = false) => {
     const node = conceptNode(id);
     await node.waitFor();
+    await expect(addConcept).toBeEnabled();
     assert.equal(await node.getAttribute("tabindex"), "0", `the editor concept ${id} is keyboard-selectable`);
-    await node.press("Enter");
+    await node.focus();
+    await expect(node).toBeFocused();
+    await page.keyboard.press("Enter");
     await node.and(integrationEditor.locator(".concept-node.is-editing")).waitFor();
     await drawer.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
+    const nameField = drawer.getByLabel("概念名", { exact: true });
+    await expect(nameField).toHaveValue(expectedLabel);
     const deleteButton = drawer.getByRole("button", { name: "削除", exact: true });
     await deleteButton.waitFor();
     const canDelete = await deleteButton.isEnabled();
     console.log(JSON.stringify({ check: "integration-concept-selection", mapId: integrationMapId, conceptId: id,
-      label: await drawer.getByLabel("概念名").inputValue(), canDelete }));
+      label: await nameField.inputValue(), canDelete }));
     assert.ok(canDelete, `the selected editor concept ${id} can be deleted`);
     const releaseNotice = /直近のマージを1段階だけ解除/;
     if (releaseMerge) await drawer.getByText(releaseNotice).waitFor();
@@ -2093,8 +2101,10 @@ learnerFlow: try {
     assert.equal(deleted.id, id);
     assert.equal(deleted.mergeReleased ?? false, releaseMerge);
     await node.waitFor({ state: "detached" });
+    // The refreshed map can render while the drawer still awaits history.
+    await drawer.waitFor({ state: "detached" });
   };
-  const [releasedMap] = await Promise.all([readIntegrationMap(), deleteConcept(mergeToRelease, true)]);
+  const [releasedMap] = await Promise.all([readIntegrationMap(), deleteConcept(mergeToRelease, mergedConceptLabel, true)]);
   assert.equal(releasedMap.id, integrationMapId);
   assert.equal(releasedMap.status, "DRAFT");
   assert.ok(releasedMap.concepts.every((concept) => concept.id !== mergeToRelease),
@@ -2107,7 +2117,7 @@ learnerFlow: try {
   console.log(JSON.stringify({ check: "integration-merge-release", mergeId: mergeToRelease,
     expectedIds: originalConceptIds, restoredIds }));
   await assertKitConceptUsed("merge release");
-  await deleteConcept(initialKitPlacement);
+  await deleteConcept(initialKitPlacement, kitConcept.label);
   await page.reload();
   await conceptNode(sbConcept.id).waitFor();
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();

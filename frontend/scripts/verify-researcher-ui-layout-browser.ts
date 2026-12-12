@@ -659,7 +659,7 @@ try {
         await page.getByRole("button", { name: "キャンセル" }).click();
       }
       if (item.name === "goal-editor") {
-        await page.getByLabel("Kit名", { exact: true }).waitFor();
+        await page.getByLabel("キット名", { exact: true }).waitFor();
       }
       if (item.name === "runs-actions") {
         await page.getByRole("button", { name: "非表示にする", exact: true }).waitFor();

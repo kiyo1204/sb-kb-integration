@@ -129,7 +129,7 @@ try {
   async function add() {
     await page.getByRole("button", { name: "＋ リンク", exact: true }).click();
     await page
-      .getByLabel("リンク名称", { exact: true })
+      .getByLabel("リンク名", { exact: true })
       .fill("MOCK direction new " + mapId);
     await page.getByRole("button", { name: "接続を開始", exact: true }).click();
   }

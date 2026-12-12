@@ -5,6 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
+import { expect } from "playwright/test";
 import { createServer } from "vite";
 
 const sessionId = "00000000-0000-4000-8000-000000000101";
@@ -229,8 +230,8 @@ try {
             sequenceNumber: 0,
             canUndo: false,
             canRedo: false,
-            undoOperation: null,
-            redoOperation: null,
+            undoOperation: screen === "prior" ? { id: "fixture-undo", operationType: "ADD_LINK" } : null,
+            redoOperation: screen === "prior" ? { id: "fixture-redo", operationType: "EDIT_CONCEPT" } : null,
             reason: null,
           };
         } else if (pathname.endsWith("/access")) {
@@ -301,6 +302,12 @@ try {
       }
       if (screen === "prior" || screen === "integration") {
         const drawer = page.locator(".map-editor-drawer");
+        if (screen === "prior") {
+          const undo = page.getByRole("button", { name: "元に戻す", exact: true });
+          const redo = page.getByRole("button", { name: "やり直す", exact: true });
+          await expect(undo).toHaveAttribute("title", "リンクの追加");
+          await expect(redo).toHaveAttribute("title", "概念名の変更");
+        }
         await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
         if (screen === "prior") {
           await verifyDuplicateConceptWarning(drawer, "合成概念A", "概念を追加", directory, "sb-main-duplicate");
@@ -604,7 +611,7 @@ try {
             const lastLink = palette.locator(
               ".kit-palette-part.is-link:not(:disabled)",
             ).last();
-            await palette.getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
+            await palette.getByRole("heading", { name: screen === "kb" ? "パレット" : "キット一覧", exact: true }).waitFor();
             for (const part of [lastConcept, lastLink]) {
               const label = await part.locator("span").evaluate((element) => ({
                 wraps: getComputedStyle(element).whiteSpace === "normal",
@@ -612,7 +619,7 @@ try {
               }));
               assert.ok(label.wraps && label.fits, "the entire long label is visible without a tooltip");
             }
-            const search = page.getByRole("searchbox", { name: "キット一覧を検索" });
+            const search = page.getByRole("searchbox", { name: screen === "kb" ? "パレットを検索" : "キット一覧を検索" });
             await search.fill("合成部品9");
             assert.equal(await palette.locator(".kit-palette-part.is-concept").count(), 1);
             assert.equal(await palette.locator(".kit-palette-part.is-link").count(), 0);

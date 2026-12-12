@@ -190,14 +190,14 @@ try {
   protocol = "SBKB_INTEGRATION_V1";
   await page.goto(url);
   await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
-  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
-  await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
+  await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "パレットを検索", exact: true }).waitFor();
   await page.getByRole("button", { name: "一時提出", exact: true }).waitFor();
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
   kind = "INTEGRATION";
   await page.goto(url);
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
-  await page.getByRole("region", { name: "概念のマージ", exact: true }).waitFor();
+  await page.getByRole("region", { name: "概念をマージ", exact: true }).waitFor();
   await page.getByText("マージには概念が2件以上必要です。", { exact: true }).waitFor();
   await page.getByRole("button", { name: "＋ 概念", exact: true }).waitFor();
   assert.equal(

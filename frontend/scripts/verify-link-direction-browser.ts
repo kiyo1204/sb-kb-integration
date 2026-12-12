@@ -293,7 +293,7 @@ try {
           .getByRole("button", { name: "＋ リンク", exact: true })
           .click();
         await page
-          .getByLabel(type === "INTEGRATION" ? "リンク名称" : "リンクラベル", { exact: true })
+          .getByLabel("リンク名", { exact: true })
           .fill("MOCK relation");
         await page
           .getByRole("button", { name: "接続を開始", exact: true })
@@ -550,7 +550,7 @@ try {
     const deletion = page
       .locator(".map-editor-drawer")
       .getByRole("button", {
-        name: type === "KB" ? "Linkを削除" : "削除",
+        name: type === "KB" ? "リンクを削除" : "削除",
         exact: true,
       });
     page.once("dialog", (d) => d.dismiss());
