@@ -1,6 +1,7 @@
 // TEST ONLY: actual API, browser, researcher confirmation, no research data.
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { expect } from "playwright/test";
 import { requestDigest } from "../src/client-identity";
 import { createServer } from "vite";
 const base = process.env.API_BASE_URL!,
@@ -33,10 +34,20 @@ try {
     .getByRole("button", { name: "セッションを開始", exact: true })
     .click();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
-  await page.getByRole("checkbox").check();
-  await page
-    .getByRole("button", { name: "視聴を終えて次へ", exact: true })
-    .click();
+  const watched = page.getByRole("checkbox", { name: "動画を視聴しました", exact: true });
+  const next = page.getByRole("button", { name: "視聴を終えて次へ", exact: true });
+  await expect(watched).toBeVisible();
+  await expect(watched).toBeEnabled();
+  await expect(watched).not.toBeChecked();
+  await expect(next).toBeDisabled();
+
+  // Exercise the native keyboard action without relying on a pointer hit below the video.
+  await watched.focus();
+  await expect(watched).toBeFocused();
+  await watched.press("Space");
+  await expect(watched).toBeChecked();
+  await expect(next).toBeEnabled();
+  await next.click();
   await page.getByRole("button", { name: "開始する", exact: true }).click();
   await page.locator(".concept-canvas").waitFor();
   const sid = process.env.EXPERIMENT_BROWSER_SESSION!;
