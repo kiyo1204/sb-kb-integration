@@ -535,7 +535,6 @@ function SbPracticeCanvas({
               concepts={concepts}
               links={links}
               kitDefinitionName={null}
-              kitPaletteCopy="kits"
               kitConcepts={[]}
               kitLinks={[]}
               readOnly={storageBlocked}
@@ -598,7 +597,6 @@ function SbPracticeCanvas({
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
               learnerConnectionGestures
-              participantJapaneseCopy
               selectedMapConceptId={activeConcept?.id}
               fitRef={canvasTools}
               practiceReconnectionDraft={reconnectionDraft}
@@ -966,7 +964,6 @@ function KitPracticeCanvas({
               concepts={concepts}
               links={links}
               kitDefinitionName="練習用キット：光合成"
-              kitPaletteCopy="kits"
               kitConcepts={photosynthesisKitConcepts.map((item) => ({
                 ...item,
                 imported: placedConcepts.some(

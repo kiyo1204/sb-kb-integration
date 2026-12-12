@@ -120,16 +120,16 @@ const operationNames: Record<string, string> = {
   LESSON_COMPLETE: "授業確認を完了",
   ADD_CONCEPT: "概念を追加",
   EDIT_CONCEPT: "概念を変更",
-  DELETE_CONCEPT: "概念を削除・Merge解除",
+  DELETE_CONCEPT: "概念を削除・マージを解除",
   MOVE_CONCEPT: "概念を移動",
   ADD_LINK: "リンクを追加",
   EDIT_LINK: "リンクを変更",
   DELETE_LINK: "リンクを削除",
-  MOVE_LINK: "リンクラベルを移動",
+  MOVE_LINK: "リンクの名前の位置を移動",
   RECONNECT_LINK: "リンクを再接続",
-  IMPORT_KIT_CONCEPT: "キット概念を配置",
-  IMPORT_KIT_LINK: "キットリンクを接続",
-  MERGE_CONCEPT: "概念をMerge",
+  IMPORT_KIT_CONCEPT: "キットの概念を配置",
+  IMPORT_KIT_LINK: "キットのリンクを接続",
+  MERGE_CONCEPT: "概念をマージ",
   UNDO: "元に戻す",
   REDO: "やり直す",
   CHECK: "Kit-Build一致を確認",
@@ -753,15 +753,15 @@ export default function R05Page({ versionId }: { versionId: string }) {
                           })
                         }
                       >
-                        選択した概念をMerge
+                        選択した概念をマージ
                       </button>
                     )}
                     {run?.phase !== "SB" && (
                       <>
                         <label>
-                          Kit関係部品
+                          キットの関係語
                           <select
-                            aria-label="Kit関係部品"
+                            aria-label="キットの関係語"
                             value={part}
                             onChange={(e) => setPart(e.target.value)}
                           >
@@ -791,7 +791,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                 )}
                 {!readonly && run?.phase !== "SB" && (
                   <div className="kit-palette">
-                    <h3>Kit概念部品</h3>
+                    <h3>キットの概念</h3>
                     {view.material.concepts.map((p) => (
                       <button
                         key={p.id}

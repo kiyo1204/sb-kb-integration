@@ -409,6 +409,21 @@ type UndoRedoState = {
   reason: string | null;
 };
 
+const historyOperationLabels: Readonly<Record<string, string>> = {
+  ADD_CONCEPT: "概念の追加",
+  EDIT_CONCEPT: "概念名の変更",
+  MOVE_CONCEPT: "概念の移動",
+  DELETE_CONCEPT: "概念の削除",
+  MERGE_CONCEPT: "概念のマージ",
+  IMPORT_KIT_CONCEPT: "キットの概念の取り込み",
+  ADD_LINK: "リンクの追加",
+  EDIT_LINK: "リンク名の変更",
+  MOVE_LINK: "リンクの移動",
+  DELETE_LINK: "リンクの削除",
+  RECONNECT_LINK: "リンクの再接続",
+  IMPORT_KIT_LINK: "キットのリンクの取り込み",
+};
+
 type KitBuildFeedbackResult = {
   configurationComplete: boolean;
   matched: boolean;
@@ -562,9 +577,6 @@ export default function MapPage({
     };
   }, []);
   const [state, setState] = useState<LoadState>({ status: "loading" });
-  const integrationMapLoaded = state.status === "success" && state.map.type === "INTEGRATION";
-  const conceptTerm = integrationMapLoaded || isLearner ? "概念" : "Concept";
-  const nameTerm = integrationMapLoaded || isLearner ? "名称" : "label";
   const [activityLogWarning, setActivityLogWarning] = useState(false);
   const noteActivityLogFailure = useCallback(
     () => setActivityLogWarning(true),
@@ -979,7 +991,7 @@ export default function MapPage({
     } catch {
       await reloadMapFromServer().catch(() => undefined);
       setUndoRedoFeedback(
-        "Undo/Redoの結果を確認できませんでした。マップを再読み込みしてください。",
+        `「${action === "UNDO" ? "元に戻す" : "やり直す"}」の結果を確認できませんでした。マップを再読み込みしてください。`,
       );
     } finally {
       setUndoRedoBusy(false);
@@ -1155,10 +1167,10 @@ export default function MapPage({
       if (!response.ok) {
         const message =
           response.status === 404
-            ? `${conceptTerm}が見つからないため、位置を保存できませんでした。`
+            ? `概念が見つからないため、位置を保存できませんでした。`
             : response.status === 400
               ? "座標が正しくないため、位置を保存できませんでした。"
-              : `${conceptTerm}の位置を保存できませんでした。`;
+              : `概念の位置を保存できませんでした。`;
 
         try {
           const latestMap = await reloadMapFromServer();
@@ -1217,7 +1229,7 @@ export default function MapPage({
       await reloadUndoRedoState(mapId);
       setPositionFeedback({
         type: "success",
-        message: `${conceptTerm}の位置を保存しました。`,
+        message: `概念の位置を保存しました。`,
       });
       return {
         positionX: updated.positionX,
@@ -1382,10 +1394,10 @@ export default function MapPage({
       } | null;
       const message =
         response.status === 404
-          ? `${conceptTerm}が見つからないため、${nameTerm}を保存できませんでした。`
+          ? `概念が見つからないため、名前を保存できませんでした。`
           : typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : `${conceptTerm}の${nameTerm}を保存できませんでした。時間をおいて再度お試しください。`;
+            : `概念の名前を保存できませんでした。時間をおいて再度お試しください。`;
 
       throw new Error(message);
     }
@@ -1438,10 +1450,10 @@ export default function MapPage({
       } | null;
       const message =
         response.status === 404
-          ? `${conceptTerm}が見つからないため、削除できませんでした。マップを再読み込みしてください。`
+          ? `概念が見つからないため、削除できませんでした。マップを再読み込みしてください。`
           : typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : `${conceptTerm}を削除できませんでした。時間をおいて再度お試しください。`;
+            : `概念を削除できませんでした。時間をおいて再度お試しください。`;
 
       throw new Error(message);
     }
@@ -1512,7 +1524,7 @@ export default function MapPage({
         throw new Error(
           typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : `${conceptTerm}をマージできませんでした。マップを再読み込みしてください。`,
+            : `概念をマージできませんでした。マップを再読み込みしてください。`,
         );
       }
 
@@ -1582,7 +1594,7 @@ export default function MapPage({
       throw error instanceof Error
         ? error
         : new Error(
-            `${conceptTerm}をマージできませんでした。マップを再読み込みしてください。`,
+            `概念をマージできませんでした。マップを再読み込みしてください。`,
           );
     } finally {
       setMergingConcepts(false);
@@ -1598,7 +1610,7 @@ export default function MapPage({
       !currentMap ||
       (currentMap.type !== "PRIOR" && currentMap.type !== "INTEGRATION" && currentMap.type !== "GOAL")
     ) {
-      throw new Error(`マップを読み込んでから${conceptTerm}を追加してください。`);
+      throw new Error(`マップを読み込んでから概念を追加してください。`);
     }
 
     const response = await apiFetch(
@@ -1622,10 +1634,10 @@ export default function MapPage({
       } | null;
       throw new Error(
         response.status === 404
-          ? `マップが見つからないため、${conceptTerm}を保存できませんでした。`
+          ? `マップが見つからないため、概念を保存できませんでした。`
           : typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : `${conceptTerm}を保存できませんでした。時間をおいて再度お試しください。`,
+            : `概念を保存できませんでした。時間をおいて再度お試しください。`,
       );
     }
 
@@ -1683,12 +1695,12 @@ export default function MapPage({
       } | null;
       const message =
         response.status === 404
-          ? `マップまたは選択した${conceptTerm}が見つかりません。マップを再読み込みしてください。`
+          ? `マップまたは選択した概念が見つかりません。マップを再読み込みしてください。`
           : response.status === 422
-            ? `このマップ内の${conceptTerm}を選んでください。`
+            ? `このマップ内の概念を選んでください。`
             : typeof errorBody?.message === "string"
               ? uiText(errorBody.message)
-              : "Linkを保存できませんでした。時間をおいて再度お試しください。";
+              : "リンクを保存できませんでした。時間をおいて再度お試しください。";
 
       throw new Error(message);
     }
@@ -1735,7 +1747,7 @@ export default function MapPage({
         : undefined;
     if (!kitLink || kitLink.used) {
       throw new Error(
-        "未使用のKit Linkを選択してください。マップを再読み込みしてください。",
+        "未使用のキットのリンク部品を選択してください。マップを再読み込みしてください。",
       );
     }
 
@@ -1759,7 +1771,7 @@ export default function MapPage({
       throw new Error(
         typeof errorBody?.message === "string"
           ? uiText(errorBody.message)
-          : "Kit LinkからLinkを作成できませんでした。マップを再読み込みしてください。",
+          : "キットの部品でリンクを作成できませんでした。マップを再読み込みしてください。",
       );
     }
 
@@ -1806,14 +1818,14 @@ export default function MapPage({
     targetConceptId: string,
   ): Promise<string> {
     if (state.status !== "success" || state.map.type !== "INTEGRATION") {
-      throw new Error("Kit Importに対応したマップを読み込んでください。");
+      throw new Error("キットを取り込めるマップを読み込んでください。");
     }
     const kitLink = state.map.kitLinks.find(
       (item) => item.kitLinkItemId === kitLinkItemId,
     );
     if (!kitLink || kitLink.used) {
       throw new Error(
-        "未ImportのKit Linkを選択してください。マップを再読み込みしてください。",
+        "未使用のキットのリンク部品を選択してください。マップを再読み込みしてください。",
       );
     }
 
@@ -1840,7 +1852,7 @@ export default function MapPage({
       throw new Error(
         typeof errorBody?.message === "string"
           ? uiText(errorBody.message)
-          : "Kit LinkをImportできませんでした。マップを再読み込みしてください。",
+          : "キットのリンクを取り込めませんでした。マップを再読み込みしてください。",
       );
     }
 
@@ -1858,7 +1870,7 @@ export default function MapPage({
     ) {
       await reloadMapFromServer().catch(() => undefined);
       throw new Error(
-        "Import結果を確認できませんでした。マップを再読み込みして状態を確認してください。",
+        "取り込み結果を確認できませんでした。マップを再読み込みして状態を確認してください。",
       );
     }
 
@@ -1900,10 +1912,10 @@ export default function MapPage({
       } | null;
       const message =
         response.status === 404
-          ? `リンクが見つからないため、名称を保存できませんでした。マップを再読み込みしてください。`
+          ? "リンクが見つからないため、リンク名を保存できませんでした。マップを再読み込みしてください。"
           : typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : "リンク名称を保存できませんでした。時間をおいて再度お試しください。";
+            : "リンク名を保存できませんでした。時間をおいて再度お試しください。";
 
       throw new Error(message);
     }
@@ -1967,10 +1979,10 @@ export default function MapPage({
       } | null;
       const message =
         response.status === 404
-          ? `リンクまたは${conceptTerm}が見つからないため、再接続できませんでした。マップを再読み込みしてください。`
+          ? `リンクまたは概念が見つからないため、再接続できませんでした。マップを再読み込みしてください。`
           : typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : "Linkを再接続できませんでした。時間をおいて再度お試しください。";
+            : "リンクを再接続できませんでした。時間をおいて再度お試しください。";
 
       throw new LinkReconnectError(message, response.status, typeof errorBody?.error === "string" ? errorBody.error : undefined);
     }
@@ -2027,10 +2039,10 @@ export default function MapPage({
       } | null;
       const message =
         response.status === 404
-          ? "Linkが見つからないため、削除できませんでした。マップを再読み込みしてください。"
+          ? "リンクが見つからないため、削除できませんでした。マップを再読み込みしてください。"
           : typeof errorBody?.message === "string"
             ? uiText(errorBody.message)
-            : "Linkを削除できませんでした。時間をおいて再度お試しください。";
+            : "リンクを削除できませんでした。時間をおいて再度お試しください。";
 
       throw new Error(message);
     }
@@ -2064,7 +2076,7 @@ export default function MapPage({
 
   async function assignIntegrationKit(kitDefinitionId: string) {
     if (state.status !== "success" || state.map.type !== "INTEGRATION") {
-      throw new Error("統合マップを読み込んでからKitを設定してください。");
+      throw new Error("統合マップを読み込んでからキットを設定してください。");
     }
 
     const response = await apiFetch(
@@ -2082,7 +2094,7 @@ export default function MapPage({
       throw new Error(
         typeof errorBody?.message === "string"
           ? uiText(errorBody.message)
-          : "KitDefinitionを設定できませんでした。マップを再読み込みしてください。",
+          : "キットを設定できませんでした。マップを再読み込みしてください。",
       );
     }
 
@@ -2097,7 +2109,7 @@ export default function MapPage({
       typeof assigned.kitDefinitionName !== "string"
     ) {
       throw new Error(
-        "Kit設定の結果を確認できませんでした。マップを再読み込みしてください。",
+        "キット設定の結果を確認できませんでした。マップを再読み込みしてください。",
       );
     }
 
@@ -2112,7 +2124,7 @@ export default function MapPage({
       state.status !== "success" ||
       (state.map.type !== "KB" && state.map.type !== "INTEGRATION")
     ) {
-      throw new Error("Kit Importに対応したマップを読み込んでください。");
+      throw new Error("キットを取り込めるマップを読み込んでください。");
     }
     const targetMapId = state.map.id;
     const response = await apiFetch(
@@ -2137,7 +2149,7 @@ export default function MapPage({
       throw new Error(
         typeof errorBody?.message === "string"
           ? uiText(errorBody.message)
-          : `Kitの概念を配置できませんでした。マップを再読み込みしてください。`,
+          : `キットの概念を取り込めませんでした。マップを再読み込みしてください。`,
       );
     }
 
@@ -2156,7 +2168,7 @@ export default function MapPage({
       typeof created.updatedAt !== "string"
     ) {
       throw new Error(
-        "Import結果を確認できませんでした。マップを再読み込みして状態を確認してください。",
+        "取り込み結果を確認できませんでした。マップを再読み込みして状態を確認してください。",
       );
     }
 
@@ -2567,7 +2579,7 @@ export default function MapPage({
 
   if (state.status === "loading") {
     return (
-      <MapPageFrame participantJapaneseCopy={isLearner}>
+      <MapPageFrame>
         <p className="map-message" role="status" aria-live="polite">
           マップを読み込んでいます…
         </p>
@@ -2577,7 +2589,7 @@ export default function MapPage({
 
   if (state.status === "not-found") {
     return (
-      <MapPageFrame participantJapaneseCopy={isLearner}>
+      <MapPageFrame>
         <section className="map-message is-error" role="alert">
           <h2>マップが見つかりません</h2>
           <p>指定されたIDのマップは存在しません。</p>
@@ -2588,7 +2600,7 @@ export default function MapPage({
 
   if (state.status === "stage-blocked") {
     return (
-      <MapPageFrame participantJapaneseCopy={isLearner}>
+      <MapPageFrame>
         <section className="map-message" role="status">
           <h2>この活動はまだ開けません</h2>
           <p>
@@ -2607,7 +2619,7 @@ export default function MapPage({
 
   if (state.status === "error") {
     return (
-      <MapPageFrame participantJapaneseCopy={isLearner}>
+      <MapPageFrame>
         <section className="map-message is-error" role="alert">
           <h2>読み込みエラー</h2>
           <p>{state.message}</p>
@@ -2665,7 +2677,6 @@ export default function MapPage({
         {showIntegrationKitAssignment && (
           <IntegrationKitAssignmentPanel
             availableKitDefinitions={state.map.availableKitDefinitions}
-            participantJapaneseCopy={isLearner}
             disabled={
               positionSaving ||
               submitting ||
@@ -2842,7 +2853,7 @@ export default function MapPage({
                     throw new Error(
                       typeof result?.message === "string"
                         ? uiText(result.message)
-                        : "Kitを登録できませんでした。ゴールマップを確認して再試行してください。",
+                        : "キットを登録できませんでした。ゴールマップを確認して再試行してください。",
                     );
                   }
                   await reloadMapFromServer();
@@ -2945,7 +2956,7 @@ export default function MapPage({
   }
 
   return (
-    <MapPageFrame isKBMap={isKBMap} participantJapaneseCopy={isLearner}>
+    <MapPageFrame isKBMap={isKBMap}>
       <section className="map-information" aria-labelledby="map-title">
         <div>
           <p className="eyebrow">{mapDisplayName(state.map.type)}</p>
@@ -2986,16 +2997,14 @@ export default function MapPage({
       {isReadOnlyMap && (
         <p className="map-read-only-notice" role="status">
           {isRegisteredGoalMap
-            ? isLearner
-              ? `キット「${state.map.kitDefinitionName ?? "登録済み"}」の原本です。キット登録後はゴールマップを編集できません。`
-              : `Kit「${state.map.kitDefinitionName ?? "登録済み"}」の原本です。Kit登録後はゴールマップを編集できません。`
+            ? `キット「${state.map.kitDefinitionName ?? "登録済み"}」の原本です。キット登録後はゴールマップを編集できません。`
             : `提出済みの${mapDisplayName(state.map.type)}です。内容は読み取り専用です。`}
         </p>
       )}
 
       {state.map.type === "GOAL" && isRegisteredGoalMap && (
         <p className="goal-kit-registered-note" role="status">
-          このゴールマップから作成したKitを、活動 1
+          このゴールマップから作成したキットを、活動 1
           セッション作成時に選択できます。
         </p>
       )}
@@ -3004,8 +3013,6 @@ export default function MapPage({
         <>
           <AddConceptForm
             mapId={state.map.id}
-            mapType={state.map.type}
-            participantJapaneseCopy={isLearner}
             concepts={state.map.concepts}
             disabled={
               positionSaving || submitting || mergingConcepts || isReadOnlyMap
@@ -3026,8 +3033,6 @@ export default function MapPage({
           />
 
           <AddLinkForm
-            mapType={state.map.type}
-            participantJapaneseCopy={isLearner}
             disabled={
               positionSaving ||
               submitting ||
@@ -3044,12 +3049,11 @@ export default function MapPage({
       )}
 
       {state.map.concepts.length === 0 && !state.map.kitDefinitionId ? (
-        <p className="map-message">このマップには{isLearner ? "概念" : "Concept"}がありません。</p>
+        <p className="map-message">このマップには概念がありません。</p>
       ) : (
         <ConceptCanvas
           mapId={state.map.id}
           mapType={state.map.type}
-          participantJapaneseCopy={isLearner}
           concepts={state.map.concepts}
           links={state.map.links}
           kitDefinitionName={state.map.kitDefinitionName}
@@ -3129,7 +3133,7 @@ function GoalKitRegistrationPanel({
       setError(
         registerError instanceof Error
           ? registerError.message
-          : "Kitを登録できませんでした。",
+          : "キットを登録できませんでした。",
       );
     } finally {
       setSaving(false);
@@ -3140,17 +3144,17 @@ function GoalKitRegistrationPanel({
     <section className="goal-kit-registration" aria-labelledby="goal-kit-title">
       <div>
         <p className="home-card-kicker">Kit-Buildの教材</p>
-        <h2 id="goal-kit-title">このゴールマップをKitとして登録</h2>
+        <h2 id="goal-kit-title">このゴールマップをキットとして登録</h2>
         <p>
-          登録すると現在のConceptとLinkを部品にし、ゴールマップ原本を読み取り専用にします。
-          セッションで使うにはConceptを1つ以上登録してください。
+          現在の概念とリンクをキットの部品として登録します。登録後のゴールマップは読み取り専用になります。
+          セッションで使うには概念を1件以上登録してください。
         </p>
         <p className="goal-kit-counts">
-          現在の内容：{conceptCount} Concept・{linkCount} Link
+          現在の内容：概念 {conceptCount}件・リンク {linkCount}件
         </p>
       </div>
       <form onSubmit={(event) => void submit(event)}>
-        <label htmlFor="goal-kit-name">Kit名</label>
+        <label htmlFor="goal-kit-name">キット名</label>
         <div className="goal-map-create-control">
           <input
             id="goal-kit-name"
@@ -3164,7 +3168,7 @@ function GoalKitRegistrationPanel({
             className="home-primary-button"
             disabled={disabled || saving || conceptCount === 0}
           >
-            {saving ? "登録中…" : "Kitとして登録"}
+            {saving ? "登録中…" : "キットとして登録"}
           </button>
         </div>
         {error && (
@@ -3300,7 +3304,6 @@ function MapEditorShell({
   ) => Promise<ConceptPosition | null>;
   onLinkPositionSave?: (linkId:string,position:Point)=>Promise<boolean>;
 }) {
-  const participantJapaneseCopy = isLearner;
   const [drawer, setDrawer] = useState<MapEditorDrawerState>({
     kind: "closed",
   });
@@ -3368,8 +3371,6 @@ function MapEditorShell({
   const [reconnectionBlocked, setReconnectionBlocked] = useState(false);
   const reconnectionAllowed = map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
     (map.type === "PRIOR" || map.type === "KB" || map.type === "INTEGRATION") && isLearner && !readOnly && !deadlineReached && !reconnectionBlocked && map.status === "DRAFT";
-  const integrationMap = map.type === "INTEGRATION";
-  const conceptTerm = integrationMap || participantJapaneseCopy ? "概念" : "Concept";
   const validReconnection = reconnectionAllowed && reconnectionDraft?.mapId === map.id &&
     isObservationContextCurrent(reconnectionDraft.context) &&
     (sameSavedLink(map.links.find(l => l.id === reconnectionDraft?.id), reconnectionDraft.original) ||
@@ -3610,7 +3611,7 @@ function MapEditorShell({
         message:
           error instanceof Error
             ? error.message
-            : `${conceptTerm}を追加できませんでした。時間をおいて再度お試しください。`,
+            : `概念を追加できませんでした。時間をおいて再度お試しください。`,
       });
     } finally {
       setDrawerSaving(false);
@@ -3683,7 +3684,7 @@ function MapEditorShell({
         message:
           error instanceof Error
             ? error.message
-            : `${conceptTerm}を削除できませんでした。時間をおいて再度お試しください。`,
+            : `概念を削除できませんでした。時間をおいて再度お試しください。`,
       });
     } finally {
       setDrawerSaving(false);
@@ -3761,7 +3762,7 @@ function MapEditorShell({
       await onSaveLinkLabel(activeLink, label);
       setDrawerFeedback({
         type: "success",
-        message: "リンクラベルを保存しました。",
+        message: "リンク名を保存しました。",
       });
     } catch (error) {
       setDrawerFeedback({
@@ -3769,7 +3770,7 @@ function MapEditorShell({
         message:
           error instanceof Error
             ? error.message
-            : "リンクラベルを保存できませんでした。時間をおいて再度お試しください。",
+            : "リンク名を保存できませんでした。時間をおいて再度お試しください。",
       });
     } finally {
       setDrawerSaving(false);
@@ -3794,7 +3795,7 @@ function MapEditorShell({
         message:
           error instanceof Error
             ? error.message
-            : participantJapaneseCopy ? "リンクを削除できませんでした。時間をおいて再度お試しください。" : "Linkを削除できませんでした。時間をおいて再度お試しください。",
+            : "リンクを削除できませんでした。時間をおいて再度お試しください。",
       });
     } finally {
       setDrawerSaving(false);
@@ -4041,7 +4042,9 @@ function MapEditorShell({
                   (linkCreation !== null || validReconnection !== null) ||
                   !undoRedoState.canUndo
                 }
-                title={undoRedoState.undoOperation?.operationType}
+                title={undoRedoState.undoOperation
+                  ? historyOperationLabels[undoRedoState.undoOperation.operationType] ?? "直前の操作を元に戻す"
+                  : undefined}
                 onClick={() => void onUndoRedo?.("UNDO")}
               >
                 元に戻す
@@ -4056,7 +4059,9 @@ function MapEditorShell({
                   (linkCreation !== null || validReconnection !== null) ||
                   !undoRedoState.canRedo
                 }
-                title={undoRedoState.redoOperation?.operationType}
+                title={undoRedoState.redoOperation
+                  ? historyOperationLabels[undoRedoState.redoOperation.operationType] ?? "元に戻した操作をやり直す"
+                  : undefined}
                 onClick={() => void onUndoRedo?.("REDO")}
               >
                 やり直す
@@ -4189,7 +4194,7 @@ function MapEditorShell({
                 「{linkCreation.label}」
                 {map.type === "GOAL" && !onLinkPositionSave
                   ? "の両端を概念へ接続してください。"
-                  : `の中央をドラッグして配置し、両端を${participantJapaneseCopy ? "概念" : "Concept"}へ接続してください。`}
+                  : `の中央をドラッグして配置し、両端を概念へ接続してください。`}
               </span>
               <button
                 type="button"
@@ -4216,9 +4221,7 @@ function MapEditorShell({
           <ConceptCanvas
             mapId={map.id}
             mapType={map.type}
-            participantJapaneseCopy={participantJapaneseCopy}
             fitRef={canvasFitRef}
-            kitPaletteCopy={participantJapaneseCopy ? "kits" : "parts"}
             integrationKbReference={isLearner && map.type === "INTEGRATION" &&
               map.sessionId && map.sessionStageId
               ? { sessionId: map.sessionId, available: !readOnly && !deadlineReached }
@@ -4300,7 +4303,7 @@ function MapEditorShell({
               </h2>
               <button
                 type="button"
-                aria-label={participantJapaneseCopy ? "編集欄を閉じる" : "Drawerを閉じる"}
+                aria-label="編集欄を閉じる"
                 disabled={drawerSaving || additionalBusy}
                 onClick={cancelDrawer}
               >
@@ -4348,7 +4351,7 @@ function MapEditorShell({
                 className="map-editor-drawer-form"
                 onSubmit={startLinkCreation}
               >
-                <label htmlFor="map-editor-link-label">{integrationMap || participantJapaneseCopy ? "リンク名称" : "リンクラベル"}</label>
+                <label htmlFor="map-editor-link-label">リンク名</label>
                 <input
                   id="map-editor-link-label"
                   type="text"
@@ -4361,8 +4364,8 @@ function MapEditorShell({
                 />
                 <p className="map-editor-drawer-hint">
                   {map.type === "GOAL" && !onLinkPositionSave
-                    ? "ラベルを入力し、リンクの両端を概念へドラッグして接続します。"
-                    : `${integrationMap ? "名称" : "ラベル"}を入力して部品を追加した後、中央を配置し、両端を概念へドラッグして接続します。`}
+                    ? "リンク名を入力し、両端を概念へドラッグして接続します。"
+                    : "リンク名を入力して追加し、中央を配置してから両端を概念へドラッグします。"}
                 </p>
                 <div className="map-editor-drawer-actions">
                   <button
@@ -4501,14 +4504,14 @@ function MapEditorShell({
               >
                 <p className="map-editor-drawer-hint">
                   選択中のリンク：<strong>{activeLink.label}</strong>
-                  {map.type === "KB" && `。削除すると対応する${participantJapaneseCopy ? "キットのリンク部品" : "リンク部品"}をパレットから再配置できます。`}
+                  {map.type === "KB" && `。削除すると対応するキットのリンク部品をパレットから再配置できます。`}
                 </p>
                 {reconnectionAllowed && <button type="button" disabled={drawerSaving || interactionLocked || validReconnection !== null || linkCreation !== null}
                   onClick={() => canvasFitRef.current?.editConnection?.(activeLink)}>接続を編集</button>}
                 {canEditLinkLabel ? (
                   <>
                     <label htmlFor="map-editor-link-edit-label">
-                      {integrationMap || participantJapaneseCopy ? "リンク名称" : "リンクラベル"}
+                      リンク名
                     </label>
                     <input
                       id="map-editor-link-edit-label"
@@ -4525,7 +4528,7 @@ function MapEditorShell({
                   </>
                 ) : (
                   <p className="link-label-fixed">
-                    {participantJapaneseCopy ? "キット由来のリンク名称" : `Kit由来の${integrationMap ? "リンク名称" : "リンクラベル"}`}: <strong>{activeLink.label}</strong>
+                    キット由来のリンク名：<strong>{activeLink.label}</strong>
                   </p>
                 )}
                 <dl className="map-editor-link-endpoints">
@@ -4539,7 +4542,7 @@ function MapEditorShell({
                   </div>
                 </dl>
                 <p className="map-editor-drawer-hint">
-                  {participantJapaneseCopy ? "接続元・接続先はキャンバス上のリンクのハンドルをドラッグして変更できます。" : <>接続元・接続先はCanvas上のLink handleをドラッグして変更できます。</>}
+                  接続先を変えるには、キャンバス上でリンクの端をドラッグします。
                 </p>
                 <div className="map-editor-drawer-actions">
                   <button
@@ -4548,7 +4551,7 @@ function MapEditorShell({
                     disabled={drawerSaving || interactionLocked}
                     onClick={() => void handleLinkDelete()}
                   >
-                    {participantJapaneseCopy ? "リンクを削除" : "Linkを削除"}
+                    リンクを削除
                   </button>
                   {canEditLinkLabel && (
                     <button
@@ -4638,7 +4641,7 @@ export function KitBuildFeedbackCheckButton({
 
 export function KitLinkFeedbackLegend({ mismatchLabel = "不一致" }: { mismatchLabel?: string } = {}) {
   return (
-    <p className="kit-practice-link-legend" aria-label="リンク判定の凡例">
+    <p className="kit-practice-link-legend" aria-label="関係判定の凡例">
       <span className="is-match">✓ 一致（緑）</span>
       <span className="is-mismatch">! {mismatchLabel}（赤）</span>
       <span>青い枠は選択中のリンクです。</span>
@@ -4677,11 +4680,10 @@ export function KitBuildFeedbackResultDisplay({
 function MapPageFrame({
   children,
   isKBMap = false,
-  participantJapaneseCopy = false,
 }: {
   children: React.ReactNode;
   isKBMap?: boolean;
-  participantJapaneseCopy?: boolean;
+
 }) {
   return (
     <main className="page map-page">
@@ -4691,18 +4693,14 @@ function MapPageFrame({
       <header className="map-page-heading">
         <p className="eyebrow">
           {isKBMap
-            ? participantJapaneseCopy ? "Kit-Buildの概念・リンクの再構成" : "Kit-Build Concept / Link再構成"
+            ? "Kit-Buildの概念・リンクの再構成"
             : "概念マップ"}
         </p>
-        <h1>{isKBMap ? "Kit-Build マップ" : participantJapaneseCopy ? "概念マップ" : "Concept マップ"}</h1>
+        <h1>{isKBMap ? "Kit-Build マップ" : "概念マップ"}</h1>
         <p className="description">
           {isKBMap
-            ? participantJapaneseCopy
-              ? "キット一覧から概念とリンク部品を配置し、接続ハンドルを使って自分でつなぎます。"
-              : "Kit PaletteからConceptとLinking Wordを配置し、handleで学習者自身が接続します。"
-            : participantJapaneseCopy
-              ? "概念の操作と、マップ内のリンク作成・編集・削除・再接続ができます。"
-              : "Conceptの操作と、マップ内のLink作成・編集・削除・再接続ができます。"}
+            ? "パレットから概念と関係語を配置し、リンクの端を概念につなぎます。"
+            : "概念やリンクを追加・編集でき、リンクの接続先も変更できます。"}
         </p>
       </header>
       {children}
@@ -4724,8 +4722,6 @@ export function ConceptCanvas({
   kitDefinitionName,
   kitConcepts,
   kitLinks,
-  participantJapaneseCopy = false,
-  kitPaletteCopy = "parts",
   integrationKbReference,
   readOnly,
   snapshotZoom,
@@ -4777,9 +4773,9 @@ export function ConceptCanvas({
   kitDefinitionName: string | null;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
-  participantJapaneseCopy?: boolean;
+
   /** Tutorial-only wording; keep production and legacy Map terminology unchanged. */
-  kitPaletteCopy?: "parts" | "kits";
+
   integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
@@ -4846,8 +4842,6 @@ export function ConceptCanvas({
     targetId?: string,
   ) => void;
 }) {
-  const integrationMap = mapType === "INTEGRATION";
-  const japanesePractice = mapType === "KB" && kitPaletteCopy === "kits";
   const [showKbReference, setShowKbReference] = useState(() => Boolean(integrationKbReference && "sessionId" in integrationKbReference));
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const [materialsSize, setMaterialsSize] = useState(2);
@@ -4855,10 +4849,6 @@ export function ConceptCanvas({
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
-  const japaneseUi = integrationMap || japanesePractice || participantJapaneseCopy;
-  const conceptTerm = japaneseUi ? "概念" : "Concept";
-  const connectionConceptTerm = mapType === "PRIOR" && learnerConnectionGestures ? "概念" : conceptTerm;
-  const nameTerm = japaneseUi ? "名称" : "label";
   const conceptDisplayLabelsById = displayLabelsByConceptId ??
     (mapType === "INTEGRATION"
       ? buildDuplicateConceptDisplayLabels(concepts)
@@ -5362,7 +5352,7 @@ export function ConceptCanvas({
           message:
             error instanceof Error
               ? error.message
-              : `${integrationMap || participantJapaneseCopy ? "キットの概念" : "Kit Concept"}を配置できませんでした。`,
+              : mapType === "INTEGRATION" ? "キットの概念を取り込めませんでした。" : "キットの概念を配置できませんでした。",
         });
       } finally {
         setKitConceptSavingId(null);
@@ -5402,7 +5392,7 @@ export function ConceptCanvas({
     });
     setPaletteFeedback({
       type: "success",
-      message: `「${item.label}」の中央を配置し、両端を${conceptTerm}へ接続してください。`,
+      message: `「${item.label}」の中央を配置し、両端を概念へ接続してください。`,
     });
   }
 
@@ -5433,9 +5423,7 @@ export function ConceptCanvas({
     } catch {
       setPaletteFeedback({
         type: "error",
-        message: japanesePractice
-          ? "キットの部品を読み取れませんでした。もう一度ドラッグしてください。"
-          : participantJapaneseCopy ? "キット部品を読み取れませんでした。もう一度ドラッグしてください。" : "Kit部品を読み取れませんでした。もう一度ドラッグしてください。",
+        message: "キット部品を読み取れませんでした。もう一度ドラッグしてください。",
       });
     }
   }
@@ -5560,14 +5548,14 @@ export function ConceptCanvas({
       setLinkReconnectFeedback({
         linkId: link.id,
         type: "saving",
-        message: japanesePractice || participantJapaneseCopy ? "リンクを再接続中…" : "Linkを再接続中…",
+        message: "リンクを再接続中…",
       });
       try {
         await onLinkReconnect(link, sourceConceptId, targetConceptId);
         setLinkReconnectFeedback({
           linkId: link.id,
           type: "success",
-        message: japanesePractice || participantJapaneseCopy ? "リンクを再接続しました。" : "handle操作でLinkを再接続しました。",
+        message: "リンクを再接続しました。",
         });
       } catch (error) {
         setLinkReconnectFeedback({
@@ -5629,7 +5617,7 @@ export function ConceptCanvas({
       let createdLinkId: string | void;
       if (updated.kind === "kit") {
         if (!updated.kitLinkItemId) {
-          throw new Error(japaneseUi ? "キットのリンク部品を確認できませんでした。" : "Kit Link部品を確認できませんでした。");
+          throw new Error("キットのリンク部品を確認できませんでした。");
         }
         createdLinkId = await onKitLinkCreate(
           mapId,
@@ -5639,7 +5627,7 @@ export function ConceptCanvas({
         );
       } else {
         if (!onMapLinkCreate) {
-          throw new Error(japaneseUi ? "リンク作成処理を利用できませんでした。" : "Link作成処理を利用できませんでした。");
+          throw new Error("リンクを作成できませんでした。");
         }
         createdLinkId = await onMapLinkCreate(
           updated.sourceConceptId,
@@ -5675,7 +5663,7 @@ export function ConceptCanvas({
       const message =
         error instanceof Error
           ? error.message
-          : japaneseUi ? "キットのリンクを保存できませんでした。" : "Kit Linkを保存できませんでした。";
+          : "キットのリンクを保存できませんでした。";
       updateTemporaryConnector(connector.id, (candidate) => ({
         ...candidate,
         saving: false,
@@ -5694,7 +5682,7 @@ export function ConceptCanvas({
     event.currentTarget.setPointerCapture(event.pointerId);
     setPaletteFeedback({
       type: "saving",
-      message: `「${part.label}」を押したまま${japaneseUi ? "キャンバス" : "Canvas"}へ移動してください。`,
+      message: `「${part.label}」を押したままキャンバスへ移動してください。`,
     });
   }
 
@@ -5708,7 +5696,7 @@ export function ConceptCanvas({
     if (!point || !canvas?.contains(hit ?? null)) {
       setPaletteFeedback({
         type: "error",
-      message: japaneseUi ? "キャンバス内で指を離してください。部品はまだ使用されていません。" : "Canvas内で指を離してください。部品はまだ使用されていません。",
+      message: "キャンバス内で指を離してください。部品はまだ使用されていません。",
       });
       return;
     }
@@ -5843,7 +5831,7 @@ export function ConceptCanvas({
     setLinkReconnectFeedback({
       linkId: link.id,
       type: "saving",
-        message: japaneseUi ? "リンクを再接続中…" : "Linkを再接続中…",
+        message: "リンクを再接続中…",
     });
 
     try {
@@ -5853,7 +5841,7 @@ export function ConceptCanvas({
       setLinkReconnectFeedback({
         linkId: link.id,
         type: "success",
-        message: japaneseUi ? "リンクを再接続しました。" : "Linkを再接続しました。",
+        message: "リンクを再接続しました。",
       });
     } catch (error) {
       setReconnectSourceConceptId(link.sourceConceptId);
@@ -5864,7 +5852,7 @@ export function ConceptCanvas({
         message:
           error instanceof Error
             ? error.message
-            : japaneseUi ? "リンクを再接続できませんでした。時間をおいて再度お試しください。" : "Linkを再接続できませんでした。時間をおいて再度お試しください。",
+            : "リンクを再接続できませんでした。時間をおいて再度お試しください。",
       });
     } finally {
       setReconnectingLinkId(null);
@@ -5914,7 +5902,7 @@ export function ConceptCanvas({
       setLinkLabelFeedback({
         linkId: link.id,
         type: "error",
-      message: `${integrationMap || participantJapaneseCopy ? "リンク名称" : "Link label"}を入力してください。`,
+      message: `リンク名を入力してください。`,
       });
       return;
     }
@@ -5923,7 +5911,7 @@ export function ConceptCanvas({
     setLinkLabelFeedback({
       linkId: link.id,
       type: "saving",
-      message: `${integrationMap || participantJapaneseCopy ? "リンク名称" : "Link label"}を保存中…`,
+      message: `リンク名を保存中…`,
     });
 
     try {
@@ -5932,7 +5920,7 @@ export function ConceptCanvas({
       setLinkLabelFeedback({
         linkId: link.id,
         type: "success",
-      message: `${integrationMap || participantJapaneseCopy ? "リンク名称" : "Link label"}を保存しました。`,
+      message: `リンク名を保存しました。`,
       });
     } catch (error) {
       setLinkLabelFeedback({
@@ -5941,7 +5929,7 @@ export function ConceptCanvas({
         message:
           error instanceof Error
             ? error.message
-            : `${integrationMap || participantJapaneseCopy ? "リンク名称" : "Link label"}を保存できませんでした。時間をおいて再度お試しください。`,
+            : `リンク名を保存できませんでした。時間をおいて再度お試しください。`,
       });
     } finally {
       setLinkLabelSaving(false);
@@ -5962,7 +5950,7 @@ export function ConceptCanvas({
     setLinkDeleteFeedback({
       linkId: link.id,
       type: "deleting",
-      message: participantJapaneseCopy ? "リンクを削除中…" : "Linkを削除中…",
+      message: "リンクを削除中…",
     });
 
     try {
@@ -5978,7 +5966,7 @@ export function ConceptCanvas({
         message:
           error instanceof Error
             ? error.message
-            : participantJapaneseCopy ? "リンクを削除できませんでした。時間をおいて再度お試しください。" : "Linkを削除できませんでした。時間をおいて再度お試しください。",
+            : "リンクを削除できませんでした。時間をおいて再度お試しください。",
       });
     } finally {
       setDeletingLinkId(null);
@@ -5997,7 +5985,7 @@ export function ConceptCanvas({
       setLabelFeedback({
         conceptId: concept.id,
         type: "error",
-      message: `${integrationMap || participantJapaneseCopy ? "概念名" : "Concept名"}を入力してください。`,
+      message: `概念名を入力してください。`,
       });
       return;
     }
@@ -6006,7 +5994,7 @@ export function ConceptCanvas({
     setLabelFeedback({
       conceptId: concept.id,
       type: "saving",
-      message: `${integrationMap || participantJapaneseCopy ? "名称" : "label"}を保存中…`,
+      message: `概念名を保存中…`,
     });
 
     try {
@@ -6016,7 +6004,7 @@ export function ConceptCanvas({
       setLabelFeedback({
         conceptId: concept.id,
         type: "success",
-      message: `${integrationMap || participantJapaneseCopy ? "名称" : "label"}を保存しました。`,
+      message: `概念名を保存しました。`,
       });
     } catch (error) {
       setLabelFeedback({
@@ -6025,7 +6013,7 @@ export function ConceptCanvas({
         message:
           error instanceof Error
             ? error.message
-            : `${integrationMap || participantJapaneseCopy ? "概念名" : "Concept名"}を保存できませんでした。時間をおいて再度お試しください。`,
+            : `概念名を保存できませんでした。時間をおいて再度お試しください。`,
       });
     } finally {
       setLabelSaving(false);
@@ -6084,7 +6072,7 @@ export function ConceptCanvas({
         message:
           error instanceof Error
             ? error.message
-            : `${integrationMap || participantJapaneseCopy ? "概念" : "Concept"}を削除できませんでした。時間をおいて再度お試しください。`,
+            : `概念を削除できませんでした。時間をおいて再度お試しください。`,
       });
     } finally {
       deletingConceptRef.current = null;
@@ -6562,22 +6550,21 @@ export function ConceptCanvas({
             </section>
           )}
           {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
-            <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={kitPaletteCopy === "kits" ? "キット一覧" : "教材部品パレット"}>
+            <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={mapType === "INTEGRATION" ? "キット一覧" : "パレット"}>
               <div className="kit-palette-heading">
                 <div>
-                  {mapType !== "KB" && <p className="eyebrow">{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧" : "Kit Palette"}</p>}
-                  <h2>{mapType === "KB" || mapType === "INTEGRATION" ? "キット一覧" : kitDefinitionName}</h2>
+                  <h2>{mapType === "INTEGRATION" ? "キット一覧" : "パレット"}</h2>
                 </div>
               </div>
               <p className="kit-palette-instructions">キットから部品をドラッグして配置します。</p>
               <label className="kit-palette-search">
-                <span>{kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}</span>
+                <span>{mapType === "INTEGRATION" ? "キット一覧を検索" : "パレットを検索"}</span>
                 <input
                   type="search"
                   value={kitPartQuery}
                   onChange={(event) => setKitPartQuery(event.target.value)}
                   placeholder="概念名・関係語"
-                  aria-label={kitPaletteCopy === "kits" || participantJapaneseCopy ? "キット一覧を検索" : "Kit部品を検索"}
+                  aria-label={mapType === "INTEGRATION" ? "キット一覧を検索" : "パレットを検索"}
                 />
               </label>
               <div className="kit-palette-groups">
@@ -6629,7 +6616,7 @@ export function ConceptCanvas({
                     })}
                     {visibleKitConcepts.length === 0 && (
                       <li className="kit-palette-empty" role="status">
-                        {kitPaletteCopy === "kits" || integrationMap ? "該当する概念はありません。" : "該当するConcept部品はありません。"}
+                        該当する概念はありません。
                       </li>
                     )}
                   </ul>
@@ -6682,7 +6669,7 @@ export function ConceptCanvas({
                     })}
                     {visibleKitLinks.length === 0 && (
                       <li className="kit-palette-empty" role="status">
-                        {kitPaletteCopy === "kits" ? "該当するリンクはありません。" : "該当するLinking Word部品はありません。"}
+                        該当する関係語はありません。
                       </li>
                     )}
                   </ul>
@@ -6712,9 +6699,9 @@ export function ConceptCanvas({
               <span aria-hidden="true">&nbsp;</span>
             ) : connectionPreview ? (
               <p>
-                選択したリンクの端を接続する{connectionConceptTerm}へドラッグしてください。
+                選択したリンクの端を接続する概念へドラッグしてください。
                 {connectionPreview.hoveredConceptId
-                  ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? connectionConceptTerm}。離すと接続します。`
+                  ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? "概念"}。離すと接続します。`
                   : ""}{" "}
                 Escでこの接続操作を中止できます。
               </p>
@@ -6777,13 +6764,13 @@ export function ConceptCanvas({
         className="concept-canvas-viewport"
         ref={canvasViewportRef}
         role="region"
-        aria-label={`${conceptTerm}キャンバス。横スクロールして右側へ移動できます。`}
+        aria-label={`概念キャンバス。横スクロールして右側へ移動できます。`}
         tabIndex={0}
       >
         <div
           className={`concept-canvas${readOnly ? " is-read-only" : ""}`}
           role="list"
-          aria-label={`${conceptTerm}一覧`}
+          aria-label={`概念一覧`}
           style={{
             width: `${surfaceWidth}px`,
             height: `${surfaceHeight}px`,
@@ -6798,7 +6785,7 @@ export function ConceptCanvas({
           <svg
             className="concept-edges"
             role="group"
-            aria-label={`${conceptTerm}間のリンク`}
+            aria-label={`概念間のリンク`}
             width={surfaceWidth}
             height={surfaceHeight}
             viewBox={`0 0 ${surfaceWidth} ${surfaceHeight}`}
@@ -6890,7 +6877,7 @@ export function ConceptCanvas({
                     d={geometry.path}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${japanesePractice || participantJapaneseCopy ? "リンク" : "Link"} ${edge.id}: ${sourceLabel} → ${edge.label} → ${targetLabel}`}
+                    aria-label={`リンク ${edge.id}: ${sourceLabel} → ${edge.label} → ${targetLabel}`}
                     aria-description={resultLabel}
                     aria-pressed={selectedLinkId === edge.id}
                     onClick={() => {
@@ -7095,7 +7082,7 @@ export function ConceptCanvas({
                   type="button"
                   className="link-connector-label"
                     aria-label={canMoveConnector
-                    ? `${integrationMap || participantJapaneseCopy ? "リンク" : "Link"} ${edge.label}の中央をドラッグして移動。クリックで選択`
+                    ? `リンク ${edge.label}の中央をドラッグして移動。クリックで選択`
                     : `リンク ${edge.label}を選択`}
                   aria-description={resultLabel}
                   title={
@@ -7250,7 +7237,7 @@ export function ConceptCanvas({
                 key={concept.id}
                 role="listitem"
                 tabIndex={canOpenConceptDrawer ? 0 : undefined}
-                aria-label={canOpenConceptDrawer ? `${displayLabel} ${conceptTerm}` : undefined}
+                aria-label={canOpenConceptDrawer ? `${displayLabel} 概念` : undefined}
                 data-concept-id={concept.id}
                 ref={(element) => {
                   if (element) {
@@ -7280,7 +7267,7 @@ export function ConceptCanvas({
                 }}
               >
                 {!usesMapEditorDrawers && (
-                  <span className="concept-node-label">{conceptTerm}</span>
+                  <span className="concept-node-label">概念</span>
                 )}
                 {concept.isSeed && (
                   <span className="concept-seed-tag">初期概念</span>
@@ -7306,7 +7293,7 @@ export function ConceptCanvas({
                   >
                     <input
                       type="text"
-                      aria-label={`${concept.label}の${nameTerm}`}
+                      aria-label={`${concept.label}の名前`}
                       value={editingLabel}
                       autoComplete="off"
                       autoFocus
@@ -7345,7 +7332,7 @@ export function ConceptCanvas({
                     <p>
                       {concept.isMergeResult && allowMergeRelease
                         ? mergeReleaseNotice
-                        : integrationMap ? "この概念を削除しますか？" : "このConceptを削除しますか？"}
+                        : "この概念を削除しますか？"}
                     </p>
                     <p className="concept-delete-id">
                       ID末尾: {concept.id.slice(-6)}
@@ -7400,7 +7387,7 @@ export function ConceptCanvas({
                         aria-label={`「${concept.label}」を削除`}
                         title={
                           concept.isMergeResult && !allowMergeRelease
-                        ? integrationMap || participantJapaneseCopy ? "マージの由来情報を保持するため削除できません。" : "Merge lineageを保持するため削除できません。"
+                        ? "マージの由来情報を保持するため削除できません。"
                             : undefined
                         }
                         disabled={
@@ -7424,7 +7411,7 @@ export function ConceptCanvas({
                       <p className="concept-merge-protected-notice">
                         {allowMergeRelease
                           ? mergeReleaseNotice
-                          : integrationMap || participantJapaneseCopy ? "マージの履歴を保持するため、この概念は削除できません。" : "Mergeの履歴を保持するため、このConceptは削除できません。"}
+                          : "マージの履歴を保持するため、この概念は削除できません。"}
                       </p>
                     )}
                   </>
@@ -7454,7 +7441,7 @@ export function ConceptCanvas({
       </div>
       {!usesMapEditorDrawers && edges.length > 0 && !readOnly && (
         <label className="link-selection-control" htmlFor="link-selection">
-          {japaneseUi ? "リンク選択" : "Link選択"}
+          リンク選択
           <select
             id="link-selection"
             value={selectedLinkId ?? ""}
@@ -7472,7 +7459,7 @@ export function ConceptCanvas({
               else cancelLinkLabelEdit();
             }}
           >
-            <option value="">{japaneseUi ? "リンクを選択してください" : "Linkを選択してください"}</option>
+            <option value="">リンクを選択してください</option>
             {edges.map((edge) => (
               <option key={edge.id} value={edge.id}>
                 {conceptsById.get(edge.source)?.label ?? edge.source} →{" "}
@@ -7487,7 +7474,7 @@ export function ConceptCanvas({
       {!usesMapEditorDrawers && selectedLink && !readOnly && (
         <form
           className="link-label-edit-panel"
-          aria-label={japaneseUi ? "リンク名称の編集" : "Link label編集"}
+          aria-label="リンク名の編集"
           onSubmit={(event) => {
             if (!canEditLinkLabel) {
               event.preventDefault();
@@ -7497,17 +7484,17 @@ export function ConceptCanvas({
           }}
         >
           <div className="link-label-edit-context">
-            <p className="eyebrow">{japaneseUi ? "選択中のリンク" : "選択中のLink"}</p>
+            <p className="eyebrow">選択中のリンク</p>
             <p className="link-label-edit-summary">
               {selectedSourceConcept?.label ?? selectedLink.sourceConceptId}
               <span aria-hidden="true"> → </span>
               {selectedTargetConcept?.label ?? selectedLink.targetConceptId}
             </p>
-            <p className="link-label-edit-id">{participantJapaneseCopy ? "リンクID" : "Link ID"}: {selectedLink.id}</p>
+            <p className="link-label-edit-id">リンクID: {selectedLink.id}</p>
           </div>
           {canEditLinkLabel ? (
             <>
-              <label htmlFor="link-label-edit-input">{japaneseUi ? "リンク名称" : "Link label"}</label>
+              <label htmlFor="link-label-edit-input">リンク名</label>
               <input
                 id="link-label-edit-input"
                 type="text"
@@ -7523,7 +7510,7 @@ export function ConceptCanvas({
             </>
           ) : (
             <p className="link-label-fixed">
-              {participantJapaneseCopy ? "キットのリンク由来の名称" : integrationMap ? "Kitリンク由来の名称" : "Kit Link由来のlabel"}: <strong>{selectedLink.label}</strong>
+              キット由来のリンク名：<strong>{selectedLink.label}</strong>
             </p>
           )}
           <div className="link-label-edit-actions">
@@ -7563,7 +7550,7 @@ export function ConceptCanvas({
               }
               onClick={() => beginLinkDeleteConfirmation(selectedLink)}
             >
-              Linkを削除
+              リンクを削除
             </button>
           </div>
           {linkLabelFeedback?.linkId === selectedLink.id && (
@@ -7575,7 +7562,7 @@ export function ConceptCanvas({
               {linkLabelFeedback.message}
             </p>
           )}
-          <section className="link-reconnect-panel" aria-label={japaneseUi ? "リンク再接続" : "Link再接続"}>
+          <section className="link-reconnect-panel" aria-label="リンク再接続">
             <h3>接続先変更</h3>
             <div className="link-reconnect-fields">
               <label htmlFor="link-reconnect-source">
@@ -7670,9 +7657,9 @@ export function ConceptCanvas({
             <div
               className="link-delete-confirmation"
               role="group"
-              aria-label={participantJapaneseCopy ? "リンク削除確認" : "Link削除確認"}
+              aria-label="リンク削除確認"
             >
-              <p>{participantJapaneseCopy ? "このリンクを削除しますか？削除後は取り消せません。" : "このLinkを削除しますか？削除後は取り消せません。"}</p>
+              <p>このリンクを削除しますか？削除後は取り消せません。</p>
               <div className="link-label-edit-actions">
                 <button
                   className="link-delete-confirm-button"
@@ -7716,8 +7703,8 @@ export function ConceptCanvas({
         {readOnly
           ? "提出済みマップは読み取り専用です。"
           : onLinkPositionSave
-            ? `${conceptTerm}や${japaneseUi ? "リンク" : "Link"}の文字部分は、ドラッグを離した位置で保存します。`
-            : `${conceptTerm}をドラッグすると、移動後の位置を保存します。`}
+            ? `概念やリンクの文字部分は、ドラッグを離した位置で保存します。`
+            : `概念をドラッグすると、移動後の位置を保存します。`}
       </p>
     </section>
   );
@@ -7883,7 +7870,6 @@ export function IntegrationConceptMergeForm({
   onMerge,
   onSelectionChange,
   localPractice = false,
-  resultNameLabel = "マージ後の名称",
 }: {
   concepts: Concept[];
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
@@ -7892,7 +7878,6 @@ export function IntegrationConceptMergeForm({
   onMerge: (conceptIds: [string, string], label: string) => Promise<void>;
   onSelectionChange?: (conceptIds: [string, string]) => void;
   localPractice?: boolean;
-  resultNameLabel?: string;
 }) {
   const [firstConceptId, setFirstConceptId] = useState("");
   const [secondConceptId, setSecondConceptId] = useState("");
@@ -7981,7 +7966,7 @@ export function IntegrationConceptMergeForm({
   }
 
   return (
-    <section className="integration-concept-merge" aria-label="概念のマージ">
+    <section className="integration-concept-merge" aria-label="概念をマージ">
       <div className="integration-concept-merge-heading">
         <h3>概念をマージ</h3>
         <p>
@@ -8038,7 +8023,7 @@ export function IntegrationConceptMergeForm({
             </select>
           </label>
           <label className="integration-concept-merge-label">
-            {resultNameLabel}
+            統合後の名前
             <input
               type="text"
               value={label}
@@ -8079,20 +8064,15 @@ export function IntegrationConceptMergeForm({
 
 function AddConceptForm({
   mapId,
-  mapType,
-  participantJapaneseCopy = false,
   concepts,
   disabled = false,
   onCreated,
 }: {
   mapId: string;
-  mapType: MapResponse["type"];
-  participantJapaneseCopy?: boolean;
   concepts: Concept[];
   disabled?: boolean;
   onCreated: (concept: Concept) => void;
 }) {
-  const conceptTerm = mapType === "INTEGRATION" || participantJapaneseCopy ? "概念" : "Concept";
   const [label, setLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<
@@ -8129,10 +8109,10 @@ function AddConceptForm({
         } | null;
         const message =
           response.status === 404
-            ? `マップが見つからないため、${conceptTerm}を保存できませんでした。`
+            ? `マップが見つからないため、概念を保存できませんでした。`
             : typeof errorBody?.message === "string"
               ? uiText(errorBody.message)
-              : `${conceptTerm}を保存できませんでした。時間をおいて再度お試しください。`;
+              : `概念を保存できませんでした。時間をおいて再度お試しください。`;
 
         setFeedback({ type: "error", message });
         return;
@@ -8141,7 +8121,7 @@ function AddConceptForm({
       const concept = (await response.json()) as Concept;
       onCreated(concept);
       setLabel("");
-      setFeedback({ type: "success", message: `${conceptTerm}を追加しました。` });
+      setFeedback({ type: "success", message: `概念を追加しました。` });
     } catch {
       setFeedback({
         type: "error",
@@ -8155,7 +8135,7 @@ function AddConceptForm({
 
   return (
     <form className="add-concept-form" onSubmit={handleSubmit}>
-      <label htmlFor="concept-label">{conceptTerm}を追加</label>
+      <label htmlFor="concept-label">概念を追加</label>
       <div className="add-concept-controls">
         <input
           id="concept-label"
@@ -8164,7 +8144,7 @@ function AddConceptForm({
           autoComplete="off"
           value={label}
           onChange={(event) => setLabel(event.target.value)}
-          placeholder={`${conceptTerm}名を入力`}
+          placeholder="概念名を入力"
           disabled={saving || disabled}
           required
         />
@@ -8186,18 +8166,13 @@ function AddConceptForm({
 }
 
 function AddLinkForm({
-  mapType,
-  participantJapaneseCopy = false,
   disabled,
   onStart,
 }: {
-  mapType: MapResponse["type"];
-  participantJapaneseCopy?: boolean;
+
   disabled: boolean;
   onStart: (label: string) => void;
 }) {
-  const integrationMap = mapType === "INTEGRATION";
-  const japaneseCopy = integrationMap || participantJapaneseCopy;
   const [isOpen, setIsOpen] = useState(false);
   const [label, setLabel] = useState("");
   const [feedback, setFeedback] = useState<
@@ -8215,7 +8190,7 @@ function AddLinkForm({
     if (disabled) return;
 
     if (!label.trim()) {
-      setFeedback({ type: "error", message: `${japaneseCopy ? "リンク名称" : "リンクラベル"}を入力してください。` });
+      setFeedback({ type: "error", message: `リンク名を入力してください。` });
       return;
     }
 
@@ -8225,12 +8200,12 @@ function AddLinkForm({
     setFeedback({
       type: "success",
       message:
-        `リンクをキャンバスへ追加しました。中央を配置し、両端を${japaneseCopy ? "概念" : "Concept"}へ接続してください。`,
+        `リンクをキャンバスへ追加しました。中央を配置し、両端を概念へ接続してください。`,
     });
   }
 
   return (
-    <section className="add-link-section" aria-label={japaneseCopy ? "リンク作成" : "Link作成"}>
+    <section className="add-link-section" aria-label="リンク作成">
       {!isOpen && (
         <button
           className="add-link-open-button"
@@ -8241,14 +8216,14 @@ function AddLinkForm({
             setIsOpen(true);
           }}
         >
-          {japaneseCopy ? "リンクを追加" : "Linkを追加"}
+          リンクを追加
         </button>
       )}
       {isOpen && (
         <form className="add-link-form" onSubmit={handleSubmit}>
           <div className="add-link-fields">
             <label htmlFor="link-label">
-              {japaneseCopy ? "リンク名称" : "Link label"}
+              リンク名
               <input
                 id="link-label"
                 name="label"
@@ -8268,7 +8243,7 @@ function AddLinkForm({
               type="submit"
               disabled={disabled || !label.trim()}
             >
-              {japaneseCopy ? "リンクを追加" : "Link部品を追加"}
+              リンクを追加
             </button>
             <button
               className="add-link-cancel-button"
@@ -8305,12 +8280,11 @@ function AddLinkForm({
 
 function IntegrationKitAssignmentPanel({
   availableKitDefinitions,
-  participantJapaneseCopy,
   disabled,
   onAssignKit,
 }: {
   availableKitDefinitions: KitDefinitionOption[];
-  participantJapaneseCopy: boolean;
+
   disabled: boolean;
   onAssignKit: (kitDefinitionId: string) => Promise<void>;
 }) {
@@ -8327,12 +8301,12 @@ function IntegrationKitAssignmentPanel({
     if (!selectedKitDefinitionId || saving || disabled) return;
 
     setSaving(true);
-    setFeedback({ type: "saving", message: participantJapaneseCopy ? "キットを設定中…" : "KitDefinitionを設定中…" });
+    setFeedback({ type: "saving", message: "キットを設定中…" });
     try {
       await onAssignKit(selectedKitDefinitionId);
       setFeedback({
         type: "success",
-        message: participantJapaneseCopy ? "キットを設定しました。" : "KitDefinitionを設定しました。",
+        message: "キットを設定しました。",
       });
     } catch (error) {
       setFeedback({
@@ -8340,7 +8314,7 @@ function IntegrationKitAssignmentPanel({
         message:
           error instanceof Error
             ? error.message
-            : participantJapaneseCopy ? "キットを設定できませんでした。" : "KitDefinitionを設定できませんでした。",
+            : "キットを設定できませんでした。",
       });
     } finally {
       setSaving(false);
@@ -8348,16 +8322,16 @@ function IntegrationKitAssignmentPanel({
   }
 
   return (
-    <section className="integration-kit-concepts" aria-label={participantJapaneseCopy ? "キット選択" : "Kit選択"}>
+    <section className="integration-kit-concepts" aria-label="キット選択">
       <div className="integration-kit-heading">
         <div>
-          <h3>活動で使う{participantJapaneseCopy ? "キット" : "Kit"}</h3>
-          <p>{participantJapaneseCopy ? "キットを設定すると、概念とリンクのパレットが表示されます。" : "Kitを設定すると、概念とリンクのパレットが表示されます。"}</p>
+          <h3>活動で使うキット</h3>
+          <p>キットを設定すると、取り込める部品がキット一覧に表示されます。</p>
         </div>
       </div>
       {availableKitDefinitions.length === 0 ? (
         <p className="integration-kit-empty">
-          {participantJapaneseCopy ? "選択できるキットがありません。ゴールマップからキットを作成してください。" : <>選択できるKitDefinitionがありません。GoalマップからKitを作成してください。</>}
+          選択できるキットがありません。ゴールマップからキットを作成してください。
         </p>
       ) : (
         <form
@@ -8365,7 +8339,7 @@ function IntegrationKitAssignmentPanel({
           onSubmit={handleAssignKit}
         >
           <label htmlFor="integration-kit-definition">
-            {participantJapaneseCopy ? "キット" : "KitDefinition"}
+            キット
             <select
               id="integration-kit-definition"
               value={selectedKitDefinitionId}
@@ -8386,7 +8360,7 @@ function IntegrationKitAssignmentPanel({
             type="submit"
             disabled={saving || disabled || !selectedKitDefinitionId}
           >
-            {saving ? "設定中…" : `${participantJapaneseCopy ? "キット" : "Kit"}を設定`}
+            {saving ? "設定中…" : "キットを設定"}
           </button>
         </form>
       )}

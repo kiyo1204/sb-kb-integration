@@ -86,7 +86,7 @@ try {
   }
   async function addLink(label: string, source: string, target: string, offsetX: number) {
     await page.getByRole("button", { name: "＋ リンク", exact: true }).click();
-    await drawer.getByLabel("リンクラベル").fill(label);
+    await drawer.getByLabel("リンク名").fill(label);
     await drawer.getByRole("button", { name: "接続を開始" }).click();
     const pending = page.locator(".link-connector.is-temporary");
     // All new connectors start at the same location; keep test links apart.
@@ -261,7 +261,7 @@ try {
   assert.deepEqual(await readMap(id), beforeDenied);
 
   await connector.locator(".link-connector-label").click();
-  await drawer.getByLabel("リンクラベル").fill("変更後の関係");
+  await drawer.getByLabel("リンク名").fill("変更後の関係");
   await save.click();
   await connector.getByText("変更後の関係", { exact: true }).waitFor();
   await drawer.getByRole("button", { name: /閉じる/ }).click();
@@ -283,7 +283,7 @@ try {
   await secondConnectionRetry.click();
   await secondConnectionRetry.waitFor({ state: "detached" });
   assert.equal((await readMap(id)).links.find(({ id }) => id === secondMovedLink.id)?.targetConceptId, b.id);
-  await page.getByRole("button", { name: `Link ${edited.id}: 変更後の概念 → 変更後の関係 → 概念A` }).waitFor({ state: "attached" });
+  await page.getByRole("button", { name: `リンク ${edited.id}: 変更後の概念 → 変更後の関係 → 概念A` }).waitFor({ state: "attached" });
   async function confirmDeletion(button: Locator, label: string, path: string) {
     const response = page.waitForResponse((candidate) =>
       candidate.request().method() === "DELETE" && new URL(candidate.url()).pathname === path,
@@ -302,8 +302,8 @@ try {
 
   const deletedLink = secondConnector.getByText(secondMovedLink.label, { exact: true });
   await deletedLink.click();
-  assert.equal(await drawer.getByLabel("リンクラベル").inputValue(), secondMovedLink.label);
-  await confirmDeletion(drawer.getByRole("button", { name: "Linkを削除", exact: true }),
+  assert.equal(await drawer.getByLabel("リンク名").inputValue(), secondMovedLink.label);
+  await confirmDeletion(drawer.getByRole("button", { name: "リンクを削除", exact: true }),
     secondMovedLink.label, `/api/links/${secondMovedLink.id}`);
   await deletedLink.waitFor({ state: "detached" });
 
@@ -317,7 +317,7 @@ try {
   await page.reload();
   await page.getByRole("heading", { name: title, exact: true }).waitFor();
   await renamed.waitFor();
-  await page.getByRole("button", { name: `Link ${edited.id}: 変更後の概念 → 変更後の関係 → 概念A` }).waitFor({ state: "attached" });
+  await page.getByRole("button", { name: `リンク ${edited.id}: 変更後の概念 → 変更後の関係 → 概念A` }).waitFor({ state: "attached" });
   const saved = await readMap(id);
   const moved = saved.concepts.find(({ id }) => id === c.id)!;
   assert.notDeepEqual([moved.positionX, moved.positionY], [c.positionX, c.positionY]);
@@ -329,9 +329,9 @@ try {
   assert.deepEqual(saved.links.filter((link) => link.id === edited.id).map((link) => [link.labelPositionX, link.labelPositionY]),
     [[rejectedBody.labelPositionX, rejectedBody.labelPositionY]]);
 
-  await page.getByLabel("Kit名").fill(`合成Kit ${randomUUID()}`);
-  await page.getByRole("button", { name: "Kitとして登録" }).click();
-  await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
+  await page.getByLabel("キット名").fill(`合成Kit ${randomUUID()}`);
+  await page.getByRole("button", { name: "キットとして登録" }).click();
+  await page.getByText(/キット登録後はゴールマップを編集できません/).waitFor();
   assert.equal(await page.getByRole("button", { name: "＋ 概念", exact: true }).count(), 0);
   const lockedPosition = await patchPosition(id);
   assert.equal(lockedPosition.status, 409);
@@ -375,9 +375,9 @@ try {
     has: page.getByRole("heading", { name: title, exact: true }),
   });
   await mapRow(importedTitle).getByRole("link", { name: /内容を確認/ }).click();
-  await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
+  await page.getByText(/キット登録後はゴールマップを編集できません/).waitFor();
   await page.reload();
-  await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
+  await page.getByText(/キット登録後はゴールマップを編集できません/).waitFor();
   assert.deepEqual(await readMap(importedId), importedBefore);
   console.log("Goal map editor: immediate import and registered original after reload PASS");
 
@@ -390,8 +390,8 @@ try {
     await drawer.waitFor({ state: "detached" });
     await page.reload();
     await concept("編集後の概念").waitFor();
-    await page.getByRole("button", { name: "Kitとして登録" }).click();
-    await page.getByText(/Kit登録後はゴールマップを編集できません/).waitFor();
+    await page.getByRole("button", { name: "キットとして登録" }).click();
+    await page.getByText(/キット登録後はゴールマップを編集できません/).waitFor();
     assert.equal(await page.getByRole("button", { name: "＋ 概念", exact: true }).count(), 0);
   }
   const draftTitle = `合成編集取込 ${randomUUID()}`;
@@ -434,14 +434,14 @@ try {
     await route.fallback();
   }, { times: 1 });
   const stale = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/maps/${copyId}/kits`);
-  await page.getByRole("button", { name: "Kitとして登録" }).click();
+  await page.getByRole("button", { name: "キットとして登録" }).click();
   const rejected = await stale;
   assert.equal(rejected.status(), 409);
   assert.equal((await rejected.json()).error, "goal_map_changed");
   await page.getByRole("alert").filter({ hasText: "保存済みのゴールマップが変わりました" }).waitFor();
   console.log("Goal map editor: copy structure and stale registration after saved reconnection PASS");
   await page.reload();
-  await page.getByRole("button", { name: "Kitとして登録" }).waitFor();
+  await page.getByRole("button", { name: "キットとして登録" }).waitFor();
   const registeredResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === `/api/maps/${copyId}/kits` && response.ok());
   await verifyEditedAndRegistered(copyTitle);

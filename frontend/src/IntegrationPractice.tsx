@@ -366,7 +366,6 @@ export default function IntegrationPractice({
               displayLabelsByConceptId={displayLabelsByConceptId}
               links={links}
               kitDefinitionName="練習用キット：光合成"
-              kitPaletteCopy="kits"
               integrationKbReference={{ priorSnapshot: sbProgress.concepts.length ? {
                 mapId: "tutorial-scratch-build",
                 mapType: "PRIOR",
@@ -558,7 +557,6 @@ function OptionalMergePractice() {
         displayLabelsByConceptId={displayLabels}
         disabled={false}
         localPractice
-        resultNameLabel="統合後の名前"
         onCancel={async () => undefined}
         onMerge={async ([firstId, secondId], label) => {
           const first = graph.concepts.find(({ id }) => id === firstId);

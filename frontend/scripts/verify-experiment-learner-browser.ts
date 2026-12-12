@@ -670,7 +670,7 @@ learnerFlow: try {
     await page.getByRole("button", { name: "概念を追加", exact: true }).click();
     await page.getByRole("heading", { name: conceptName, exact: true }).waitFor();
     await page.getByRole("button", { name: "＋ リンク", exact: true }).click();
-    await page.getByLabel("リンクラベル", { exact: true }).fill(linkName);
+    await page.getByLabel("リンク名", { exact: true }).fill(linkName);
     await page.getByRole("button", { name: "接続を開始", exact: true }).click();
     const pendingLink = page.getByRole("button", {
       name: `${linkName}の中央をドラッグして移動`,
@@ -1315,8 +1315,8 @@ learnerFlow: try {
     .waitFor();
   await page.keyboard.press("Alt+Shift+k");
   assert.equal(await skipInput.count(), 0);
-  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
-  await page.getByRole("searchbox", { name: "キット一覧を検索", exact: true }).waitFor();
+  await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "パレットを検索", exact: true }).waitFor();
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
   assert.equal(await page.getByRole("button", { name: "一致状況を確認", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "一時提出", exact: true }).count(), 1);
@@ -1547,7 +1547,7 @@ learnerFlow: try {
   await page
     .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
-  await page.getByRole("region", { name: "キット一覧", exact: true }).waitFor();
+  await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
   assert.ok(
     await page
       .getByRole("button", { name: "最終提出", exact: true })
@@ -1758,7 +1758,7 @@ learnerFlow: try {
   };
   await coloredLinks.first().waitFor();
   assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：一致");
-  const legend = page.getByLabel("リンク判定の凡例");
+  const legend = page.getByLabel("関係判定の凡例");
   await legend.getByText("✓ 一致（緑）").waitFor();
   await legend.getByText("! 誤接続（赤）").waitFor();
   await legend.getByText("青い枠は選択中のリンクです。").waitFor();
@@ -2016,10 +2016,10 @@ learnerFlow: try {
     assert.equal(await integrationEditor.locator(".concept-node").count(), before, phase);
   };
   const mergeKitConcept = async (conceptId: string) => {
-    const form = page.getByRole("region", { name: "概念のマージ" });
+    const form = page.getByRole("region", { name: "概念をマージ" });
     await form.getByLabel("概念A").selectOption(sbConcept.id);
     await form.getByLabel("概念B").selectOption(conceptId);
-    await form.getByLabel("マージ後の名称").fill("TEST ONLY Kit provenance merge");
+    await form.getByLabel("統合後の名前").fill("TEST ONLY Kit provenance merge");
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/maps/${integrationMapId}/concepts/merge` &&
       r.request().method() === "POST");
     await form.getByRole("button", { name: "マージ", exact: true }).click();
