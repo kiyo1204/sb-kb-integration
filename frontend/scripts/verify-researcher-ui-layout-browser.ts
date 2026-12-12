@@ -81,14 +81,17 @@ const completedVersions = [
 const runs = [
   {
     id: ids.runPreparing,
-    name: "模擬実施・準備中",
+    name: "長い実施名で操作列の幅を確認する人工データの模擬実施・準備中・同じ条件で実施する補足名称",
     catalogVersionId: ids.published,
     materialVersionId: ids.published,
-    materialTitle: "模擬教材 A",
+    materialTitle: "教材名の長さを確認するための人工データ光合成と養分の移動の仕組みを説明する固定教材版",
     materialVersion: 2,
     integrationSeconds: 601,
     plannedParticipants: 2,
-    registeredSessions: 1,
+    registeredSessions: 0,
+    canHide: true,
+    visibilityRevision: 0,
+    runKind: "normal",
     state: "PREPARING",
     createdAt: timestamp,
   },
@@ -97,7 +100,7 @@ const runs = [
     name: "模擬実施・開始済み",
     catalogVersionId: ids.published,
     materialVersionId: ids.published,
-    materialTitle: "模擬教材 A",
+    materialTitle: "教材名の長さを確認するための人工データ光合成と養分の移動の仕組みを説明する固定教材版",
     materialVersion: 2,
     integrationSeconds: 601,
     plannedParticipants: 2,
@@ -110,7 +113,7 @@ const runs = [
     name: "模擬実施・終了",
     catalogVersionId: ids.published,
     materialVersionId: ids.published,
-    materialTitle: "模擬教材 A",
+    materialTitle: "教材名の長さを確認するための人工データ光合成と養分の移動の仕組みを説明する固定教材版",
     materialVersion: 2,
     integrationSeconds: 601,
     plannedParticipants: 1,
@@ -132,6 +135,8 @@ async function installSyntheticApi(
   page: Page,
   options: {
     empty?: boolean;
+    onlyUsedRuns?: boolean;
+    hiddenDetail?: boolean;
     failMaterials?: boolean;
     failRuns?: boolean;
     failParticipants?: boolean;
@@ -163,7 +168,18 @@ async function installSyntheticApi(
   );
   await page.route("**/api/**", async (route) => {
     const request = route.request();
-    const path = new URL(request.url()).pathname;
+    const url = new URL(request.url());
+    const path = url.pathname;
+    if (path === `/api/research/goal-maps/${ids.draft}/deletion-preview`)
+      return json(route, { id: ids.draft, title: "人工データのゴールマップ", conceptCount: 5, linkCount: 4, signature: "synthetic" });
+    if (path === `/api/maps/${ids.draft}`) {
+      return json(route, {
+        id: ids.draft, type: "GOAL", status: "DRAFT", title: "人工データのゴールマップ編集",
+        sessionId: null, sessionStageId: null, sessionProtocolKey: null, kitDefinitionId: null,
+        concepts: [{ id: "seed-1", label: "光合成", positionX: 70, positionY: 60 }],
+        links: [], kitLinks: [], kitConcepts: [], availableKitDefinitions: [],
+      });
+    }
     if (path === "/api/research/goal-maps") {
       return json(route, { goalMaps: [{
         id: ids.draft,
@@ -215,7 +231,9 @@ async function installSyntheticApi(
       }
       if (options.failRuns)
         return json(route, { message: "synthetic unavailable" }, 503);
-      return json(route, { runs: options.empty ? [] : runs });
+      const hidden = { ...runs[0], hidden: true, hiddenAt: timestamp, visibilityRevision: 1 };
+      const visible = options.onlyUsedRuns ? runs.map(run => ({ ...run, canHide: false })) : runs;
+      return json(route, { runs: options.empty ? [] : url.searchParams.get("visibility") === "hidden" ? [hidden] : visible });
     }
     if (
       path === "/api/research/experiment-runs" &&
@@ -246,6 +264,8 @@ async function installSyntheticApi(
           ...runs[0],
           plannedParticipants: 1,
           registeredSessions: 0,
+          hidden: options.hiddenDetail ?? false,
+          visibilityRevision: options.hiddenDetail ? 1 : 0,
         },
         startAvailable: true,
         flowMode: "enabled",
@@ -269,118 +289,128 @@ async function installSyntheticApi(
   };
 }
 
-const directory = join(
-  tmpdir(),
-  process.env.RESEARCHER_UI_CAPTURE_DIR ?? "sbkb-researcher-ui-copy-common-terms-20261116-attempt4",
-);
+const directory = process.env.RESEARCHER_UI_CAPTURE_DIR ??
+  join(tmpdir(), `sbkb-researcher-ui-layout-${process.pid}`);
+const phase = process.env.RESEARCHER_UI_BASELINE === "1" ? "before" : "after";
 await mkdir(directory, { recursive: true });
 const vite = await createServer({
-  cacheDir: join(directory, "vite-cache"),
+  cacheDir: join(directory, `vite-cache-${phase}`),
   server: { host: "127.0.0.1", port: 0 },
 });
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const metrics: Array<Record<string, unknown>> = [];
-async function captureComparison(
-  page: Page,
-  name: string,
-  viewport: { width: number; height: number },
-) {
-  for (const phase of viewport.width === 390 ? ["after"] as const : ["before", "after"] as const) {
-    const enabled = phase === "after";
-    const styleCount = await page.evaluate((isEnabled) => {
-      const styles = document.querySelectorAll<HTMLStyleElement>(
-        "style[data-vite-dev-id$='researcher-ui.css']",
-      );
-      for (const style of styles)
-        if (style.sheet) style.sheet.disabled = !isEnabled;
-      return styles.length;
-    }, enabled);
-    assert.ok(
-      styleCount > 0,
-      "researcher-ui.css must be loaded for matched before/after comparison",
-    );
-    await page.screenshot({
-      path: join(
-        directory,
-        `${phase}-${name}-${viewport.width}x${viewport.height}.png`,
-      ),
-      fullPage: true,
+
+async function captureComparison(page: Page, name: string, viewport: { width: number; height: number }) {
+  await page.evaluate(() => document.fonts.ready);
+  const result = await page.evaluate(() => {
+    const { typography, visible, bounds } = {
+      typography(element: Element) {
+        const style = getComputedStyle(element);
+        return { text: element.textContent?.trim().slice(0, 42), tag: element.tagName,
+          font: style.fontFamily, size: style.fontSize, weight: style.fontWeight, line: style.lineHeight,
+          height: element.getBoundingClientRect().height };
+      },
+      visible(el: Element) { return el.getClientRects().length > 0; },
+      bounds(selector: string) { return document.querySelector(selector)?.getBoundingClientRect(); },
+    };
+    const label = bounds(".materials-header > span");
+    const toolbar = bounds(".auth-toolbar button");
+    const actions = [...document.querySelectorAll(".runs-table tbody td:last-child :is(a,button)")].map(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()].filter(r => r.width && r.height);
+      const bounds = el.getBoundingClientRect();
+      return { ...typography(el), lines: new Set(rects.map(r => r.top)).size, width: bounds.width,
+        height: bounds.height, cellFits: bounds.right <= el.closest("td")!.getBoundingClientRect().right + 1 };
     });
-    const geometry = await page.evaluate(() => {
-      const header = document
-        .querySelector(".materials-header")
-        ?.getBoundingClientRect();
-      const pageLabel = document
-        .querySelector(".materials-header > span")
-        ?.getBoundingClientRect();
-      const accountSwitch = document
-        .querySelector(".auth-toolbar button")
-        ?.getBoundingClientRect();
-      const complete = document
-        .querySelector(".material-complete")
-        ?.getBoundingClientRect();
-      return {
-        pageOverflow: document.documentElement.scrollWidth > innerWidth,
-        bodyOverflow: document.body.scrollWidth > innerWidth,
-        scrollHeight: document.documentElement.scrollHeight,
-        headerTop: header?.top ?? null,
-        completeBottom: complete?.bottom ?? null,
-        primaryBottom:
-          document.querySelector(".run-submit")?.getBoundingClientRect()
-            .bottom ?? null,
-        accountSwitchOverlapsLabel: Boolean(
-          pageLabel &&
-          accountSwitch &&
-          !(
-            accountSwitch.left >= pageLabel.right ||
-            accountSwitch.right <= pageLabel.left ||
-            accountSwitch.top >= pageLabel.bottom ||
-            accountSwitch.bottom <= pageLabel.top
-          ),
-        ),
-      };
-    });
-    assert.equal(
-      geometry.pageOverflow,
-      false,
-      `${name}: horizontal overflow at ${viewport.width}`,
-    );
-    assert.equal(
-      geometry.bodyOverflow,
-      false,
-      `${name}: body overflow at ${viewport.width}`,
-    );
-    if (phase === "after")
-      assert.equal(
-        geometry.accountSwitchOverlapsLabel,
-        false,
-        `${name}: access switch must not cover the page label`,
-      );
-    if (phase === "after" && name === "material-draft") {
-      assert.equal(
-        geometry.headerTop,
-        0,
-        "R04 header should start at the top of the PC viewport",
-      );
-      assert.ok(
-        (geometry.completeBottom ?? Infinity) <= viewport.height,
-        "R04 completion action should fit in the initial 1366x768/1440x900 viewport",
-      );
-    }
-    if (phase === "after" && name === "run-create" && viewport.width > 760) {
-      assert.ok(
-        (geometry.primaryBottom ?? Infinity) <= viewport.height,
-        "R06 create action should fit in the initial PC viewport",
-      );
-    }
-    metrics.push({ phase, viewport, case: name, ...geometry });
-  }
-  await page.evaluate(() => {
-    for (const style of document.querySelectorAll<HTMLStyleElement>(
-      "style[data-vite-dev-id$='researcher-ui.css']",
-    ))
-      if (style.sheet) style.sheet.disabled = false;
+    const heading = document.querySelector("main h1");
+    const fields = [...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map(typography);
+    const buttons = [...document.querySelectorAll("button,.home-primary-button,.session-primary-button,.session-secondary-button")]
+      .filter(el => visible(el) && !el.closest(".concept-canvas")).map(typography);
+    const samples = [...document.querySelectorAll("main h2, dialog[open] h2, main p, th, td, [role=alert], dialog[open]")]
+      .filter(visible).map(typography);
+    const body = [...document.querySelectorAll(".home-researcher-page-heading p, .material-main > p:not(.material-muted), .goal-kit-registration p:not(.home-card-kicker), dialog[open] p")]
+      .filter(visible).map(typography);
+    return {
+      pageOverflow: document.documentElement.scrollWidth > innerWidth,
+      bodyOverflow: document.body.scrollWidth > innerWidth,
+      actionOverflow: [...document.querySelectorAll(".run-list-scroll")].some(el => el.scrollWidth > el.clientWidth + 1),
+      headerTop: bounds(".materials-header")?.top ?? null,
+      completeBottom: bounds(".material-complete")?.bottom ?? null,
+      primaryBottom: bounds(".run-submit")?.bottom ?? null,
+      accountSwitchOverlapsLabel: Boolean(label && toolbar &&
+        toolbar.left < label.right && toolbar.right > label.left && toolbar.top < label.bottom && toolbar.bottom > label.top),
+      heading: heading && typography(heading), fields, buttons, samples, body, actions,
+      fileButton: [...document.querySelectorAll("input[type=file]")].filter(visible).map(file => {
+        const style = getComputedStyle(file, "::file-selector-button");
+        return { font: style.fontFamily, size: style.fontSize, weight: style.fontWeight };
+      }),
+    };
   });
+  let renderedTitleFonts: string[] | undefined;
+  if (name === "researcher-home") {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send("DOM.enable");
+      await cdp.send("CSS.enable");
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "main h1" });
+      const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+      renderedTitleFonts = fonts.map(font => font.familyName);
+    } finally {
+      await cdp.detach();
+    }
+  }
+  metrics.push({ phase, viewport, case: name, ...result, renderedTitleFonts });
+  await page.screenshot({ path: join(directory, `${phase}-${name}-${viewport.width}x${viewport.height}.png`), fullPage: true });
+  if (phase === "before") return;
+
+  const at = `${name} at ${viewport.width}px`;
+  assert.equal(result.pageOverflow || result.bodyOverflow || result.actionOverflow, false, `horizontal overflow: ${at}`);
+  assert.equal(result.accountSwitchOverlapsLabel, false, `access switch overlaps page label: ${at}`);
+  assert.equal(result.heading?.size, "24px", `page heading: ${at}`);
+  for (const sample of [...result.fields, ...result.buttons]) {
+    assert.match(sample.font, /^"Noto Sans JP"/, `font: ${at} ${sample.text}`);
+    assert.equal(sample.size, "16px", `control text size: ${at} ${sample.text}`);
+    if (sample.tag === "SELECT") {
+      // Chromium keeps the native select's internal line height.
+      assert.ok(sample.height >= 44, `native select height: ${at}`);
+    } else {
+      assert.equal(sample.line, "25px", `control line height: ${at} ${sample.text}`);
+    }
+  }
+  for (const sample of result.fileButton) {
+    assert.match(sample.font, /^"Noto Sans JP"/, `file-picker font: ${at}`);
+    assert.equal(sample.size, "16px", `file-picker text size: ${at}`);
+    assert.equal(sample.weight, "700", `file-picker weight: ${at}`);
+  }
+  for (const sample of result.buttons) {
+    assert.equal(sample.weight, "700", `button weight: ${at} ${sample.text}`);
+  }
+  for (const sample of result.body) {
+    assert.equal(sample.size, "16px", `body text size: ${at} ${sample.text}`);
+    assert.equal(sample.line, "25px", `body line height: ${at} ${sample.text}`);
+  }
+  for (const sample of result.samples.filter(sample => sample.tag === "H2")) {
+    assert.equal(sample.size, "17px", `section heading: ${at} ${sample.text}`);
+    assert.equal(sample.line, "26px", `section heading line height: ${at} ${sample.text}`);
+  }
+  for (const item of result.actions) {
+    assert.equal(item.lines, 1, `action wraps: ${at} ${item.text}`);
+    assert.equal(item.cellFits, true, `action leaves its cell: ${at} ${item.text}`);
+    assert.equal(item.height, 44, `action height: ${at} ${item.text}`);
+  }
+  if (result.actions.length) {
+    assert.ok(Math.max(...result.actions.map(a => a.width)) - Math.min(...result.actions.map(a => a.width)) <= 1,
+      `actions have consistent width: ${at}`);
+  }
+  if (name === "material-draft" && viewport.width > 760) {
+    assert.equal(result.headerTop, 0, "R04 header starts at the top on desktop");
+    assert.ok((result.completeBottom ?? Infinity) <= viewport.height, "R04 completion fits in the initial desktop viewport");
+  }
+  if (name === "run-create" && viewport.width > 760) {
+    assert.ok((result.primaryBottom ?? Infinity) <= viewport.height, "R06 create action fits in the initial desktop viewport");
+  }
 }
 
 async function verifyLoading(
@@ -467,6 +497,10 @@ async function verifyParticipants(
     "solid",
     "participants: back link has visible keyboard focus",
   );
+  if (phase === "after") {
+    assert.equal(await page.getByRole("link", { name: "実施一覧へ戻る" })
+      .evaluate(el => getComputedStyle(el).outlineColor), "rgb(29, 78, 216)");
+  }
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
     false,
@@ -541,6 +575,14 @@ try {
     { width: 390, height: 844 },
   ]) {
     const cases = [
+      { name: "runs-actions", path: "/research/experiment-runs", title: "実施管理 / 実施一覧", options: {} },
+      { name: "researcher-home", path: "/", title: "研究者トップ", options: {} },
+      { name: "goal-editor", path: `/maps/${ids.draft}`, title: "人工データのゴールマップ編集", options: {} },
+      { name: "material-test", path: `/research/materials/${ids.draft}/test`, title: "R05：教材テスト実行", options: {} },
+      { name: "analysis", path: `/research/stage1/${ids.draft}/analysis`, title: "再構成行動の分析", options: {} },
+      { name: "hidden-runs", path: "/research/experiment-runs?visibility=hidden", title: "非表示の実施", options: {} },
+      { name: "hidden-run-detail", path: `/research/experiment-runs/${ids.runPreparing}`,
+        title: "実施管理 / 実施詳細", options: { hiddenDetail: true } },
       {
         name: "materials-list",
         path: "/research/materials",
@@ -569,7 +611,7 @@ try {
         name: "runs-list",
         path: "/research/experiment-runs",
         title: "実施管理 / 実施一覧",
-        options: {},
+        options: { onlyUsedRuns: true },
       },
       {
         name: "run-create",
@@ -579,7 +621,6 @@ try {
       },
     ];
     for (const item of cases) {
-      if (viewport.width === 390 && item.name === "material-draft") continue;
       const context = await browser.newContext({ viewport });
       const page = await context.newPage();
       const requestPaths: string[] = [];
@@ -609,6 +650,27 @@ try {
       if (item.name === "goal-maps") {
         await page.getByRole("heading", { name: /人工データのゴールマップ/ }).waitFor();
         await page.getByRole("link", { name: /編集する/ }).waitFor();
+      }
+      if (item.name === "goal-maps") {
+        await captureComparison(page, item.name, viewport);
+        await page.getByRole("button", { name: "下書きを削除", exact: true }).click();
+        await page.getByRole("dialog").waitFor();
+        await captureComparison(page, "goal-delete-dialog", viewport);
+        await page.getByRole("button", { name: "キャンセル" }).click();
+      }
+      if (item.name === "goal-editor") {
+        await page.getByLabel("Kit名", { exact: true }).waitFor();
+      }
+      if (item.name === "runs-actions") {
+        await page.getByRole("button", { name: "非表示にする", exact: true }).waitFor();
+      }
+      if (item.name === "hidden-runs") {
+        await page.getByRole("button", { name: "通常一覧へ復元", exact: true }).waitFor();
+        await page.getByRole("link", { name: "実施詳細", exact: true }).waitFor();
+      }
+      if (item.name === "hidden-run-detail") {
+        await page.getByRole("button", { name: "通常一覧へ復元", exact: true }).waitFor();
+        assert.equal(await page.getByRole("button", { name: /参加者Session・利用コードを追加/ }).isDisabled(), true);
       }
       if (item.name === "research-export") {
         const actions = page.getByRole("group", { name: "研究用出力" });
@@ -689,7 +751,7 @@ try {
           .getByRole("heading", { name: item.title, exact: true })
           .click();
       }
-      await captureComparison(page, item.name, viewport);
+      if (item.name !== "goal-maps") await captureComparison(page, item.name, viewport);
       await context.close();
     }
   }
@@ -733,14 +795,15 @@ try {
   for (const viewport of [
     { width: 1366, height: 768 },
     { width: 1440, height: 900 },
+    { width: 390, height: 844 },
   ])
     await verifyParticipants(browser, viewport);
   await writeFile(
-    join(directory, "comparison-metrics.json"),
+    join(directory, `${phase}-metrics.json`),
     JSON.stringify(metrics, null, 2),
   );
   console.log(
-    "Researcher UI layout: PASS (matched before/after screenshots; synthetic materials/runs/participants; 1366x768, 1440x900 and 390x844; loading/empty/error/form validation/focus/overflow; no API or DB)",
+    `Researcher UI layout: PASS (${phase}; synthetic fixtures, 3 widths, typography, actions, dialogs, loading, empty, error and focus)`,
   );
   console.log(`Screenshots: ${directory}`);
 } finally {

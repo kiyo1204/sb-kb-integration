@@ -54,7 +54,7 @@ function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete }: {
       <p id="goal-map-delete-warning">削除すると元に戻せません。</p>
       <div className="goal-map-create-control">
         <button type="button" className="home-refresh-button" autoFocus disabled={busy} onClick={onCancel}>キャンセル</button>
-        <button type="button" className="home-primary-button" disabled={busy} onClick={onDelete}>
+        <button type="button" className="home-refresh-button researcher-danger-button" disabled={busy} onClick={onDelete}>
           {busy ? "削除中…" : "この下書きを削除"}
         </button>
       </div>
