@@ -3175,6 +3175,18 @@ button.link-connector-label:active {
   line-height: 1.6;
 }
 
+.map-editor-duplicate-name {
+  margin: 0;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.map-editor-duplicate-name:empty {
+  position: absolute;
+}
+
 .map-editor-drawer-actions {
   display: flex;
   justify-content: space-between;

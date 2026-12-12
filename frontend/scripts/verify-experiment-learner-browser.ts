@@ -1,6 +1,7 @@
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
 import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
+import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -1131,6 +1132,71 @@ learnerFlow: try {
   await page
     .getByRole("button", { name: "編集欄を閉じる", exact: true })
     .click();
+  const duplicateName = "TEST ONLY duplicate SB concept";
+  const sbDrawer = page.locator(".map-editor-drawer");
+  const sbNameInput = sbDrawer.getByLabel("概念名", { exact: true });
+  const sbMapPath = `/api/maps/${scrollSeed.mapId}`;
+  async function addSbConcept(label: string, duplicate: boolean) {
+    await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+    if (duplicate) {
+      await verifyDuplicateConceptWarning(sbDrawer, label, "概念を追加");
+    } else {
+      await sbNameInput.fill(label);
+    }
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `${sbMapPath}/concepts`),
+      sbDrawer.getByRole("button", { name: "概念を追加", exact: true }).press("Enter"),
+    ]);
+    assert.equal(response.status(), 201);
+    await sbDrawer.waitFor({ state: "hidden" });
+    return (await response.json()).id as string;
+  }
+  const firstDuplicateId = await addSbConcept(duplicateName, false);
+  const secondDuplicateId = await addSbConcept(duplicateName, true);
+  assert.notEqual(firstDuplicateId, secondDuplicateId);
+  const duplicateLinkId = await page.evaluate(async ({ path, sourceConceptId, targetConceptId }) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(`${path}/links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceConceptId, targetConceptId, label: "TEST ONLY duplicate endpoints", clientTimestamp: new Date().toISOString() }),
+    });
+    if (response.status !== 201) throw new Error(`SB test link creation failed: ${response.status}`);
+    return (await response.json()).id as string;
+  }, { path: sbMapPath, sourceConceptId: firstDuplicateId, targetConceptId: secondDuplicateId });
+  await reopenCurrentMap();
+  const duplicateNode = (id: string) => page.locator(`.concept-node[data-concept-id="${id}"]`);
+  for (const id of [firstDuplicateId, secondDuplicateId]) {
+    assert.equal(await duplicateNode(id).locator("h3").innerText(), duplicateName);
+  }
+  await page.locator(`.link-connector[data-connector-id="${duplicateLinkId}"]`).waitFor();
+  assert.equal(await page.getByText(duplicateConceptWarning, { exact: true }).count(), 0);
+  await duplicateNode(secondDuplicateId).press("Enter");
+  await sbNameInput.fill(` ${duplicateName}\u3000`);
+  assert.equal(await sbDrawer.getByText(duplicateConceptWarning, { exact: true }).count(), 0);
+  await sbNameInput.fill("TEST ONLY separate SB name");
+  await sbDrawer.getByRole("button", { name: "保存", exact: true }).press("Enter");
+  await sbDrawer.waitFor({ state: "hidden" });
+  await duplicateNode(secondDuplicateId).press("Enter");
+  await verifyDuplicateConceptWarning(sbDrawer, duplicateName, "保存");
+  await sbDrawer.getByRole("button", { name: "保存", exact: true }).press("Enter");
+  await sbDrawer.waitFor({ state: "hidden" });
+  const savedDuplicates = await page.evaluate(async ({ path, name, linkId }) => {
+    const { apiFetch } = await import("/src/auth-client.ts");
+    const response = await apiFetch(path);
+    if (!response.ok) throw new Error("SB duplicate map read failed");
+    const map = await response.json();
+    const link = map.links.find((candidate: { id: string }) => candidate.id === linkId);
+    return {
+      ids: map.concepts.filter((concept: { label: string }) => concept.label === name)
+        .map((concept: { id: string }) => concept.id).sort(),
+      endpoints: [link?.sourceConceptId, link?.targetConceptId],
+    };
+  }, { path: sbMapPath, name: duplicateName, linkId: duplicateLinkId });
+  assert.deepEqual(savedDuplicates, {
+    ids: [firstDuplicateId, secondDuplicateId].sort(),
+    endpoints: [firstDuplicateId, secondDuplicateId],
+  });
   await page.context().setOffline(true);
   await page
     .getByText("オフライン：保存・提出はできません。", { exact: false })
@@ -1146,8 +1212,13 @@ learnerFlow: try {
       .isDisabled(),
   );
   await page.context().setOffline(false);
-  await page.getByRole("button", { name: "最終提出", exact: true }).click();
+  const [sbSubmit] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `${sbMapPath}/submit`),
+    page.getByRole("button", { name: "最終提出", exact: true }).click(),
+  ]);
+  assert.equal(sbSubmit.status(), 200);
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
+  console.log("SB duplicate warning: saved, reopened, edited and submitted with same IDs and link PASS");
   const skipInput = page.getByRole("textbox", { name: "リハーサル操作コード", exact: true });
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
     await page.getByRole("button", { name: "開始する", exact: true }).click();

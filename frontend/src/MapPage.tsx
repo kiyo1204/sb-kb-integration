@@ -1,5 +1,6 @@
 import { LearnerMapActions } from "./LearnerMapControls";
 import { KitPartActions } from "./KitPartActions";
+import ConceptNameField from "./ConceptNameField";
 import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId, requestDigest} from "./client-identity";
@@ -4313,15 +4314,13 @@ function MapEditorShell({
                 onSubmit={(event) => void handleConceptCreate(event)}
               >
                 <label htmlFor="map-editor-concept-name">概念名</label>
-                <input
+                <ConceptNameField
                   id="map-editor-concept-name"
-                  type="text"
-                  autoComplete="off"
                   autoFocus
                   value={conceptLabel}
+                  concepts={isLearner && map.type === "PRIOR" ? map.concepts : undefined}
                   onChange={(event) => setConceptLabel(event.target.value)}
                   disabled={drawerSaving || interactionLocked}
-                  required
                 />
                 <div className="map-editor-drawer-actions">
                   <button
@@ -4411,11 +4410,12 @@ function MapEditorShell({
                     )}
                   </p>
                   <label htmlFor="map-editor-concept-edit-label">概念名</label>
-                  <input
+                  <ConceptNameField
+                    key={activeConcept.id}
                     id="map-editor-concept-edit-label"
-                    type="text"
-                    autoComplete="off"
                     value={conceptLabel}
+                    concepts={isLearner && map.type === "PRIOR" ? map.concepts : undefined}
+                    editedConcept={activeConcept}
                     onChange={(event) => {
                       setConceptLabel(event.target.value);
                       setDrawerFeedback(null);
@@ -4423,7 +4423,6 @@ function MapEditorShell({
                     disabled={
                       drawerSaving || interactionLocked || activeConcept?.isSeed
                     }
-                    required
                   />
                   <div className="map-editor-drawer-actions">
                     <button
