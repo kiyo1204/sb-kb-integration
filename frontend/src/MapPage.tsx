@@ -396,6 +396,53 @@ type SubmittedMapResponse = Pick<
   "id" | "type" | "status" | "submittedAt"
 >;
 
+function isSubmissionTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function submissionRejectionMessage(code: unknown): string | undefined {
+  switch (code) {
+    case "idempotency_conflict":
+      return "送信が別の操作と競合しました。";
+    case "kit_build_not_matched":
+      return "Kit-Buildがゴールマップと一致するまで提出できません。一致状況を確認し、概念の配置と関係の接続を見直してください。";
+    case "automatic_submission_required":
+      return "統合マップは活動時間の終了時に自動で提出されます。";
+    case "time_expired":
+      return "活動時間が終了しました。セッション画面に戻ってください。";
+    case "experiment_ended":
+      return "研究者が実施を終了しました。研究者の指示を待ってください。";
+    case "authentication_required":
+    case "experiment_code_invalidated":
+      return "アクセスコードを確認してください。";
+    case "experiment_client_stale":
+    case "experiment_client_in_use":
+    case "experiment_origin_stale":
+      return "コードまたは利用画面が更新されています。研究者に確認してください。";
+    case "experiment_not_running":
+      return "現在は実施中ではありません。研究者の指示を待ってください。";
+    case "experiment_learner_flow_unavailable":
+      return "参加者向けの公開を停止しています。研究者に確認してください。";
+    case "map_not_found":
+    case "not_found":
+      return "マップを確認できないため、提出できませんでした。";
+    case "forbidden":
+      return "この操作を行う権限がありません。";
+    case "invalid_map_id":
+    case "map_type_not_supported":
+    case "map_session_stage_not_found":
+    case "map_session_stage_type_mismatch":
+    case "session_not_in_progress":
+    case "session_stage_not_in_progress":
+    case "session_stage_not_current":
+      return "現在の活動からこのマップを提出できません。セッション画面で活動の状態を確認してください。";
+    case "operation_receipt_unavailable":
+      return "提出の処理記録を確認できませんでした。提出状況を確認してください。";
+    default:
+      return undefined;
+  }
+}
+
 type MapEditorSaveStatus = "saved" | "saving" | "error";
 
 type UndoRedoState = {
@@ -620,15 +667,17 @@ export default function MapPage({
   const [editorScope, setEditorScope] = useState({ mapId, revision: reconnectScope });
   const [mapEditorSaveStatus, setMapEditorSaveStatus] =
     useState<MapEditorSaveStatus>("saved");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitFeedback, setSubmitFeedback] = useState<
+    { type: "success" | "error" | "saving"; message: string; confirmed?: boolean } | undefined
+  >();
   if (editorScope.mapId !== mapId || editorScope.revision !== reconnectScope) {
     setEditorScope({ mapId, revision: reconnectScope });
     setMapEditorSaveStatus("saved");
+    setSubmitting(false);
+    setSubmitFeedback(undefined);
   }
   const [mergingConcepts, setMergingConcepts] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitFeedback, setSubmitFeedback] = useState<
-    { type: "success" | "error" | "saving"; message: string } | undefined
-  >();
   const [positionFeedback, setPositionFeedback] =
     useState<PositionSaveFeedback | null>(null);
   const [pendingGoalEdits, setPendingGoalEdits] = useState<Map<string, GoalEdit>>(() => new Map());
@@ -903,11 +952,12 @@ export default function MapPage({
     }
   }
 
-  async function reloadMapFromServer() {
+  async function reloadMapFromServer(accept?: (map: MapResponse) => boolean) {
     const response = await apiFetch(`/api/maps/${encodeURIComponent(mapId)}`);
     if (!response.ok) throw new Error("Map refresh failed");
 
     const map = (await response.json()) as MapResponse;
+    if (accept && !accept(map)) throw new Error("Map refresh rejected");
     setState({ status: "success", map });
     await reloadUndoRedoState(map.id);
     return map;
@@ -997,6 +1047,7 @@ export default function MapPage({
       (state.map.type === "INTEGRATION" &&
         state.map.sessionProtocolKey === "STAGE1_6") ||
       submitting ||
+      submitFeedback?.confirmed ||
       positionSaving ||
       mergingConcepts
     ) {
@@ -1016,83 +1067,199 @@ export default function MapPage({
       return;
     }
 
+    const target = state.map;
+    const context = captureObservationContext(target.sessionId ?? "");
+    const editor = mapEditorMutationsRef.current;
+    const current = () =>
+      editor === mapEditorMutationsRef.current &&
+      isObservationContextCurrent(context);
     const submissionFeedbackRequestId = ++kitFeedbackRequestRef.current;
     setInlineKitFeedback(null);
     setKitFeedbackChecking(false);
     setSubmitting(true);
     setSubmitFeedback({ type: "saving", message: `${mapLabel}を提出中…` });
 
+    const unconfirmed =
+      "提出結果を確認できませんでした。提出状況を確認してください。";
+    const refreshFailed = "最新の状態を取得できませんでした。";
+    const notSubmitted = "未提出です。内容を確認して再度提出してください。";
+    const alreadySubmitted = "すでに提出済みです。";
+
+    async function refreshSubmission(submittedAt?: string, committed = false) {
+      let contradicted = false;
+      const latest = await reloadMapFromServer((map) => {
+        if (
+          !current() ||
+          !map ||
+          map.id !== target.id ||
+          map.type !== target.type ||
+          map.sessionId !== target.sessionId ||
+          map.sessionStageId !== target.sessionStageId ||
+          !Array.isArray(map.concepts) ||
+          !Array.isArray(map.links)
+        )
+          return false;
+        const submitted =
+          map.status === "SUBMITTED" && isSubmissionTimestamp(map.submittedAt);
+        const draft = map.status === "DRAFT" && map.submittedAt === null;
+        if (!submitted && !draft) return false;
+        if (
+          (committed && draft) ||
+          (submittedAt &&
+            submitted &&
+            Date.parse(submittedAt) !== Date.parse(map.submittedAt ?? ""))
+        ) {
+          contradicted = true;
+          return false;
+        }
+        return true;
+      }).catch(() => null);
+      return { latest, contradicted };
+    }
+
+    function showSubmissionResult(
+      latest: MapResponse | null,
+      contradicted: boolean,
+      committed: boolean,
+      options: {
+        rejection?: string;
+        transportFailed?: boolean;
+        allowRetry?: boolean;
+      } = {},
+    ) {
+      if (!current()) return;
+      const { rejection, transportFailed, allowRetry = !rejection } = options;
+      const connectionHint = transportFailed
+        ? "通信状況を確認してください。"
+        : "";
+      if (contradicted) {
+        setSubmitFeedback({ type: "error", message: unconfirmed });
+      } else if (latest?.status === "SUBMITTED" || committed) {
+        setSubmitFeedback({
+          type: latest ? "success" : "error",
+          confirmed: true,
+          message:
+            (rejection ?? "") + alreadySubmitted + (latest ? "" : refreshFailed),
+        });
+      } else if (latest?.status === "DRAFT") {
+        setSubmitFeedback({
+          type: "error",
+          message:
+            (rejection ?? "") +
+            (allowRetry ? notSubmitted : "未提出です。") +
+            connectionHint,
+        });
+      } else {
+        setSubmitFeedback({
+          type: "error",
+          message:
+            (rejection ?? "") + unconfirmed + refreshFailed + connectionHint,
+        });
+      }
+    }
+
     try {
       const response = await apiFetch(
-        `/api/maps/${encodeURIComponent(state.map.id)}/submit`,
+        `/api/maps/${encodeURIComponent(target.id)}/submit`,
         { method: "POST" },
       );
+      if (!current()) return;
 
       if (!response.ok) {
         const errorBody = (await response.json().catch(() => null)) as {
           error?: unknown;
-          message?: unknown;
+          type?: unknown;
+          submittedAt?: unknown;
+          operationCommitted?: unknown;
+          operationOutcome?: unknown;
           feedback?: unknown;
           logSaved?: boolean;
         } | null;
+        if (!current()) return;
         if (errorBody?.logSaved === false) noteActivityLogFailure();
-        const message =
-          response.status === 404
-            ? "マップが見つからないため、提出できませんでした。"
-            : response.status === 409 && typeof errorBody?.message !== "string"
-              ? `この${mapLabel}は既に提出されています。状態を再取得しました。`
-              : typeof errorBody?.message === "string"
-                ? uiText(errorBody.message)
-                : `${mapLabel}を提出できませんでした。時間をおいて再度お試しください。`;
+        const code = errorBody?.error;
+        const rejection =
+          submissionRejectionMessage(code) ??
+          (response.status === 401
+            ? "アクセスコードを確認してください。"
+            : response.status === 403
+              ? "この操作を行う権限がありません。"
+              : response.status === 404
+                ? "マップを確認できないため、提出できませんでした。"
+                : undefined);
 
-        if (
-          response.status === 409 &&
-          errorBody?.error === "kit_build_not_matched" &&
-          isKitBuildFeedback(errorBody.feedback)
-        ) {
-          await reloadMapFromServer().catch(() => null);
-          const verifiedSignature = await fetchCurrentKitMapSignature(
-            state.map.id,
-          ).catch(() => null);
-          setKitBuildFeedback({
-            result: errorBody.feedback,
-            verifiedSignature,
-            requestId: submissionFeedbackRequestId,
-          });
-          if (errorBody.feedback.mapSignature === verifiedSignature) {
-            setInlineKitFeedback({
-              revision: kitStructure.revision,
-              draftKey: null,
+        if (response.status === 409 && code === "kit_build_not_matched") {
+          if (isKitBuildFeedback(errorBody?.feedback)) {
+            const { latest } = await refreshSubmission();
+            if (!current()) return;
+            const verifiedSignature = await fetchCurrentKitMapSignature(
+              target.id,
+            ).catch(() => null);
+            if (!current()) return;
+            setKitBuildFeedback({
               result: errorBody.feedback,
+              verifiedSignature,
+              requestId: submissionFeedbackRequestId,
             });
+            if (errorBody.feedback.mapSignature === verifiedSignature) {
+              setInlineKitFeedback({
+                revision: kitStructure.revision,
+                draftKey: null,
+                result: errorBody.feedback,
+              });
+            }
+            setKitFeedbackPanel({ status: "result", preview: false });
+            setSubmitFeedback({
+              type: "error",
+              message: rejection! + (latest ? "" : refreshFailed),
+            });
+          } else {
+            setKitFeedbackPanel({
+              status: "error",
+              message:
+                "提出時の一致状況を確認できませんでした。一致状況を確認してください。",
+            });
+            setSubmitFeedback({ type: "error", message: rejection! });
           }
-          setKitFeedbackPanel({ status: "result", preview: false });
-        } else if (
-          response.status === 409 &&
-          errorBody?.error === "kit_build_not_matched"
-        ) {
-          setKitFeedbackPanel({
-            status: "error",
-            message:
-              "提出時の一致状況を確認できませんでした。もう一度お試しください。",
-          });
         } else if (response.status === 409) {
-          await reloadMapFromServer().catch(() => undefined);
+          const submittedAt =
+            code === "map_already_submitted" &&
+            errorBody?.type === target.type &&
+            isSubmissionTimestamp(errorBody?.submittedAt)
+              ? errorBody.submittedAt
+              : undefined;
+          const committed =
+            submittedAt !== undefined ||
+            (code === "operation_already_committed" &&
+              errorBody?.operationCommitted === true &&
+              errorBody.operationOutcome === "SUCCESS");
+          const { latest, contradicted } = await refreshSubmission(
+            submittedAt,
+            committed,
+          );
+          showSubmissionResult(latest, contradicted, committed, {
+            rejection,
+            allowRetry: !rejection || code === "idempotency_conflict",
+          });
+        } else {
+          setSubmitFeedback({ type: "error", message: rejection ?? unconfirmed });
         }
-        setSubmitFeedback({ type: "error", message });
         return;
       }
 
-      const submittedMap = (await response.json()) as SubmittedMapResponse;
+      const submittedMap = (await response
+        .json()
+        .catch(() => null)) as SubmittedMapResponse | null;
+      if (!current()) return;
       if (
-        submittedMap.id !== state.map.id ||
-        submittedMap.type !== state.map.type ||
+        submittedMap?.id !== target.id ||
+        submittedMap.type !== target.type ||
         submittedMap.status !== "SUBMITTED" ||
-        typeof submittedMap.submittedAt !== "string"
+        !isSubmissionTimestamp(submittedMap.submittedAt)
       ) {
-        throw new Error(
-          "提出結果を確認できませんでした。マップを再読み込みしてください。",
-        );
+        const { latest, contradicted } = await refreshSubmission();
+        showSubmissionResult(latest, contradicted, false);
+        return;
       }
 
       if (isLearner && learnerSessionId) {
@@ -1101,33 +1268,30 @@ export default function MapPage({
         return;
       }
 
-      setState((current) =>
-        current.status === "success" && current.map.id === submittedMap.id
+      setState((previous) =>
+        previous.status === "success" && previous.map.id === submittedMap.id
           ? {
               status: "success",
               map: {
-                ...current.map,
+                ...previous.map,
                 status: submittedMap.status,
                 submittedAt: submittedMap.submittedAt,
               },
             }
-          : current,
+          : previous,
       );
       setSubmitFeedback({
         type: "success",
         message: `${mapLabel}を提出しました。以後は読み取り専用です。`,
       });
-    } catch (error) {
-      await reloadMapFromServer().catch(() => undefined);
-      setSubmitFeedback({
-        type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : `${mapLabel}を提出できませんでした。マップを再読み込みしてください。`,
+    } catch {
+      if (!current()) return;
+      const { latest, contradicted } = await refreshSubmission();
+      showSubmissionResult(latest, contradicted, false, {
+        transportFailed: true,
       });
     } finally {
-      setSubmitting(false);
+      if (editor === mapEditorMutationsRef.current) setSubmitting(false);
     }
   }
 
@@ -2625,6 +2789,7 @@ export default function MapPage({
   const isRegisteredGoalMap =
     state.map.type === "GOAL" && state.map.kitDefinitionId !== null;
   const isReadOnlyMap =
+    submitFeedback?.confirmed === true ||
     isReadOnlyPriorMap ||
     isReadOnlyKBMap ||
     isReadOnlyIntegrationMap ||

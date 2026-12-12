@@ -104,6 +104,51 @@ async function call(
   );
   return { data, response: r };
 }
+// Exercise the real endpoint on a matched KB or editable integration map.
+async function submitWithReceiptRecovery(mapId: string, stageId: string, type: "KB" | "INTEGRATION") {
+  const path = `/maps/${mapId}/submit`;
+  const map = (await call(`/maps/${mapId}`)).data;
+  const concept = map.concepts[0];
+  const writeKey = randomUUID();
+  await call(`/concepts/${concept.id}/position`, "PATCH", {
+    positionX: concept.positionX + 1, positionY: concept.positionY,
+  }, 200, writeKey);
+
+  const state = async () => (await pool.query(
+    `SELECT m.status AS map_status, st.status AS stage_status,
+       (SELECT count(*)::int FROM research_events e
+        WHERE e.map_id=m.id AND e.event_type='MAP_SUBMIT' AND e.outcome='SUCCESS') AS successes
+     FROM maps m JOIN session_stages st ON st.id=m.session_stage_id
+     WHERE m.id=$1 AND st.id=$2`,
+    [mapId, stageId],
+  )).rows[0];
+  const conflict = (await call(path, "POST", {}, 409, writeKey)).data;
+  assert.equal(conflict.error, "idempotency_conflict");
+  assert.equal(conflict.operationCommitted, false);
+  assert.deepEqual(await state(), { map_status: "DRAFT", stage_status: "IN_PROGRESS", successes: 0 });
+
+  const submitKey = randomUUID();
+  const received = await fetch(base + "/api" + path, {
+    method: "POST",
+    headers: { ...extra, Authorization: "Bearer " + auth, "Content-Type": "application/json", "Idempotency-Key": submitKey },
+    body: "{}",
+  });
+  assert.equal(received.status, 200);
+  // Deliberately discard the successful response body; recover with the same key.
+  await received.body?.cancel();
+  const recovered = (await call(path, "POST", {}, 409, submitKey)).data;
+  assert.equal(recovered.error, "operation_already_committed");
+  assert.equal(recovered.operationCommitted, true);
+  assert.equal(recovered.operationOutcome, "SUCCESS");
+  // Integration advances only after the learner confirms the next activity.
+  assert.deepEqual(await state(), {
+    map_status: "SUBMITTED",
+    stage_status: type === "INTEGRATION" ? "IN_PROGRESS" : "COMPLETED",
+    successes: 1,
+  });
+  console.log(`Submission ${type}: conflict retained draft; discarded response recovered from receipt; one successful MAP_SUBMIT`);
+}
+
 const research = (
   path: string,
   method = "GET",
@@ -1282,7 +1327,7 @@ learnerVerification: try {
       (await call(`/maps/${kb.id}/kit-feedback`)).data.matched,
       true,
     );
-    await call(`/maps/${kb.id}/submit`, "POST", {});
+    await submitWithReceiptRecovery(kb.id, st("KB_MAP"), "KB");
     const kbReferencePath = `/sessions/${sessionId}/integration-kb-reference`;
     const sbReferencePath = `/sessions/${sessionId}/integration-prior-reference`;
     await call(sbReferencePath, "GET", undefined, 404);
@@ -1419,7 +1464,7 @@ learnerVerification: try {
       assert.equal(editing.integrationStates.submission.state,null);
     }
     if (manual) {
-      await call(`/maps/${int.id}/submit`, "POST", {});
+      await submitWithReceiptRecovery(int.id, st("INTEGRATION_MAP"), "INTEGRATION");
       if (checkAfterDeadline) {
         const row = (await pool.query(
           `SELECT m.status, m.auto_submitted_at,
