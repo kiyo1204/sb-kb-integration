@@ -20,6 +20,7 @@ import {
   loadResearchTextSafety,
   ResearchSafetyError,
 } from "./research-output-safety.js";
+import { isExperimentRunHidden } from "./experiment-run-visibility.js";
 import { validMapLabel } from "./research-event-map-v2.js";
 type Actor = ReturnType<typeof principalOf>;
 type DB = Pick<PoolClient, "query">;
@@ -53,6 +54,8 @@ export function participantFailure(error: unknown) {
     return error;
   if (error instanceof RunManagementError && error.code === "not_found")
     return new ParticipantAccessError("not_found", 404);
+  if (error instanceof FoundationError && error.code === "run_hidden")
+    return new ParticipantAccessError("run_hidden", 409);
   if (error instanceof FoundationError && error.code.includes("sensitive"))
     return new ParticipantAccessError("access_sensitive_text", 422);
   if (
@@ -310,7 +313,7 @@ export async function mutateParticipant(
     });
   const c = await pool.connect();
   try {
-    await c.query("BEGIN");
+    await c.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       "experiment-access:" + requestKey,
     ]);
@@ -355,6 +358,7 @@ export async function mutateParticipant(
       fail("not_found", 404);
     let sid = sessionId as string;
     if (action === "REGISTER") {
+      if (await isExperimentRunHidden(c, run)) fail("run_hidden", 409);
       const safety = await loadResearchTextSafety(c);
       if (safety.containsSecret(b.participantLabel as string))
         fail("access_sensitive_text", 422);

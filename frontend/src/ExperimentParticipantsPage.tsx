@@ -42,6 +42,8 @@ type View = {
     state: string;
     integrationSeconds: number;
     endedAt?: string | null;
+    hidden?: boolean;
+    visibilityRevision?: number;
   };
   startAvailable?: boolean;
   flowMode?: "disabled" | "preview" | "enabled";
@@ -169,6 +171,26 @@ export default function ExperimentParticipantsPage({
       active = false;
     };
   }, [runId]);
+  async function restoreRun(revision: number) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api(`/${runId}/visibility`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden: false, expectedRevision: revision }),
+      });
+      await load();
+      setNotice("実施を通常一覧へ復元しました。");
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "実施の表示状態を更新して確認してください。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function perform(path: string, body: unknown, register = false) {
     if (busy) return;
     setBusy(true);
@@ -301,6 +323,7 @@ export default function ExperimentParticipantsPage({
                 <button
                   disabled={
                     !view?.startAvailable ||
+                    r.hidden ||
                     busy ||
                     participants.length === 0 ||
                     r.state !== "PREPARING"
@@ -314,6 +337,14 @@ export default function ExperimentParticipantsPage({
                 </button>
               </div>
             </section>
+            {r.hidden && (
+              <section className="material-panel" aria-label="非表示の実施">
+                <p>この実施は非表示です。参加者を登録・実施を開始するには、先に通常一覧へ復元してください。</p>
+                <button type="button" className="session-secondary-button"
+                  disabled={busy || r.visibilityRevision === undefined}
+                  onClick={() => void restoreRun(r.visibilityRevision ?? 0)}>通常一覧へ復元</button>
+              </section>
+            )}
             {r.endedAt && (
               <p>
                 終了日時：{new Date(r.endedAt).toLocaleString("ja-JP")}
@@ -441,7 +472,7 @@ export default function ExperimentParticipantsPage({
                 </label>
                 <button
                   className="session-primary-button"
-                  disabled={busy || r.state === "ENDED" || !label.trim()}
+                  disabled={busy || r.hidden || r.state === "ENDED" || !label.trim()}
                 >
                   {view?.flowMode === "enabled" ? "＋ 参加者Session・利用コードを追加" : "＋ 参加者Session・検証用コードを追加"}
                 </button>

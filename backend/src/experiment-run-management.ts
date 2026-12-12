@@ -12,7 +12,7 @@ import {
 } from "./research-output-safety.js";
 type Actor = ReturnType<typeof principalOf>;
 type DB = Pick<PoolClient, "query">;
-export type RunAction = "CREATE" | "LIST" | "READ" | "MATERIALS";
+export type RunAction = "CREATE" | "LIST" | "READ" | "MATERIALS" | "HIDE" | "RESTORE";
 export class RunManagementError extends Error {
   constructor(
     readonly code: string,
@@ -36,6 +36,10 @@ export function runManagementFailure(error: unknown) {
     error.code === "foundation_idempotency_conflict"
   )
     return new RunManagementError("run_request_conflict", 409);
+  if ((error as { code?: string; message?: string })?.code === "23514" &&
+      (error as Error).message === "run_visibility_ineligible") {
+    return new RunManagementError("run_visibility_ineligible", 409);
+  }
   if (
     ["23505", "40001", "40P01"].includes(
       (error as { code?: string })?.code ?? "",
@@ -71,15 +75,23 @@ export async function writeRunAudit(
 }
 // Time is read via the immutable pinned-version FK, never via the latest catalog
 // version or editable settings. No competing copy of its duration is maintained.
-const select = `SELECT r.id,x.name,x.run_kind AS "runKind",x.integration_deadline_mode AS "integrationDeadlineMode",x.kb_link_feedback_mode AS "kbLinkFeedbackMode",x.catalog_version_id AS "catalogVersionId",r.material_version_id AS "materialVersionId",c.series_id AS "seriesId",c.version_number AS "materialVersion",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",r.planned_participants AS "plannedParticipants",(SELECT count(*)::int FROM experiment_run_sessions p WHERE p.run_id=r.id AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id)) AS "registeredSessions",r.state,r.ended_at AS "endedAt",r.created_at AS "createdAt"
-FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id JOIN material_catalog_versions c ON c.id=x.catalog_version_id JOIN experiment_material_versions v ON v.id=r.material_version_id`;
+const select = `SELECT r.id,x.name,x.run_kind AS "runKind",x.integration_deadline_mode AS "integrationDeadlineMode",x.kb_link_feedback_mode AS "kbLinkFeedbackMode",x.catalog_version_id AS "catalogVersionId",r.material_version_id AS "materialVersionId",c.series_id AS "seriesId",c.version_number AS "materialVersion",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",r.planned_participants AS "plannedParticipants",(SELECT count(*)::int FROM experiment_run_sessions p WHERE p.run_id=r.id AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id)) AS "registeredSessions",r.state,r.ended_at AS "endedAt",r.created_at AS "createdAt",
+       (rv.hidden_at IS NOT NULL) AS hidden,rv.hidden_at AS "hiddenAt",COALESCE(rv.revision,0) AS "visibilityRevision",
+       CASE WHEN rv.hidden_at IS NULL AND r.state='PREPARING' AND r.started_at IS NULL AND r.ended_at IS NULL
+         THEN experiment_run_has_no_usage(r.id) ELSE false END AS "canHide"
+FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id JOIN material_catalog_versions c ON c.id=x.catalog_version_id JOIN experiment_material_versions v ON v.id=r.material_version_id
+LEFT JOIN experiment_run_visibility rv ON rv.run_id=r.id`;
 async function read(c: DB, id: string) {
   return (await c.query(select + " WHERE r.id=$1", [id])).rows[0] ?? null;
 }
-export async function listManagedRuns(pool: Pool, actor: Actor) {
+export async function listManagedRuns(pool: Pool, actor: Actor, visibility: unknown = "visible") {
   researcher(actor);
-  const rows = (await pool.query(select + " ORDER BY r.created_at DESC,r.id"))
-    .rows;
+  if (visibility !== "visible" && visibility !== "hidden")
+    throw new RunManagementError("run_invalid_request", 400);
+  const rows = (await pool.query(
+    select + " WHERE (rv.hidden_at IS NOT NULL)=$1 ORDER BY r.created_at DESC,r.id",
+    [visibility === "hidden"],
+  )).rows;
   return (await loadResearchTextSafety(pool)).redact({ runs: rows });
 }
 export async function getManagedRun(pool: Pool, actor: Actor, id: unknown) {
@@ -88,6 +100,54 @@ export async function getManagedRun(pool: Pool, actor: Actor, id: unknown) {
   const row = await read(pool, id);
   if (!row) throw new RunManagementError("not_found", 404);
   return (await loadResearchTextSafety(pool)).redact(row);
+}
+
+export async function setManagedRunVisibility(pool: Pool, actor: Actor, id: unknown, value: unknown) {
+  researcher(actor);
+  if (!isMaterialId(id)) throw new RunManagementError("not_found", 404);
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).sort().join() !== "expectedRevision,hidden") {
+    throw new RunManagementError("run_invalid_request", 400);
+  }
+  const { hidden, expectedRevision } = value as { hidden: unknown; expectedRevision: unknown };
+  if (typeof hidden !== "boolean" || typeof expectedRevision !== "number" ||
+      !Number.isInteger(expectedRevision) || expectedRevision < 0 || expectedRevision >= 2147483647) {
+    throw new RunManagementError("run_invalid_request", 400);
+  }
+  const runId = id.toLowerCase();
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    const locked = await c.query(
+      "SELECT r.id FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id WHERE r.id=$1 FOR UPDATE OF r",
+      [runId],
+    );
+    if (!locked.rowCount) throw new RunManagementError("not_found", 404);
+    const current = await read(c, runId);
+    if (current.visibilityRevision !== expectedRevision)
+      throw new RunManagementError("run_visibility_conflict", 409);
+    if (current.hidden !== hidden) {
+      if (hidden && !current.canHide)
+        throw new RunManagementError("run_visibility_ineligible", 409);
+      if (expectedRevision === 0) {
+        await c.query("INSERT INTO experiment_run_visibility VALUES($1,clock_timestamp(),1)", [runId]);
+      } else {
+        await c.query(
+          "UPDATE experiment_run_visibility SET hidden_at=CASE WHEN $2 THEN clock_timestamp() ELSE NULL END,revision=revision+1 WHERE run_id=$1",
+          [runId, hidden],
+        );
+      }
+      await writeRunAudit(c, hidden ? "HIDE" : "RESTORE", runId, 200, "ok");
+    }
+    const out = (await loadResearchTextSafety(c)).redact(await read(c, runId));
+    await c.query("COMMIT");
+    return out;
+  } catch (error) {
+    await c.query("ROLLBACK").catch(() => undefined);
+    throw runManagementFailure(error);
+  } finally {
+    c.release();
+  }
 }
 
 export async function listRunMaterials(pool: Pool, actor: Actor) {
