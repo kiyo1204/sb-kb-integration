@@ -619,6 +619,7 @@ function SbPracticeCanvas({
               editLabel={editLabel}
               setEditLabel={setEditLabel}
               activeConcept={activeConcept}
+              duplicateNameConcepts={concepts}
               activeLink={activeLink}
               links={links}
               addConcept={addConcept}
