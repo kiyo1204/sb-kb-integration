@@ -8,6 +8,8 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
+  --font-japanese: "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  --focus-ring: #1d4ed8;
   --page-bg: #f2f5f1;
   --surface: #fff;
   --surface-muted: #f7f9f7;

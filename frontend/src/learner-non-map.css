@@ -2,7 +2,7 @@
 .home-page.is-signed-out,
 .session-page.is-learner.learner-non-map,
 .researcher-non-map {
-  font-family: "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  font-family: var(--font-japanese);
   font-size: 16px;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -113,7 +113,7 @@
 :is(.learner-non-map, .learner-survey) button:disabled { cursor: not-allowed; }
 :is(.learner-non-map, .learner-survey, .home-page.is-signed-out)
   :is(button, input, select, textarea, a):focus-visible {
-  outline: 3px solid #1d4ed8;
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -149,7 +149,7 @@
 .home-page.is-signed-out .home-access-control .home-action-error { margin: 0; }
 
 .home-page.is-signed-out .home-access-control input:focus-visible {
-  outline: 3px solid #1d4ed8;
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

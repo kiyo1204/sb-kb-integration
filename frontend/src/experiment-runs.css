@@ -33,14 +33,32 @@
   border-radius: var(--radius-sm);
   font-size: 13px;
 }
-.runs-table {
-  min-width: 970px;
+.runs-table .run-action-buttons {
+  display: grid;
+  gap: 8px;
 }
-.runs-table th:nth-child(1) {
-  width: 20%;
+
+.researcher-non-map .runs-table .run-action-buttons :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
-.runs-table th:nth-child(2) {
-  width: 30%;
+
+@media (min-width: 761px) {
+  .runs-table { table-layout: fixed; }
+  .researcher-non-map .runs-table :is(th, td) { padding-inline: 12px; }
+  .runs-table th:nth-child(1) { width: 20%; }
+  .runs-table th:nth-child(3) { width: 7%; }
+  .runs-table th:nth-child(4) { width: 11%; }
+  .runs-table th:nth-child(5) { width: 8%; }
+  .runs-table th:nth-child(6) { width: 13%; }
+  .runs-table th:last-child { width: 10.5rem; }
 }
 .run-duration {
   display: block;

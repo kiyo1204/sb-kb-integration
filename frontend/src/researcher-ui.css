@@ -1,3 +1,95 @@
+/* Limit the researcher type scale to the authenticated researcher surface, including its toolbar and dialogs. */
+#root:has(> .auth-toolbar.is-researcher) {
+  font-family: var(--font-japanese);
+  font-size: 16px;
+  line-height: 25px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) main h1 {
+  font-size: 24px;
+  line-height: 36px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) :is(main, dialog) :is(h2, h3):not(.concept-canvas *) {
+  font-size: 17px;
+  line-height: 26px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) :is(button:not(.concept-canvas *), a.home-primary-button,
+  a.home-secondary-button, a.session-primary-button, a.session-secondary-button, a.goal-map-open-link) {
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 25px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) :is(input, select, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 25px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) select {
+  min-height: 44px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) input::file-selector-button {
+  margin-inline-end: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+}
+
+#root:has(> .auth-toolbar.is-researcher) :is(main, dialog) p:where(:not(.concept-canvas *)),
+#root:has(> .auth-toolbar.is-researcher) :is(td, [role="alert"], .participant-code-dialog) {
+  font-size: 16px;
+  line-height: 25px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) :is(th, .material-muted, .material-footer, .material-note,
+  .material-note p, .run-duration, .run-mobile-label, .run-fixed-summary dt, .participant-data-scope,
+  .home-card-kicker, .eyebrow, .analysis-reading-note, .participant-flow-gate, .map-editor-save-status) {
+  font-size: 14px;
+  line-height: 23px;
+}
+
+#root:has(> .auth-toolbar.is-researcher)
+  :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#root:has(> .auth-toolbar.is-researcher)
+  :is(.home-primary-button, .session-primary-button):not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+}
+
+#root:has(> .auth-toolbar.is-researcher)
+  :is(.home-primary-button, .session-primary-button):not(:disabled):hover {
+  background: var(--accent-hover);
+}
+
+#root:has(> .auth-toolbar.is-researcher) .researcher-danger-button:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+#root:has(> .auth-toolbar.is-researcher) .researcher-danger-button:not(:disabled):hover {
+  color: var(--surface);
+  background: var(--danger);
+}
+
 /* Researcher page chrome. The access switch remains available without taking
    an extra row from the R04 content area. */
 @media (min-width: 761px) {
@@ -38,13 +130,15 @@
   margin-bottom: 12px;
 }
 #root:has(.materials-page) .material-checklist li {
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 #root:has(.materials-page) .material-checklist li > button {
   gap: 12px;
   padding: 3px 5px;
 }
 #root:has(.materials-page) .material-checklist small {
+  font-size: 14px;
+  line-height: 18px;
   margin-top: 0;
 }
 #root:has(.materials-page) .material-checklist > p {
@@ -83,11 +177,8 @@
   color: var(--ink-soft);
 }
 
-/* Researcher lists and forms use the non-map learner type scale and tokens. */
+/* Researcher lists and forms use the non-map learner layout tokens. */
 .researcher-non-map .materials-header { background: #214b3b; }
-.researcher-non-map :is(.materials-header h1, .goal-map-page-heading h1) {
-  font-size: 24px;
-}
 .researcher-non-map .materials-content {
   box-sizing: border-box;
   max-width: 1024px;
@@ -97,19 +188,11 @@
   min-width: 0;
   border-radius: var(--radius-md);
 }
-.researcher-non-map :is(h2, h3) { font-size: 17px; line-height: 1.5; }
-.researcher-non-map :is(.material-summary p, input, select, textarea, td) {
-  font-size: 16px;
-}
 .researcher-non-map :is(button, .session-secondary-button, .goal-map-open-link, input, select) {
   box-sizing: border-box;
   min-width: 0;
   min-height: 44px;
   max-width: 100%;
-}
-.researcher-non-map :is(a, button, input, select, textarea):focus-visible {
-  outline: 3px solid #1d4ed8;
-  outline-offset: 2px;
 }
 .researcher-non-map :is(.material-summary, .material-actions, .goal-map-create-control, .goal-map-list-item) {
   flex-wrap: wrap;
@@ -151,8 +234,7 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
   }
-  .researcher-non-map .runs-table { min-width: 0; }
-.researcher-non-map .runs-table td {
+  .researcher-non-map .runs-table td {
     display: grid;
     grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
     align-items: start;

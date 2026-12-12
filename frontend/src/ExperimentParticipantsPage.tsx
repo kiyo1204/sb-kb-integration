@@ -308,6 +308,7 @@ export default function ExperimentParticipantsPage({
                   状態を更新
                 </button>
                 <button
+                  className="researcher-danger-button"
                   disabled={busy || r.state !== "RUNNING"}
                   onClick={() => {
                     if (
@@ -321,6 +322,7 @@ export default function ExperimentParticipantsPage({
                   実施を終了
                 </button>
                 <button
+                  className="session-primary-button"
                   disabled={
                     !view?.startAvailable ||
                     r.hidden ||
@@ -540,6 +542,7 @@ export default function ExperimentParticipantsPage({
                 </select>
                 <button
                   type="button"
+                  className="researcher-danger-button"
                   disabled={busy || !withdrawEligible}
                   onClick={() => {
                     if (!withdrawParticipant) return;
