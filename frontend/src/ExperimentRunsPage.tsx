@@ -465,7 +465,7 @@ function RunList() {
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">{showHidden ? "非表示日時（JST）" : "作成日時（JST）"}</span><div>{date(r.hiddenAt ?? r.createdAt)}</div></td>
                         <td role="cell">
                           <span className="run-mobile-label" aria-hidden="true">操作</span>
-                          <div>
+                          <div className="run-action-buttons">
                             <a className="session-secondary-button" href={`/research/experiment-runs/${r.id}`}>実施詳細</a>
                             {(showHidden || r.canHide) && (
                               <button type="button" className="session-secondary-button" disabled={loading || changing}
