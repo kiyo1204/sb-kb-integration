@@ -15,7 +15,7 @@ export default function PracticeEditorDrawer({
   setLinkLabel: (value: string) => void;
   editLabel: string;
   setEditLabel: (value: string) => void;
-  activeConcept: PracticeConcept | undefined;
+  activeConcept: (PracticeConcept & { isMergeResult?: boolean }) | undefined;
   duplicateNameConcepts?: readonly PracticeConcept[];
   activeLink: PracticeLink | undefined;
   links: PracticeLink[];
@@ -101,6 +101,7 @@ export default function PracticeEditorDrawer({
               <p className="map-editor-drawer-hint">
                 選択中の概念：<strong>{activeConcept.label}</strong>。削除すると、この概念に接続するリンク
                 {links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。
+                {activeConcept.isMergeResult && " 削除してもマージ前の2つの概念には戻りません。"}
               </p>
               <label htmlFor={fieldId}>概念名</label>
               <ConceptNameField

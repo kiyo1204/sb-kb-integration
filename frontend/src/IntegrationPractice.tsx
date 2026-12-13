@@ -5,7 +5,6 @@ import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   ConceptCanvas,
   IntegrationConceptMergeForm,
-  ReadOnlyMapSnapshot,
   type MapLink,
   type PracticeReconnectionDraft,
   type PracticeReconnectionConnector,
@@ -42,15 +41,41 @@ function exerciseSide(concept: IntegrationPracticeConcept) {
   return null;
 }
 
-function findExercisePhotosynthesis(concepts: IntegrationPracticeConcept[], side: "SB" | "KB") {
-  return concepts.find((concept) => concept.label === "光合成" && exerciseSide(concept) === side);
+function isExerciseConcept(concept: IntegrationPracticeConcept) {
+  return exerciseSide(concept) === "SB" && concept.label === "光合成";
+}
+
+function practiceOriginLabel(concept: IntegrationPracticeConcept) {
+  switch (exerciseSide(concept)) {
+    case "SB": return "Scratch-Build由来";
+    case "KB": return "キット由来";
+    default: return concept.practiceOrigin === "MERGED" ? "マージした概念" : "自分で追加した概念";
+  }
+}
+
+function validatePracticeMerge(progress: IntegrationPracticeProgress, ids: [string, string], label: string) {
+  const [first, second] = ids.map((id) => progress.concepts.find((concept) => concept.id === id));
+  if (!first || !second || first.id === second.id) return "異なる2つの概念を選んでください。";
+  if (!progress.completed.includes("merge")) {
+    const sides = [exerciseSide(first), exerciseSide(second)];
+    if (!sides.includes("SB") || !sides.includes("KB")) {
+      return "最初は、Scratch-Buildの概念とキットの概念を1つずつ選んでください。";
+    }
+  }
+  if (progress.links?.some((link) =>
+    link.sourceConceptId !== link.targetConceptId &&
+    ids.includes(link.sourceConceptId) && ids.includes(link.targetConceptId)
+  )) return "マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。";
+  if (!label.trim()) return "統合後の名前を入力してください。";
+  if (label.trim().length > 2_000) return "統合後の名前は2,000文字以内で入力してください。";
+  return [first, second] as [IntegrationPracticeConcept, IntegrationPracticeConcept];
 }
 
 type PracticeTask = { key: IntegrationPracticeProgress["completed"][number]; label: string };
 
 const tasks: PracticeTask[] = [
   { key: "kit.import", label: "キットの概念を取り込む" },
-  { key: "merge", label: "マージする" },
+  { key: "merge", label: "SBとキットの概念をマージする" },
   { key: "submit", label: "練習内で提出する" },
 ];
 
@@ -67,7 +92,6 @@ export default function IntegrationPractice({
   onComplete: (step: "INTEGRATION") => void;
   retainedTasks: readonly string[];
 }) {
-  const [optionalPracticeOpen, setOptionalPracticeOpen] = useState(false);
   const [initialSb] = useState(sbProgress);
   const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored, saved } = usePracticeProgress(
     sessionId,
@@ -86,12 +110,17 @@ export default function IntegrationPractice({
   const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
   const [editLabel, setEditLabel] = useState("");
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
+  const [kitDrafts, setKitDrafts] = useState<readonly PracticeReconnectionConnector[]>([]);
+  const readOnly = submitted || storageBlocked;
+  const editingLink = !!linkCreation || !!reconnectionDraft || kitDrafts.length > 0;
+  const busy = readOnly || editingLink || drawer.kind !== "closed";
   const activeConcept = drawer.kind === "edit-concept" ? concepts.find(({ id }) => id === drawer.conceptId) : undefined;
   const activeLink = drawer.kind === "edit-link" ? links.find(({ id }) => id === drawer.linkId) : undefined;
 
   function editMap(change: (current: IntegrationPracticeProgress & {
     links: NonNullable<IntegrationPracticeProgress["links"]>;
   }) => IntegrationPracticeProgress) {
+    if (valueRef.current.submitted) return false;
     return update((current) => ({
       ...change({ ...current, links: current.links ?? [], linkCreation: current.linkCreation ?? null }),
       taskSetVersion: 4,
@@ -106,8 +135,8 @@ export default function IntegrationPractice({
   }, [initiallyStored, status, update, valueRef]);
   const kitImported = completed.includes("kit.import");
   const merged = completed.includes("merge");
-  const sbPhotosynthesis = findExercisePhotosynthesis(concepts, "SB");
-  const kbPhotosynthesis = findExercisePhotosynthesis(concepts, "KB");
+  const hasSb = concepts.some((concept) => exerciseSide(concept) === "SB");
+  const hasKit = concepts.some((concept) => exerciseSide(concept) === "KB");
   const storageMessage = status === "corrupt"
     ? "この練習の保存データが破損しているため、編集を止めています。保存データを確認してください。"
     : status === "unavailable"
@@ -214,18 +243,10 @@ export default function IntegrationPractice({
     }))) setDrawer({ kind: "closed" });
   }
 
-  function isExercisePair(ids: [string, string]) {
-    if (ids[0] === ids[1]) return false;
-    const [first, second] = ids.map((id) => valueRef.current.concepts.find((concept) => concept.id === id));
-    if (!first || !second || first.label !== second.label) return false;
-    const sides = [exerciseSide(first), exerciseSide(second)];
-    return sides.includes("SB") && sides.includes("KB");
-  }
-
   function restoreExerciseConcept() {
     const current = valueRef.current;
-    if (current.submitted || current.completed.includes("merge") || linkCreation || reconnectionDraft) return;
-    if (findExercisePhotosynthesis(current.concepts, "SB")) return;
+    if (busy || current.submitted || current.completed.includes("merge")) return;
+    if (current.concepts.some(isExerciseConcept)) return;
     const id = current.concepts.some((concept) => concept.id === practiceSbPhotosynthesisId)
       ? `practice-integration-sb-recovered-${newClientId()}`
       : practiceSbPhotosynthesisId;
@@ -236,18 +257,11 @@ export default function IntegrationPractice({
   }
 
   async function mergeSelectedConcepts(ids: [string, string], label: string) {
-    const currentConcepts = valueRef.current.concepts;
-    const first = currentConcepts.find(({ id }) => id === ids[0]);
-    const second = currentConcepts.find(({ id }) => id === ids[1]);
-    if (!first || !second || first === second || first.label !== second.label || !label.trim()) {
-      throw new Error("同じ名称の異なる概念を選択してください。");
-    }
-
-    if (!merged && !isExercisePair(ids)) {
-      throw new Error("Scratch-Build由来とKit-Build由来の同名概念を選択してください。");
-    }
-
-    const graph = mergePracticeGraph(currentConcepts, valueRef.current.links ?? [], [first, second], label);
+    const progress = valueRef.current;
+    if (busy || progress.submitted || progress.linkCreation) throw new Error("現在はマージできません。");
+    const pair = validatePracticeMerge(progress, ids, label);
+    if (typeof pair === "string") throw new Error(pair);
+    const graph = mergePracticeGraph(progress.concepts, progress.links ?? [], pair, label);
     if (!editMap((current) => ({
       ...current,
       ...graph,
@@ -257,7 +271,7 @@ export default function IntegrationPractice({
   }
 
   function submitPractice() {
-    if (!merged || !kitImported || submitted || storageBlocked) return;
+    if (!merged || !kitImported || busy || valueRef.current.submitted) return;
     if (!update((current) => ({
       ...current,
       submitted: true,
@@ -282,33 +296,25 @@ export default function IntegrationPractice({
     }))) throw new Error("取り込んだ概念を保存できませんでした。");
   }
 
-  const sbDisplayName = sbPhotosynthesis && displayLabelsByConceptId.get(sbPhotosynthesis.id);
-  const kbDisplayName = kbPhotosynthesis && displayLabelsByConceptId.get(kbPhotosynthesis.id);
-
-  if (optionalPracticeOpen) return (
-    <>
-      <button type="button" className="session-secondary-button" onClick={() => setOptionalPracticeOpen(false)}>
-        必須練習へ戻る
-      </button>
-      <OptionalMergePractice />
-    </>
-  );
+  const optionLabels = new Map(concepts.map((concept) => [
+    concept.id, `${displayLabelsByConceptId.get(concept.id) ?? concept.label}（${practiceOriginLabel(concept)}）`,
+  ]));
 
   return (
     <>
       <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
         <LearnerMapActions>
           <div className="map-editor-tools" aria-label="マップ操作">
-            <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
+            <button type="button" disabled={readOnly || editingLink}
               onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
-            <button type="button" disabled={storageBlocked || !!linkCreation || !!reconnectionDraft}
+            <button type="button" disabled={readOnly || editingLink}
               onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
           </div>
           <PracticeSaveStatus saved={saved} />
           <button
             type="button"
             className="map-editor-submit-button"
-            disabled={!merged || !kitImported || submitted || storageBlocked}
+            disabled={!merged || !kitImported || busy}
             onClick={submitPractice}
           >
             {submitted ? "練習内で提出済み" : "練習内で提出"}
@@ -319,38 +325,39 @@ export default function IntegrationPractice({
           achieved: achievements.has(task.key),
           completed: completed.includes(task.key),
         }))} />
-        <button type="button" className="session-secondary-button" onClick={() => setOptionalPracticeOpen(true)}>
-          異なる名前の概念で練習する
-        </button>
         {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
-        {!merged && !kbPhotosynthesis && (
-          <p className="tutorial-practice-description">キット一覧から「光合成」をマップにドラッグして、もう一つ追加します。</p>
+        {!submitted && (!kitImported || (!merged && !hasKit)) && (
+          <p className="tutorial-practice-description">キット一覧から概念をマップにドラッグしてください。</p>
         )}
-        {sbDisplayName && kbDisplayName && (
-          <p className="tutorial-practice-description" role="note">
-            Scratch-Build由来：{sbDisplayName}{" / "}Kit-Build由来：{kbDisplayName}
-          </p>
+        {!merged && !submitted && (
+          <p className="tutorial-practice-description">Scratch-Buildの概念とキットの概念を1つずつ選び、マージします。</p>
         )}
-        {!merged && !submitted && !sbPhotosynthesis && (
+        {!merged && !submitted && !concepts.some(isExerciseConcept) && (
           <div>
-            <p>Scratch-Build由来の「光合成」がありません。</p>
+            {!hasSb && <p>マージに使うScratch-Buildの概念がありません。</p>}
             <button type="button" className="session-secondary-button"
-              disabled={storageBlocked || !!linkCreation || !!reconnectionDraft} onClick={restoreExerciseConcept}>
-              課題用の概念を復元
+              disabled={busy} onClick={restoreExerciseConcept}>
+              {hasSb ? "Scratch-Buildの「光合成」を復元" : "課題用の概念を復元"}
             </button>
           </div>
         )}
         <IntegrationConceptMergeForm
           concepts={concepts}
           displayLabelsByConceptId={displayLabelsByConceptId}
-          disabled={submitted || storageBlocked || !!linkCreation || !!reconnectionDraft}
-          localPractice
+          disabled={busy}
+          practice={{
+            optionLabels,
+            validate: (ids, label) => {
+              const result = validatePracticeMerge(progress, ids, label);
+              return typeof result === "string" ? result : null;
+            },
+          }}
           onCancel={async () => undefined}
           onMerge={mergeSelectedConcepts}
         />
         {submitted && <p className="tutorial-practice-description" role="status">練習内で提出しました。</p>}
 
-        {linkCreation && (
+        {!submitted && linkCreation && (
           <div className="map-editor-link-creation-status" role="status">
             「{linkCreation.label}」の中央をドラッグして配置し、両端を概念へ接続してください。
             <button type="button" onClick={() => editMap((current) => ({ ...current, linkCreation: null }))}>キャンセル</button>
@@ -394,7 +401,8 @@ export default function IntegrationPractice({
                 ...item,
                 used: links.some((link) => link.kitLinkItemId === item.kitLinkItemId),
               }))}
-              readOnly={storageBlocked}
+              readOnly={readOnly}
+              onPracticeKitDraftsChange={setKitDrafts}
               canEditConceptStructure
               canEditLinkLabel
               positionSaving={false}
@@ -404,7 +412,7 @@ export default function IntegrationPractice({
               onLinkLabelSave={async () => undefined}
               onLinkDelete={async () => undefined}
               onLinkReconnect={savePracticeReconnection}
-              linkCreation={linkCreation}
+              linkCreation={submitted ? null : linkCreation}
               onMapLinkCreationCancel={() => editMap((current) => ({ ...current, linkCreation: null }))}
               onMapLinkCreate={async (sourceConceptId, targetConceptId, label) => {
                 if (!linkCreation) return "";
@@ -447,7 +455,7 @@ export default function IntegrationPractice({
                 return id;
               }}
               onDragStart={() => undefined}
-              onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+              onLinkPositionSave={async (id, { x, y }) => editMap((current) => ({
                 ...current,
                 links: (current.links ?? []).map((link) => link.id === id
                   ? { ...link, labelPositionX: x, labelPositionY: y }
@@ -455,7 +463,7 @@ export default function IntegrationPractice({
               }))}
               onPositionSave={async (conceptId, position) => {
                 const original = valueRef.current.concepts.find((concept) => concept.id === conceptId);
-                const saved = update((current) => ({ ...current, concepts: current.concepts.map((concept) =>
+                const saved = editMap((current) => ({ ...current, concepts: current.concepts.map((concept) =>
                   concept.id === conceptId ? { ...concept, ...position } : concept,
                 ) }));
                 return saved ? position : original ? { positionX: original.positionX, positionY: original.positionY } : position;
@@ -495,10 +503,6 @@ function mergePracticeGraph(
   label: string,
 ) {
   const ids: [string, string] = [first.id, second.id];
-  if (links.some((link) =>
-    link.sourceConceptId !== link.targetConceptId &&
-    ids.includes(link.sourceConceptId) && ids.includes(link.targetConceptId)
-  )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
 
   const now = new Date().toISOString();
   const mergedKitConceptItemIds = [first, second].flatMap(integrationConceptKitItemIds);
@@ -527,54 +531,4 @@ function mergePracticeGraph(
       targetConceptId: remapEndpoint(link.targetConceptId),
     })),
   };
-}
-
-const optionalMapId = "optional-merge-practice";
-const optionalKitPart = { id: "optional-kit-sunlight-part", label: "日光" };
-const optionalConcepts = ([
-  { id: "optional-sb-light", label: "葉が受ける光", positionX: 80, positionY: 150, practiceOrigin: "SB" },
-  { id: "optional-kit-light", label: optionalKitPart.label, positionX: 380, positionY: 150, practiceOrigin: "KIT", kitConceptItemId: optionalKitPart.id },
-  { id: "optional-sb-plant", label: "植物", positionX: 80, positionY: 360, practiceOrigin: "SB" },
-  { id: "optional-sb-leaf", label: "葉", positionX: 380, positionY: 360, practiceOrigin: "SB" },
-] satisfies Array<Omit<IntegrationPracticeConcept, "createdAt" | "updatedAt">>).map((concept): IntegrationPracticeConcept => ({
-  ...concept, createdAt: "", updatedAt: "",
-}));
-const optionalLinks: PracticeLink[] = [
-  { id: "optional-receives", sourceConceptId: "optional-sb-plant", targetConceptId: "optional-sb-light", label: "受ける" },
-  { id: "optional-illuminates", sourceConceptId: "optional-kit-light", targetConceptId: "optional-sb-leaf", label: "照らす" },
-].map((link) => ({ ...link, mapId: optionalMapId }));
-
-function OptionalMergePractice() {
-  const [graph, setGraph] = useState({ concepts: optionalConcepts, links: optionalLinks });
-  const displayLabels = buildDuplicateConceptDisplayLabels(graph.concepts);
-  const kitUsed = graph.concepts.some((concept) => integrationConceptKitItemIds(concept).includes(optionalKitPart.id));
-
-  return (
-    <section className="tutorial-map-editor" aria-labelledby="optional-merge-heading">
-      <h3 id="optional-merge-heading">異なる名前の概念をマージする（任意）</h3>
-      <p>異なる名前の2つの概念を選び、統合後の名前を入力します。</p>
-      <IntegrationConceptMergeForm
-        concepts={graph.concepts}
-        displayLabelsByConceptId={displayLabels}
-        disabled={false}
-        localPractice
-        onCancel={async () => undefined}
-        onMerge={async ([firstId, secondId], label) => {
-          const first = graph.concepts.find(({ id }) => id === firstId);
-          const second = graph.concepts.find(({ id }) => id === secondId);
-          if (!first || !second || first.label === second.label) {
-            throw new Error("異なる名前の2つの概念を選択してください。");
-          }
-          setGraph(mergePracticeGraph(graph.concepts, graph.links, [first, second], label));
-        }}
-      />
-      <p>キット部品：{optionalKitPart.label}（{kitUsed ? "使用済み" : "未使用"}）</p>
-      <ReadOnlyMapSnapshot title="任意練習のマップ" allowZoom snapshot={{
-        mapId: optionalMapId,
-        mapType: "INTEGRATION",
-        concepts: graph.concepts.map((concept) => ({ ...concept, mapId: optionalMapId, mergedIntoConceptId: null })),
-        links: graph.links,
-      }} />
-    </section>
-  );
 }
