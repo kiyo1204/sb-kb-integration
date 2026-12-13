@@ -395,9 +395,18 @@ try {
             await drawer.waitFor({ state: "hidden" });
 
             const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
+            let submitCount = 0;
+            let draftReads = 0;
+            const mapPath = "**/api/maps/" + mapIds.integration;
+            await page.route(mapPath, async (route) => {
+              assert.equal(route.request().method(), "GET");
+              ++draftReads;
+              await route.fallback();
+            });
             let finishSubmit!: () => void;
             const responseGate = new Promise<void>((resolve) => { finishSubmit = resolve; });
             await page.route(submitPath, async (route) => {
+              ++submitCount;
               await responseGate;
               await route.fulfill({ status: 503, json: { error: "TEST_ONLY_SUBMIT_FAILURE" } });
             });
@@ -413,10 +422,16 @@ try {
               assert.deepEqual(pending.scroll, beforeSubmit.scroll);
               assert.equal(pending.zoom, beforeSubmit.zoom);
               assert.ok(Math.abs(pending.frame.height - beforeSubmit.frame.height) <= 1);
+              assert.equal(draftReads, 0);
             } finally {
               finishSubmit();
             }
-            await page.getByText("統合マップを提出できませんでした。時間をおいて再度お試しください。", { exact: true }).waitFor();
+            await page.locator(".map-editor-submit-feedback")
+              .filter({ hasText: "未提出です。内容を確認して再度提出してください。" }).waitFor();
+            assert.deepEqual([submitCount, draftReads, submittedIntegration], [1, 1, false]);
+            assert.ok(await submit.isEnabled());
+            await page.unroute(submitPath);
+            await page.unroute(mapPath);
             await section.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)").waitFor();
             await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
             const recovered = await checkIntegrationCanvas(section, "main-submit-failed-recovered");
@@ -424,6 +439,11 @@ try {
             assert.deepEqual(recovered.scroll, beforeSubmit.scroll);
             assert.equal(recovered.zoom, beforeSubmit.zoom);
             assert.ok(Math.abs(recovered.frame.height - beforeSubmit.frame.height) <= 1);
+            await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+            await drawer.getByLabel("概念名", { exact: true }).fill("未提出確認後の入力");
+            await drawer.getByRole("button", { name: "キャンセル", exact: true }).click();
+            await drawer.waitFor({ state: "hidden" });
+            console.log(JSON.stringify({check:"draft-after-503", submitCount, draftReads, recovered}));
           }
           await size.press("Home");
         }
@@ -879,6 +899,56 @@ try {
       }
       if (screen === "integration" && width !== 390) {
         if (width === 1440) await page.setViewportSize({ width, height: 900 });
+        if (width === 1366) {
+          const url = page.url();
+          const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
+          const mapPath = "**/api/maps/" + mapIds.integration;
+          let submits = 0;
+          let reads = 0;
+          let commits = 0;
+          const keys = new Set<string>();
+          await page.route(submitPath, async (route) => {
+            keys.add(route.request().headers()["idempotency-key"] ?? "");
+            if (++submits === 1) {
+              submittedIntegration = true;
+              ++commits;
+              return route.abort("connectionreset");
+            }
+            await route.fulfill({ status: 503, json: { error: "operation_receipt_unavailable", operationOutcome: "FAILURE" } });
+          });
+          await page.route(mapPath, async (route) => {
+            assert.equal(route.request().method(), "GET");
+            ++reads;
+            await route.fulfill({ status: 503, json: { error: "map_read_failed" } });
+          });
+          page.once("dialog", (dialog) => dialog.accept());
+          const submit = page.getByRole("button", { name: "最終提出", exact: true });
+          await submit.click();
+          const notice = page.locator(".map-editor-submit-feedback").filter({ hasText: "提出結果を確認できませんでした。" });
+          await notice.waitFor();
+          assert.doesNotMatch(await notice.innerText(), /提出済み|未提出|再度提出/);
+          assert.ok(await submit.isDisabled());
+          assert.ok(await page.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled());
+          const lockedPalette = page.locator(".learner-kit-palette");
+          await lockedPalette.locator(".kit-palette-part").first().waitFor();
+          await expect(lockedPalette.locator(
+            '.kit-palette-part:not(:disabled), .kit-palette-part[draggable="true"]',
+          )).toHaveCount(0);
+          const node = page.locator(".has-integration-sources > .concept-canvas-viewport [data-concept-id]").first();
+          await node.press("Enter");
+          assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+          await submit.scrollIntoViewIfNeeded();
+          const box = await submit.boundingBox();
+          assert.ok(box);
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+          await page.locator(".map-editor-back-link").click();
+          await page.getByRole("button", { name: "活動を終了する", exact: true }).waitFor();
+          assert.deepEqual([submits, keys.size, keys.has(""), commits, reads], [2, 1, false, 1, 1]);
+          console.log(JSON.stringify({check:"blocked-after-503", submits, keyCount:keys.size, commits, reads}));
+          await page.unroute(submitPath);
+          await page.unroute(mapPath);
+          await page.goto(url);
+        }
         submittedIntegration = true;
         await page.reload();
         const section = page.locator(".has-integration-sources");

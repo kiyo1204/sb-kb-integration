@@ -388,6 +388,22 @@ try {
     researcher,
   );
   assert.equal(replay.body.status, "REPLAYABLE");
+  // Reusing the receipt for a committed concept write must not submit the draft.
+  const conflictingSubmit = await call(
+    "/maps/" + map.id + "/submit", s.token, "POST", {}, failingKey,
+  );
+  assert.equal(conflictingSubmit.status, 409);
+  assert.equal(conflictingSubmit.body.error, "idempotency_conflict");
+  assert.equal(conflictingSubmit.body.operationCommitted, false);
+  assert.equal(
+    (await pool.query("SELECT status FROM maps WHERE id=$1", [map.id])).rows[0].status,
+    "DRAFT",
+  );
+  const beforeSubmit = await pool.query(
+    "SELECT status FROM session_stages WHERE id=$1",
+    [prior.id],
+  );
+  assert.equal(beforeSubmit.rows[0].status, "IN_PROGRESS");
   const submitKey = randomUUID();
   assert.equal(
     (await call("/maps/" + map.id + "/submit", s.token, "POST", {}, submitKey))
@@ -404,6 +420,36 @@ try {
   assert.equal(receipt.status, 409);
   assert.equal(receipt.body.operationCommitted, true);
   assert.ok(!JSON.stringify(receipt.body).includes(conceptBody.label));
+  const submitted = await pool.query(
+    "SELECT status, submitted_at FROM maps WHERE id=$1",
+    [map.id],
+  );
+  assert.equal(submitted.rows[0].status, "SUBMITTED");
+  assert.ok(submitted.rows[0].submitted_at);
+  const submittedStage = await pool.query(
+    "SELECT status FROM session_stages WHERE id=$1",
+    [prior.id],
+  );
+  assert.equal(submittedStage.rows[0].status, "COMPLETED");
+  // Researcher access reaches the existing submitted-map guard. Learner access
+  // may instead conceal an inactive map if there is no matching receipt.
+  const alreadySubmitted = await call(
+    "/maps/" + map.id + "/submit", researcher, "POST", {}, randomUUID(),
+  );
+  assert.equal(alreadySubmitted.status, 409);
+  assert.equal(alreadySubmitted.body.error, "map_already_submitted");
+  assert.equal(alreadySubmitted.body.type, "PRIOR");
+  assert.equal(alreadySubmitted.body.submittedAt, submitted.rows[0].submitted_at.toISOString());
+  const freshLearnerSubmit = await call(
+    "/maps/" + map.id + "/submit", s.token, "POST", {}, randomUUID(),
+  );
+  assert.equal(freshLearnerSubmit.status, 404);
+  const submissionEvents = await pool.query(
+    "SELECT count(*)::int AS n FROM research_events WHERE map_id=$1 AND event_type='MAP_SUBMIT' AND outcome='SUCCESS'",
+    [map.id],
+  );
+  assert.equal(submissionEvents.rows[0].n, 1);
+  console.log("Submission: real API key conflict retained the draft; a committed submit and receipt replay produced one success event.");
   assert.equal((await call("/maps/" + map.id, s.token)).status, 404);
   const creationReplay = await call(
     "/session-stages/" + prior.id + "/prior-map",
@@ -413,6 +459,8 @@ try {
     creationKey,
   );
   assert.equal(creationReplay.status, 409);
+  assert.equal(creationReplay.body.operationOutcome, "UNKNOWN");
+  assert.equal(creationReplay.body.operationCommitted, null);
   assert.ok(
     !("concepts" in creationReplay.body) && !("map" in creationReplay.body),
   );

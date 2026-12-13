@@ -8,6 +8,7 @@ import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -25,6 +26,7 @@ import {
   apiFetch,
   captureObservationContext,
   getObservationRevision,
+  isExperimentClientStale,
   isObservationContextCurrent,
   subscribeObservationContext,
   uiText,
@@ -297,7 +299,7 @@ function goalEditKey(edit: GoalEdit) {
 }
 
 type PositionSaveFeedback = {
-  type: "success" | "error" | "saving";
+  type: "success" | "error" | "saving" | "unchanged";
   message: string;
 };
 
@@ -396,7 +398,81 @@ type SubmittedMapResponse = Pick<
   "id" | "type" | "status" | "submittedAt"
 >;
 
-type MapEditorSaveStatus = "saved" | "saving" | "error";
+function isSubmissionTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function submissionRejectionMessage(code: unknown): string | undefined {
+  switch (code) {
+    case "idempotency_conflict":
+      return "送信が別の操作と競合しました。";
+    case "kit_build_not_matched":
+      return "Kit-Buildがゴールマップと一致するまで提出できません。一致状況を確認し、概念の配置と関係の接続を見直してください。";
+    case "automatic_submission_required":
+      return "統合マップは活動時間の終了時に自動で提出されます。";
+    case "time_expired":
+      return "活動時間が終了しました。セッション画面に戻ってください。";
+    case "experiment_ended":
+      return "研究者が実施を終了しました。研究者の指示を待ってください。";
+    case "authentication_required":
+    case "experiment_code_invalidated":
+      return "アクセスコードを確認してください。";
+    case "experiment_client_stale":
+    case "experiment_client_in_use":
+    case "experiment_origin_stale":
+      return "コードまたは利用画面が更新されています。研究者に確認してください。";
+    case "experiment_not_running":
+      return "現在は実施中ではありません。研究者の指示を待ってください。";
+    case "experiment_learner_flow_unavailable":
+      return "参加者向けの公開を停止しています。研究者に確認してください。";
+    case "map_not_found":
+    case "not_found":
+      return "マップを確認できないため、提出できませんでした。";
+    case "forbidden":
+      return "この操作を行う権限がありません。";
+    case "invalid_map_id":
+    case "map_type_not_supported":
+    case "map_session_stage_not_found":
+    case "map_session_stage_type_mismatch":
+    case "session_not_in_progress":
+    case "session_stage_not_in_progress":
+    case "session_stage_not_current":
+      return "現在の活動からこのマップを提出できません。セッション画面で活動の状態を確認してください。";
+    case "operation_receipt_unavailable":
+      return "提出の処理記録を確認できませんでした。提出状況を確認してください。";
+    default:
+      return undefined;
+  }
+}
+
+const staleEditorMessage =
+  `${submissionRejectionMessage("experiment_client_stale")} この画面では編集・提出できません。`;
+
+type MapEditorSaveStatus = "saved" | "saving" | "error" | "unverified";
+type EditorOperation = "change" | "position" | "history" | "submit" | "check" | "skip";
+
+function newEditorTracking(mapId: string) {
+  return {
+    mapId, inFlight: 0, failed: false, deadlineConfirmed: false,
+    operation: null as EditorOperation | null,
+    unverified: false,
+    change: "none" as "none" | "pending" | "refused" | "reading" | "applied",
+  };
+}
+type SubmissionFeedback = {
+  type: "success" | "error" | "saving";
+  message: string;
+  confirmed?: boolean;
+  submittedGraphUnverified?: boolean;
+  needsVerification?: boolean;
+};
+
+class MapAccessDenied extends Error {}
+
+function sameMapTarget(map: MapResponse, target: MapResponse) {
+  return map.id === target.id && map.type === target.type &&
+    map.sessionId === target.sessionId && map.sessionStageId === target.sessionStageId;
+}
 
 type UndoRedoState = {
   mapId: string;
@@ -496,6 +572,7 @@ type LoadState =
       status: "stage-blocked";
       sessionId: string;
       currentStageType: string | null;
+      inconsistent?: boolean;
     }
   | { status: "not-found" }
   | { status: "error"; message: string };
@@ -517,8 +594,10 @@ type SessionFlowResponse = {
     id: string;
     stageType: string;
     startedAt: string | null;
+    mapId?: string | null;
+    status?: string;
   } | null;
-  stages: { id: string; status: "PENDING" | "IN_PROGRESS" | "COMPLETED" }[];
+  stages: { id: string; mapId?: string | null; stageType?: string; status: "PENDING" | "IN_PROGRESS" | "COMPLETED" }[];
 };
 
 type CanvasTools = {
@@ -622,8 +701,9 @@ export default function MapPage({
   >(null);
   const captureDeadlineView = useRef<() => DeadlineCanvasView | null>(null);
   const [submittedView, setSubmittedView] = useState<DeadlineCanvasView | null>(null);
-  const [deadlineSubmissionConfirmed, setDeadlineSubmissionConfirmed] =
-    useState(false);
+  const [deadlineSubmission, setDeadlineSubmission] =
+    useState<"confirmed" | "graph-unverified" | null>(null);
+  const deadlineSubmissionConfirmed = deadlineSubmission !== null;
   const [kitBuildFeedback, setKitBuildFeedback] =
     useState<KitBuildFeedbackState | null>(null);
   const [inlineKitFeedback, setInlineKitFeedback] = useState<InlineKitFeedback | null>(null);
@@ -634,6 +714,7 @@ export default function MapPage({
     null,
   );
   const [rehearsalSkipMapId, setRehearsalSkipMapId] = useState<string | null>(null);
+  const [skipBusy, setSkipBusy] = useState(false);
   const [undoRedoBusy, setUndoRedoBusy] = useState(false);
   const [undoRedoFeedback, setUndoRedoFeedback] = useState<string | null>(null);
   const [canvasLinkCreation, setCanvasLinkCreation] = useState<{
@@ -645,6 +726,7 @@ export default function MapPage({
     subscribeObservationContext,
     getObservationRevision,
   );
+  const clientStale = useSyncExternalStore(subscribeObservationContext, isExperimentClientStale) && isLearner;
   const reconnectScope = isLearner &&
     (observationMapType === "PRIOR" || observationMapType === "KB" || observationMapType === "INTEGRATION") &&
     state.status === "success" && state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1"
@@ -652,25 +734,50 @@ export default function MapPage({
   const [editorScope, setEditorScope] = useState({ mapId, revision: reconnectScope });
   const [mapEditorSaveStatus, setMapEditorSaveStatus] =
     useState<MapEditorSaveStatus>("saved");
-  if (editorScope.mapId !== mapId || editorScope.revision !== reconnectScope) {
-    setEditorScope({ mapId, revision: reconnectScope });
-    setMapEditorSaveStatus("saved");
-  }
-  const [mergingConcepts, setMergingConcepts] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitFeedback, setSubmitFeedback] = useState<
-    { type: "success" | "error" | "saving"; message: string } | undefined
-  >();
+  const [submitFeedback, setSubmitFeedback] = useState<SubmissionFeedback>();
+  const [mergingConcepts, setMergingConcepts] = useState(false);
   const [positionFeedback, setPositionFeedback] =
     useState<PositionSaveFeedback | null>(null);
+  const [checkingReboundGraph, setCheckingReboundGraph] = useState(false);
+  const submissionLocked = submitFeedback?.confirmed || submitFeedback?.needsVerification;
+  if (editorScope.mapId !== mapId || editorScope.revision !== reconnectScope) {
+    setEditorScope({ mapId, revision: reconnectScope });
+    const checkGraph = editorScope.mapId === mapId && editorScope.revision !== null &&
+      reconnectScope !== null && state.status === "success" && state.map.status === "DRAFT" &&
+      (positionSaving || mapEditorSaveStatus === "saving" || mapEditorSaveStatus === "unverified");
+    setCheckingReboundGraph(checkGraph);
+    setMapEditorSaveStatus(checkGraph ? "saving" : "saved");
+    setSkipBusy(false);
+    setUndoRedoBusy(false);
+    setUndoRedoFeedback(null);
+    setUndoRedoState(null);
+    setPositionSaving(false);
+    setPositionFeedback(null);
+    setMergingConcepts(false);
+    setKitFeedbackChecking(false);
+    setKitFeedbackPanel(null);
+    setSubmitting(false);
+    if (editorScope.mapId !== mapId || !submissionLocked || checkGraph)
+      setSubmitFeedback(undefined);
+  }
   const [pendingGoalEdits, setPendingGoalEdits] = useState<Map<string, GoalEdit>>(() => new Map());
   const [goalSaveBusy, setGoalSaveBusy] = useState(false);
   const goalSaveInFlight = useRef(false);
-  const mapEditorMutationsRef = useRef({ inFlight: 0, failed: false });
+  const mapEditorMutationsRef = useRef(newEditorTracking(mapId));
   const undoRedoRequestRef = useRef(0);
-  useLayoutEffect(() => () => {
-    mapEditorMutationsRef.current = { inFlight: 0, failed: false };
-    undoRedoRequestRef.current += 1;
+  // Flow can confirm submission, but carries no snapshot of the submitted graph.
+  const graphUnverified = useRef(false);
+  useLayoutEffect(() => {
+    graphUnverified.current = positionSaving || undoRedoBusy || mergingConcepts ||
+      mapEditorSaveStatus !== "saved" || positionFeedback?.type === "error";
+  }, [positionSaving, undoRedoBusy, mergingConcepts, mapEditorSaveStatus, positionFeedback]);
+  useLayoutEffect(() => {
+    mapEditorMutationsRef.current = newEditorTracking(mapId);
+    return () => {
+      mapEditorMutationsRef.current = newEditorTracking("");
+      undoRedoRequestRef.current += 1;
+    };
   }, [mapId, reconnectScope]);
   const kitFeedbackRequestRef = useRef(0);
   useEffect(()=>()=>{kitFeedbackRequestRef.current++;},[mapId]);
@@ -753,10 +860,16 @@ export default function MapPage({
     if (
       state.status !== "success" ||
       state.map.type !== "KB" ||
+      state.map.status !== "DRAFT" ||
+      isExperimentClientStale() ||
+      submissionLocked ||
+      skipBusy ||
       kitFeedbackChecking ||
       submitting
     )
       return;
+    const release = beginEditorOperation("check");
+    if (!release) return;
     const targetMapId = state.map.id;
     const requestId = ++kitFeedbackRequestRef.current;
     const context=captureObservationContext(state.map.sessionId??"",state.map.sessionProtocolKey==="SBKB_INTEGRATION_V1");
@@ -833,6 +946,7 @@ export default function MapPage({
         });
       }
     } finally {
+      release();
       if (current())
         setKitFeedbackChecking(false);
     }
@@ -868,6 +982,7 @@ export default function MapPage({
 
   const reloadUndoRedoState = useCallback(
     async (targetMapId = mapId) => {
+      if (isExperimentClientStale()) return null;
       const requestNumber = ++undoRedoRequestRef.current;
       try {
         const response = await apiFetch(
@@ -909,41 +1024,170 @@ export default function MapPage({
   }, [state.status, reconnectScope, reloadUndoRedoState, mapId]);
 
 
+  // Expire the snapshot and its follow-up UI work together.
+  function captureEditorCheck() {
+    const editor = mapEditorMutationsRef.current;
+    return () => editorIsCurrent(editor);
+  }
+
+  function editorIsCurrent(editor: ReturnType<typeof newEditorTracking>) {
+    return editor === mapEditorMutationsRef.current &&
+      editor.mapId === mapId && !editor.deadlineConfirmed &&
+      (reconnectScope === null || getObservationRevision() === reconnectScope);
+  }
+
+  function assertCurrentEditor(current: () => boolean) {
+    if (!current() || isExperimentClientStale()) throw new Error("利用画面が変わりました。");
+  }
+
+  // Claim before the first await, including the interval before React disables
+  // the controls. A late finally can only release the editor it started in.
+  function beginEditorOperation(operation: EditorOperation) {
+    if (reconnectScope === null) return () => {};
+    const editor = mapEditorMutationsRef.current;
+    if (checkingReboundGraph || editor.operation || editor.unverified || submissionLocked ||
+        !editorIsCurrent(editor) || isExperimentClientStale() ||
+        state.status !== "success" || state.map.status !== "DRAFT" ||
+        (state.map.type === "INTEGRATION" && integrationRemainingSeconds === 0)) return null;
+    if (operation === "change") editor.change = "none";
+    editor.operation = operation;
+    return () => { editor.operation = null; };
+  }
+
+  function requireGraphVerification(subject: string) {
+    if (reconnectScope === null || isExperimentClientStale()) return;
+    mapEditorMutationsRef.current.unverified = true;
+    setMapEditorSaveStatus("unverified");
+    setUndoRedoFeedback(null);
+    setInlineKitFeedback(null);
+    setKitBuildFeedback(null);
+    setKitFeedbackPanel(null);
+    setSubmitFeedback({
+      type: "error",
+      needsVerification: true,
+      message: subject + "を確認できません。「セッション画面へ戻る」で最新の状態を確認してください。",
+    });
+  }
+
+  // Track only learner writes that may need a server snapshot after a failure.
+  // A successful history read does not establish which graph was saved.
+  async function requestGraphChange(path: string, options: RequestInit) {
+    if (reconnectScope === null) return apiFetch(path, options);
+    const editor = mapEditorMutationsRef.current;
+    const current = captureEditorCheck();
+    editor.change = "pending";
+    const response = await apiFetch(path, options);
+    assertCurrentEditor(current);
+    if ([400, 422].includes(response.status) ||
+        (response.status === 409 && (await response.clone().json().catch(() => null))?.operationCommitted === false)) {
+      editor.change = "refused";
+    }
+    return response;
+  }
+
+  // Publish an acknowledged change together with the updated history controls.
+  // A full map refresh already reads this metadata. Never unlock on metadata alone.
+  async function prepareEditorUpdate(current: () => boolean) {
+    assertCurrentEditor(current);
+    if (reconnectScope === null) return;
+    await reloadUndoRedoState();
+    assertCurrentEditor(current);
+  }
+
   async function trackMapEditorMutation<T>(
     operation: () => Promise<T>,
-    isCurrent = () => true,
+    isCurrent = captureEditorCheck(),
   ): Promise<T> {
+    if (isExperimentClientStale())
+      throw new Error(submissionRejectionMessage("experiment_client_stale"));
+    const release = beginEditorOperation("change");
+    if (!release) throw new Error("マップの状態を確認してから操作してください。");
     const tracking = mapEditorMutationsRef.current;
+    if (reconnectScope !== null) setPositionFeedback(null);
     if (tracking.inFlight === 0) tracking.failed = false;
     tracking.inFlight += 1;
     setMapEditorSaveStatus("saving");
 
     try {
       const result = await operation();
-      if (isCurrent() && tracking === mapEditorMutationsRef.current) {
+      if (reconnectScope === null && isCurrent() && tracking === mapEditorMutationsRef.current) {
         await reloadUndoRedoState();
       }
       return result;
     } catch (error) {
       tracking.failed = true;
+      if (reconnectScope !== null && isCurrent() && !isExperimentClientStale() &&
+          tracking.change === "pending") {
+        await reloadMapFromServer().catch(() => null);
+        if (error instanceof TypeError) {
+          throw new Error("変更結果を確認できませんでした。マップの内容を確認してください。", { cause: error });
+        }
+      }
       throw error;
     } finally {
+      if (tracking === mapEditorMutationsRef.current && isCurrent() &&
+          tracking.change === "reading") {
+        requireGraphVerification("変更後のマップ");
+      }
+      release();
       tracking.inFlight -= 1;
-      if (tracking.inFlight === 0 && tracking === mapEditorMutationsRef.current && isCurrent()) {
+      if (!tracking.unverified && tracking.inFlight === 0 &&
+          tracking === mapEditorMutationsRef.current && isCurrent()) {
         setMapEditorSaveStatus(tracking.failed ? "error" : "saved");
       }
     }
   }
 
-  async function reloadMapFromServer() {
+  function applyMapRefresh(map: MapResponse) {
+    setState((current) =>
+      current.status === "success" && sameMapTarget(current.map, map) &&
+      current.map.status !== "SUBMITTED"
+        ? { status: "success", map }
+        : current,
+    );
+  }
+
+  async function reloadMapFromServer(accept?: (map: MapResponse) => boolean) {
+    const current = captureEditorCheck();
+    if (!current() || isExperimentClientStale()) return null;
+    const editor = mapEditorMutationsRef.current;
+    if (editor.operation === "change") editor.change = "reading";
     const response = await apiFetch(`/api/maps/${encodeURIComponent(mapId)}`);
+    if (!current()) return null;
+    if ([401, 403, 404, 410].includes(response.status)) throw new MapAccessDenied();
     if (!response.ok) throw new Error("Map refresh failed");
 
     const map = (await response.json()) as MapResponse;
-    setState({ status: "success", map });
+    if (!current()) return null;
+    if (accept && !accept(map)) return null;
+    if (!map || state.status !== "success" || !sameMapTarget(map, state.map) ||
+        (reconnectScope !== null && (!Array.isArray(map.concepts) || !Array.isArray(map.links) ||
+          !(map.status === "DRAFT" && map.submittedAt === null ||
+            map.status === "SUBMITTED" && isSubmissionTimestamp(map.submittedAt)))))
+      throw new Error("Map refresh rejected");
+    if (editor.operation === "change") editor.change = "applied";
+    applyMapRefresh(map);
     await reloadUndoRedoState(map.id);
-    return map;
+    return current() ? map : null;
   }
+
+  // On a change of client binding during a write, refresh the saved graph
+  // before enabling the new editor. Preserve inputs in the existing drawer.
+  const readReboundGraph = useEffectEvent(() => reloadMapFromServer());
+  const finishReboundCheck = useEffectEvent((latest: MapResponse | null) => {
+    if (latest) setMapEditorSaveStatus("saved");
+    else requireGraphVerification("画面切替後のマップ");
+    setCheckingReboundGraph(false);
+  });
+  useEffect(() => {
+    if (!checkingReboundGraph) return;
+    const editor = mapEditorMutationsRef.current;
+    void readReboundGraph().catch(() => null).then((latest) => {
+      if (editor === mapEditorMutationsRef.current && !editor.deadlineConfirmed &&
+          getObservationRevision() === reconnectScope)
+        finishReboundCheck(latest);
+    });
+  }, [checkingReboundGraph, reconnectScope]);
 
   async function performUndoRedo(action: "UNDO" | "REDO") {
     const currentMap = state.status === "success" ? state.map : null;
@@ -961,6 +1205,9 @@ export default function MapPage({
         currentMap.type !== "KB" &&
         currentMap.type !== "INTEGRATION") ||
       currentMap.status !== "DRAFT" ||
+      isExperimentClientStale() ||
+      submissionLocked ||
+      skipBusy ||
       !candidate ||
       undoRedoBusy ||
       mapEditorMutationsRef.current.inFlight > 0 ||
@@ -972,7 +1219,13 @@ export default function MapPage({
       return;
     }
 
+    const current = captureEditorCheck();
+    if (!current()) return;
+    const release = beginEditorOperation("history");
+    if (!release) return;
+    let refreshed: MapResponse | null = null;
     setUndoRedoBusy(true);
+    if (reconnectScope !== null) setPositionFeedback(null);
     setUndoRedoFeedback(null);
     setMapEditorSaveStatus("saving");
     try {
@@ -993,29 +1246,47 @@ export default function MapPage({
         state?: UndoRedoState;
         error?: string;
       } | null;
+      if (!current()) return;
       if (!response.ok) {
         if (result?.state) setUndoRedoState(result.state);
-        await reloadMapFromServer().catch(() => undefined);
+        refreshed = await reloadMapFromServer().catch(() => null);
+        if (!current()) return;
         setUndoRedoFeedback(
-          response.status === 409
+          !refreshed
+            ? "操作を適用できませんでした。最新の状態を取得できませんでした。"
+            : response.status === 409
             ? "履歴が更新されました。現在のマップを再取得しました。"
             : "操作を適用できませんでした。現在のマップを再取得しました。",
         );
         return;
       }
       if (result?.state) setUndoRedoState(result.state);
-      await reloadMapFromServer();
+      refreshed = await reloadMapFromServer();
+      if (!refreshed || !current()) return;
       setUndoRedoFeedback(
         action === "UNDO" ? "操作を元に戻しました。" : "操作をやり直しました。",
       );
     } catch {
-      await reloadMapFromServer().catch(() => undefined);
+      if (!current()) return;
+      refreshed = await reloadMapFromServer().catch(() => null);
+      if (!current()) return;
+      if (refreshed && reconnectScope !== null) {
+        setUndoRedoFeedback("履歴操作の結果を確認できませんでした。最新のマップを表示しています。");
+        return;
+      }
       setUndoRedoFeedback(
         `「${action === "UNDO" ? "元に戻す" : "やり直す"}」の結果を確認できませんでした。マップを再読み込みしてください。`,
       );
     } finally {
-      setUndoRedoBusy(false);
-      setMapEditorSaveStatus("saved");
+      release();
+      if (current()) {
+        setUndoRedoBusy(false);
+        if (!refreshed && reconnectScope !== null) {
+          requireGraphVerification("履歴操作後のマップ");
+        } else {
+          setMapEditorSaveStatus("saved");
+        }
+      }
     }
   }
 
@@ -1029,6 +1300,12 @@ export default function MapPage({
       (state.map.type === "INTEGRATION" &&
         state.map.sessionProtocolKey === "STAGE1_6") ||
       submitting ||
+      isExperimentClientStale() ||
+      submissionLocked ||
+      skipBusy ||
+      undoRedoBusy ||
+      kitFeedbackChecking ||
+      mapEditorMutationsRef.current.inFlight > 0 ||
       positionSaving ||
       mergingConcepts
     ) {
@@ -1048,83 +1325,235 @@ export default function MapPage({
       return;
     }
 
+    const release = beginEditorOperation("submit");
+    if (!release) return;
+    const target = state.map;
+    const context = captureObservationContext(target.sessionId ?? "");
+    const editor = mapEditorMutationsRef.current;
+    const current = () =>
+      editor === mapEditorMutationsRef.current &&
+      isObservationContextCurrent(context);
+    // The deadline check can confirm this map during the GET or its history read.
+    const canApplyRecheck = () => current() && !editor.deadlineConfirmed;
     const submissionFeedbackRequestId = ++kitFeedbackRequestRef.current;
     setInlineKitFeedback(null);
     setKitFeedbackChecking(false);
     setSubmitting(true);
     setSubmitFeedback({ type: "saving", message: `${mapLabel}を提出中…` });
 
+    const refreshFailed = "最新の状態を取得できませんでした。";
+    const notSubmitted = "未提出です。内容を確認して再度提出してください。";
+    const alreadySubmitted = "すでに提出済みです。";
+    // An inaccessible draft must not accept new edits, but is not proof of submission.
+    function requireVerification(message: string) {
+      setSubmitFeedback({
+        type: "error",
+        needsVerification: true,
+        message: message + "「セッション画面へ戻る」で提出状況を確認してください。",
+      });
+    }
+    let accessDenied = false;
+
+    async function refreshSubmission(submittedAt?: string, committed = false) {
+      let contradicted = false;
+      const latest = await reloadMapFromServer((map) => {
+        if (!canApplyRecheck()) return false;
+        if (!map || !sameMapTarget(map, target) ||
+            !Array.isArray(map.concepts) || !Array.isArray(map.links)) {
+          accessDenied = true;
+          return false;
+        }
+        const submitted =
+          map.status === "SUBMITTED" && isSubmissionTimestamp(map.submittedAt);
+        const draft = map.status === "DRAFT" && map.submittedAt === null;
+        if (!submitted && !draft) {
+          accessDenied = true;
+          return false;
+        }
+        if (
+          (committed && draft) ||
+          (submittedAt &&
+            submitted &&
+            Date.parse(submittedAt) !== Date.parse(map.submittedAt ?? ""))
+        ) {
+          contradicted = true;
+          return false;
+        }
+        return true;
+      }).catch((error: unknown) => {
+        if (error instanceof MapAccessDenied) accessDenied = true;
+        return null;
+      });
+      return { latest, contradicted };
+    }
+
+    function showSubmissionResult(
+      latest: MapResponse | null,
+      contradicted: boolean,
+      committed: boolean,
+      options: {
+        rejection?: string;
+        transportFailed?: boolean;
+        historyUnavailable?: boolean;
+        allowRetry?: boolean;
+      } = {},
+    ) {
+      if (!canApplyRecheck()) return;
+      const { rejection, transportFailed, allowRetry = !rejection } = options;
+      const connectionHint = transportFailed
+        ? "通信状況を確認してください。"
+        : "";
+      if (contradicted) {
+        requireVerification("提出結果を確認できませんでした。");
+      } else if (latest?.status === "SUBMITTED" || committed) {
+        setSubmitFeedback({
+          type: latest ? "success" : "error",
+          confirmed: true,
+          submittedGraphUnverified: !latest,
+          message:
+            (rejection ?? "") + alreadySubmitted + (latest ? "" : refreshFailed),
+        });
+      } else if (accessDenied) {
+        requireVerification((options.historyUnavailable
+          ? "操作履歴を確認できず、提出できませんでした。研究者に確認してください。"
+          : "提出結果を確認できませんでした。") + refreshFailed + connectionHint);
+      } else if (options.historyUnavailable) {
+        setSubmitFeedback({
+          type: "error",
+          message:
+            "操作履歴を確認できず、提出できませんでした。研究者に確認してください。" +
+            (latest ? "" : refreshFailed),
+        });
+      } else if (latest?.status === "DRAFT") {
+        setSubmitFeedback({
+          type: "error",
+          message:
+            (rejection ?? "") +
+            (allowRetry ? notSubmitted : "未提出です。") +
+            connectionHint,
+        });
+      } else if (!isExperimentClientStale()) {
+        // A stale binding already blocks edits. Do not carry that refusal into a new binding.
+        requireVerification(
+          (rejection ?? "提出結果を確認できませんでした。") +
+            refreshFailed + connectionHint,
+        );
+      }
+    }
+
     try {
       const response = await apiFetch(
-        `/api/maps/${encodeURIComponent(state.map.id)}/submit`,
+        `/api/maps/${encodeURIComponent(target.id)}/submit`,
         { method: "POST" },
       );
+      if (!current()) return;
 
       if (!response.ok) {
         const errorBody = (await response.json().catch(() => null)) as {
           error?: unknown;
-          message?: unknown;
+          type?: unknown;
+          submittedAt?: unknown;
+          operationCommitted?: unknown;
+          operationOutcome?: unknown;
           feedback?: unknown;
           logSaved?: boolean;
         } | null;
+        if (!current()) return;
         if (errorBody?.logSaved === false) noteActivityLogFailure();
-        const message =
-          response.status === 404
-            ? "マップが見つからないため、提出できませんでした。"
-            : response.status === 409 && typeof errorBody?.message !== "string"
-              ? `この${mapLabel}は既に提出されています。状態を再取得しました。`
-              : typeof errorBody?.message === "string"
-                ? uiText(errorBody.message)
-                : `${mapLabel}を提出できませんでした。時間をおいて再度お試しください。`;
+        if (editor.deadlineConfirmed) return;
+        const code = errorBody?.error;
+        const rejection =
+          submissionRejectionMessage(code) ??
+          (response.status === 401
+            ? "アクセスコードを確認してください。"
+            : response.status === 403
+              ? "この操作を行う権限がありません。"
+              : undefined);
 
-        if (
-          response.status === 409 &&
-          errorBody?.error === "kit_build_not_matched" &&
-          isKitBuildFeedback(errorBody.feedback)
-        ) {
-          await reloadMapFromServer().catch(() => null);
-          const verifiedSignature = await fetchCurrentKitMapSignature(
-            state.map.id,
-          ).catch(() => null);
-          setKitBuildFeedback({
-            result: errorBody.feedback,
-            verifiedSignature,
-            requestId: submissionFeedbackRequestId,
-          });
-          if (errorBody.feedback.mapSignature === verifiedSignature) {
-            setInlineKitFeedback({
-              revision: kitStructure.revision,
-              draftKey: null,
+        if ([401, 403, 404, 410].includes(response.status)) {
+          requireVerification(rejection ?? "提出結果を確認できませんでした。");
+        } else if (response.status === 409 && code === "kit_build_not_matched") {
+          if (isKitBuildFeedback(errorBody?.feedback)) {
+            const { latest } = await refreshSubmission();
+            if (!current()) return;
+            if (accessDenied) {
+              requireVerification(rejection! + refreshFailed);
+              return;
+            }
+            const verifiedSignature = await fetchCurrentKitMapSignature(
+              target.id,
+            ).catch(() => null);
+            if (!current()) return;
+            setKitBuildFeedback({
               result: errorBody.feedback,
+              verifiedSignature,
+              requestId: submissionFeedbackRequestId,
             });
+            if (errorBody.feedback.mapSignature === verifiedSignature) {
+              setInlineKitFeedback({
+                revision: kitStructure.revision,
+                draftKey: null,
+                result: errorBody.feedback,
+              });
+            }
+            setKitFeedbackPanel({ status: "result", preview: false });
+            setSubmitFeedback({
+              type: "error",
+              message: rejection! + (latest ? "" : refreshFailed),
+            });
+          } else {
+            setKitFeedbackPanel({
+              status: "error",
+              message:
+                "提出時の一致状況を確認できませんでした。一致状況を確認してください。",
+            });
+            setSubmitFeedback({ type: "error", message: rejection! });
           }
-          setKitFeedbackPanel({ status: "result", preview: false });
-        } else if (
-          response.status === 409 &&
-          errorBody?.error === "kit_build_not_matched"
-        ) {
-          setKitFeedbackPanel({
-            status: "error",
-            message:
-              "提出時の一致状況を確認できませんでした。もう一度お試しください。",
-          });
         } else if (response.status === 409) {
-          await reloadMapFromServer().catch(() => undefined);
+          const submittedAt =
+            code === "map_already_submitted" &&
+            errorBody?.type === target.type &&
+            isSubmissionTimestamp(errorBody?.submittedAt)
+              ? errorBody.submittedAt
+              : undefined;
+          const committed =
+            submittedAt !== undefined ||
+            (code === "operation_already_committed" &&
+              errorBody?.operationCommitted === true &&
+              errorBody.operationOutcome === "SUCCESS");
+          const { latest, contradicted } = await refreshSubmission(
+            submittedAt,
+            committed,
+          );
+          showSubmissionResult(latest, contradicted, committed, {
+            rejection,
+            historyUnavailable: code === "map_history_unavailable",
+            allowRetry: !rejection || code === "idempotency_conflict",
+          });
+        } else if (response.status >= 500 || response.status === 408 || !rejection) {
+          // A receipt lookup can fail on replay after the original POST committed.
+          // Only a verified draft may unlock editing after an uncertain result.
+          const { latest, contradicted } = await refreshSubmission();
+          showSubmissionResult(latest, contradicted, false);
+        } else {
+          setSubmitFeedback({ type: "error", message: rejection });
         }
-        setSubmitFeedback({ type: "error", message });
         return;
       }
 
-      const submittedMap = (await response.json()) as SubmittedMapResponse;
+      const submittedMap = (await response
+        .json()
+        .catch(() => null)) as SubmittedMapResponse | null;
+      if (!current()) return;
       if (
-        submittedMap.id !== state.map.id ||
-        submittedMap.type !== state.map.type ||
+        submittedMap?.id !== target.id ||
+        submittedMap.type !== target.type ||
         submittedMap.status !== "SUBMITTED" ||
-        typeof submittedMap.submittedAt !== "string"
+        !isSubmissionTimestamp(submittedMap.submittedAt)
       ) {
-        throw new Error(
-          "提出結果を確認できませんでした。マップを再読み込みしてください。",
-        );
+        const { latest, contradicted } = await refreshSubmission();
+        showSubmissionResult(latest, contradicted, false);
+        return;
       }
 
       if (isLearner && learnerSessionId) {
@@ -1133,34 +1562,69 @@ export default function MapPage({
         return;
       }
 
-      setState((current) =>
-        current.status === "success" && current.map.id === submittedMap.id
+      setState((previous) =>
+        previous.status === "success" && previous.map.id === submittedMap.id
           ? {
               status: "success",
               map: {
-                ...current.map,
+                ...previous.map,
                 status: submittedMap.status,
                 submittedAt: submittedMap.submittedAt,
               },
             }
-          : current,
+          : previous,
       );
       setSubmitFeedback({
         type: "success",
         message: `${mapLabel}を提出しました。以後は読み取り専用です。`,
       });
-    } catch (error) {
-      await reloadMapFromServer().catch(() => undefined);
-      setSubmitFeedback({
-        type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : `${mapLabel}を提出できませんでした。マップを再読み込みしてください。`,
+    } catch {
+      if (!current()) return;
+      const { latest, contradicted } = await refreshSubmission();
+      showSubmissionResult(latest, contradicted, false, {
+        transportFailed: true,
       });
     } finally {
-      setSubmitting(false);
+      release();
+      if (editor === mapEditorMutationsRef.current) setSubmitting(false);
     }
+  }
+
+  // A rejected coordinate is different from a lost acknowledgement. Only
+  // validation errors guarantee the position was rejected before the write.
+  async function recoverPosition(
+    target: { conceptId: string; position: ConceptPosition } | { linkId: string; position: Point },
+    current: () => boolean,
+    rejected: boolean,
+    refreshed?: MapResponse | null,
+  ) {
+    if (!current() || isExperimentClientStale()) return null;
+    const latest = refreshed ?? await reloadMapFromServer().catch(() => null);
+    if (!current() || isExperimentClientStale()) return null;
+    if (!latest && !rejected) {
+      requireGraphVerification("位置保存後のマップ");
+      setPositionFeedback(null);
+      return null;
+    }
+    const concept = "conceptId" in target
+      ? latest?.concepts.find((item) => item.id === target.conceptId)
+      : undefined;
+    const link = "linkId" in target
+      ? latest?.links.find((item) => item.id === target.linkId)
+      : undefined;
+    const matches = "conceptId" in target
+      ? concept?.positionX === target.position.positionX && concept.positionY === target.position.positionY
+      : link?.labelPositionX === target.position.x && link.labelPositionY === target.position.y;
+    const item = "conceptId" in target ? "概念" : "リンク";
+    setPositionFeedback(matches ? {
+      type: "success", message: item + "の保存済み位置を確認しました。",
+    } : {
+      type: "unchanged",
+      message: rejected
+        ? item + "の位置を保存できませんでした。移動前の状態を確認してください。"
+        : item + "位置の保存を確認できません。取得したマップを確認してください。",
+    });
+    return { concept, matches };
   }
 
   async function saveConceptPosition(
@@ -1168,6 +1632,10 @@ export default function MapPage({
     position: ConceptPosition,
     originalPosition: ConceptPosition,
   ): Promise<ConceptPosition | null> {
+    const stillCurrent = captureEditorCheck();
+    if (!stillCurrent() || isExperimentClientStale()) return originalPosition;
+    const release = beginEditorOperation("position");
+    if (!release) return originalPosition;
     setPositionSaving(true);
     setPositionFeedback({ type: "saving", message: "位置を保存中…" });
 
@@ -1185,6 +1653,12 @@ export default function MapPage({
       );
 
       if (!response.ok) {
+        if (reconnectScope !== null) {
+          const rejected = response.status === 400 &&
+            (await response.json().catch(() => null))?.error === "invalid_position";
+          const result = await recoverPosition({ conceptId, position }, stillCurrent, rejected);
+          return result?.concept ?? originalPosition;
+        }
         const message =
           response.status === 404
             ? `概念が見つからないため、位置を保存できませんでした。`
@@ -1194,6 +1668,7 @@ export default function MapPage({
 
         try {
           const latestMap = await reloadMapFromServer();
+          if (!latestMap || !stillCurrent()) return null;
           const latestConcept = latestMap.concepts.find(
             (concept) => concept.id === conceptId,
           );
@@ -1208,6 +1683,7 @@ export default function MapPage({
               }
             : null;
         } catch {
+          if (!stillCurrent()) return null;
           setPositionFeedback({
             type: "error",
             message: `${message} 表示をドラッグ前の位置へ戻します。`,
@@ -1217,6 +1693,7 @@ export default function MapPage({
       }
 
       const updated = (await response.json()) as UpdatedConceptPosition;
+      if (!stillCurrent()) return null;
       if (
         updated.id !== conceptId ||
         updated.mapId !== mapId ||
@@ -1247,6 +1724,7 @@ export default function MapPage({
           : current,
       );
       await reloadUndoRedoState(mapId);
+      if (!stillCurrent()) return null;
       setPositionFeedback({
         type: "success",
         message: `概念の位置を保存しました。`,
@@ -1256,8 +1734,13 @@ export default function MapPage({
         positionY: updated.positionY,
       };
     } catch {
+      if (reconnectScope !== null) {
+        const result = await recoverPosition({ conceptId, position }, stillCurrent, false);
+        return result?.concept ?? originalPosition;
+      }
       try {
         const latestMap = await reloadMapFromServer();
+        if (!latestMap || !stillCurrent()) return null;
         const latestConcept = latestMap.concepts.find(
           (concept) => concept.id === conceptId,
         );
@@ -1273,6 +1756,7 @@ export default function MapPage({
             }
           : null;
       } catch {
+        if (!stillCurrent()) return null;
         setPositionFeedback({
           type: "error",
           message:
@@ -1281,7 +1765,8 @@ export default function MapPage({
         return originalPosition;
       }
     } finally {
-      setPositionSaving(false);
+      release();
+      if (stillCurrent()) setPositionSaving(false);
     }
   }
 
@@ -1290,10 +1775,15 @@ export default function MapPage({
     position: Point,
     goalMapId?: string,
   ): Promise<boolean> {
+    const stillCurrent = captureEditorCheck();
+    if (!stillCurrent() || isExperimentClientStale()) return false;
+    const release = beginEditorOperation("position");
+    if (!release) return false;
+    let rejected = false;
     setPositionSaving(true);
     setPositionFeedback({ type: "saving", message: "リンクの位置を保存中…" });
     try {
-      await trackMapEditorMutation(async()=>{
+      const save = async () => {
         const r = await apiFetch(
           `/api/links/${encodeURIComponent(linkId)}/position`,
           {
@@ -1307,10 +1797,13 @@ export default function MapPage({
             }),
           },
         );
-        if (!r.ok)
+        if (!r.ok) {
+          rejected = reconnectScope !== null && r.status === 400 &&
+            (await r.json().catch(() => null))?.error === "invalid_link_position";
           throw new Error(
             "リンクの位置を保存できませんでした。サーバーの状態を再確認してください。",
           );
+        }
         if (goalMapId) {
           const saved = (await r.json()) as { id?: string; mapId?: string; labelPositionX?: number; labelPositionY?: number };
           if (saved.id !== linkId || saved.mapId !== goalMapId ||
@@ -1318,16 +1811,36 @@ export default function MapPage({
             throw new Error("リンクの位置の保存結果を確認できませんでした。");
           }
         }
-        await reloadMapFromServer();
-      });
-      await reloadUndoRedoState(mapId);
+        if (!stillCurrent()) return null;
+        return reloadMapFromServer();
+      };
+      if (reconnectScope !== null) {
+        const latest = await save();
+        if (!latest || !stillCurrent()) return false;
+        const saved = latest.links.find((link) => link.id === linkId);
+        if (saved?.labelPositionX !== position.x || saved.labelPositionY !== position.y) {
+          await recoverPosition({ linkId, position }, stillCurrent, false, latest);
+          return false;
+        }
+      } else {
+        await trackMapEditorMutation(save);
+      }
+      if (!stillCurrent()) return false;
+      if (reconnectScope === null) await reloadUndoRedoState(mapId);
+      if (!stillCurrent()) return false;
       setPositionFeedback({
         type: "success",
         message: "リンクの位置を保存しました。",
       });
       return true;
     } catch {
+      if (!stillCurrent()) return false;
+      if (reconnectScope !== null) {
+        const result = await recoverPosition({ linkId, position }, stillCurrent, rejected);
+        return result?.matches ?? false;
+      }
       await reloadMapFromServer().catch(() => undefined);
+      if (!stillCurrent()) return false;
       setPositionFeedback({
         type: "error",
         message:
@@ -1335,7 +1848,8 @@ export default function MapPage({
       });
       return false;
     } finally {
-      setPositionSaving(false);
+      release();
+      if (stillCurrent()) setPositionSaving(false);
     }
   }
 
@@ -1396,7 +1910,8 @@ export default function MapPage({
   }
 
   async function saveConceptLabel(conceptId: string, label: string) {
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/concepts/${encodeURIComponent(conceptId)}/label`,
       {
         method: "PATCH",
@@ -1433,6 +1948,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success"
         ? {
@@ -1455,7 +1971,8 @@ export default function MapPage({
   }
 
   async function deleteConcept(conceptId: string, returnToPalette = false) {
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/concepts/${encodeURIComponent(conceptId)}`,
       {
         method: "DELETE",
@@ -1489,9 +2006,10 @@ export default function MapPage({
     }
 
     if (deleted.mergeReleased || returnToPalette) {
-      await reloadMapFromServer();
+      if (stillCurrent()) await reloadMapFromServer();
       return;
     }
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success"
         ? {
@@ -1521,10 +2039,11 @@ export default function MapPage({
       link.sourceConceptId !== link.targetConceptId &&
       conceptIds.includes(link.sourceConceptId) && conceptIds.includes(link.targetConceptId)
     )) throw new Error("マージするとリンクの両端が同じ概念になります。対象リンクの接続を見直してください。");
+    const stillCurrent = captureEditorCheck();
     setMergingConcepts(true);
 
     try {
-      const response = await apiFetch(
+      const response = await requestGraphChange(
         `/api/maps/${encodeURIComponent(targetMapId)}/concepts/merge`,
         {
           method: "POST",
@@ -1549,6 +2068,7 @@ export default function MapPage({
       }
 
       const result = (await response.json()) as MergeConceptResponse;
+      if (!stillCurrent()) return;
       const expectedIds = new Set(conceptIds);
       const returnedIds = new Set(result.mergedConceptIds);
       const validResult =
@@ -1610,14 +2130,16 @@ export default function MapPage({
 
       await reloadMapFromServer().catch(() => undefined);
     } catch (error) {
+      if (!stillCurrent()) return;
       await reloadMapFromServer().catch(() => undefined);
+      if (!stillCurrent()) return;
       throw error instanceof Error
         ? error
         : new Error(
             `概念をマージできませんでした。マップを再読み込みしてください。`,
           );
     } finally {
-      setMergingConcepts(false);
+      if (stillCurrent()) setMergingConcepts(false);
     }
   }
 
@@ -1633,7 +2155,8 @@ export default function MapPage({
       throw new Error(`マップを読み込んでから概念を追加してください。`);
     }
 
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/maps/${encodeURIComponent(targetMapId)}/concepts`,
       {
         method: "POST",
@@ -1675,6 +2198,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success" && current.map.id === targetMapId
         ? {
@@ -1695,7 +2219,8 @@ export default function MapPage({
     targetConceptId: string,
     label: string,
   ): Promise<string> {
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/maps/${encodeURIComponent(targetMapId)}/links`,
       {
         method: "POST",
@@ -1739,6 +2264,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success" && current.map.id === targetMapId
         ? {
@@ -1771,7 +2297,8 @@ export default function MapPage({
       );
     }
 
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/maps/${encodeURIComponent(targetMapId)}/kit-links/${encodeURIComponent(kitLinkItemId)}`,
       {
         method: "POST",
@@ -1812,6 +2339,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success" && current.map.id === targetMapId
         ? {
@@ -1849,7 +2377,8 @@ export default function MapPage({
       );
     }
 
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/maps/${encodeURIComponent(targetMapId)}/kit-links/${encodeURIComponent(kitLinkItemId)}/import`,
       {
         method: "POST",
@@ -1867,7 +2396,7 @@ export default function MapPage({
         message?: unknown;
       } | null;
       if (response.status === 409) {
-        await reloadMapFromServer().catch(() => undefined);
+        if (stillCurrent()) await reloadMapFromServer().catch(() => undefined);
       }
       throw new Error(
         typeof errorBody?.message === "string"
@@ -1888,12 +2417,13 @@ export default function MapPage({
       created.kitLinkItemId !== kitLinkItemId ||
       typeof created.createdAt !== "string"
     ) {
-      await reloadMapFromServer().catch(() => undefined);
+      if (stillCurrent()) await reloadMapFromServer().catch(() => undefined);
       throw new Error(
         "取り込み結果を確認できませんでした。マップを再読み込みして状態を確認してください。",
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success" && current.map.id === targetMapId
         ? {
@@ -1914,7 +2444,8 @@ export default function MapPage({
   }
 
   async function saveLinkLabel(link: MapLink, label: string) {
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/links/${encodeURIComponent(link.id)}/label`,
       {
         method: "PATCH",
@@ -1954,6 +2485,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success"
         ? {
@@ -1978,7 +2510,8 @@ export default function MapPage({
     expectedConnection?: ExpectedConnection,
     isCurrent = () => true,
   ) {
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/links/${encodeURIComponent(link.id)}/reconnect`,
       {
         method: "PATCH",
@@ -2021,6 +2554,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       isCurrent() && current.status === "success" && current.map.id === link.mapId &&
       (!expectedConnection || current.map.status === "DRAFT")
@@ -2044,7 +2578,8 @@ export default function MapPage({
   }
 
   async function deleteLink(linkId: string) {
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/links/${encodeURIComponent(linkId)}`,
       {
       method: "DELETE",
@@ -2074,6 +2609,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) => {
       if (current.status !== "success") return current;
       const deletedLink = current.map.links.find((link) => link.id === linkId);
@@ -2099,7 +2635,8 @@ export default function MapPage({
       throw new Error("統合マップを読み込んでからキットを設定してください。");
     }
 
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/maps/${encodeURIComponent(state.map.id)}/kit-definition`,
       {
         method: "PATCH",
@@ -2133,7 +2670,7 @@ export default function MapPage({
       );
     }
 
-    await reloadMapFromServer();
+    if (stillCurrent()) await reloadMapFromServer();
   }
 
   async function importKitConcept(
@@ -2147,7 +2684,8 @@ export default function MapPage({
       throw new Error("キットを取り込めるマップを読み込んでください。");
     }
     const targetMapId = state.map.id;
-    const response = await apiFetch(
+    const stillCurrent = captureEditorCheck();
+    const response = await requestGraphChange(
       `/api/maps/${encodeURIComponent(targetMapId)}/kit-concepts/${encodeURIComponent(kitConceptItemId)}/import`,
       {
         method: "POST",
@@ -2164,7 +2702,7 @@ export default function MapPage({
         message?: unknown;
       } | null;
       if (response.status === 409) {
-        await reloadMapFromServer().catch(() => undefined);
+        if (stillCurrent()) await reloadMapFromServer().catch(() => undefined);
       }
       throw new Error(
         typeof errorBody?.message === "string"
@@ -2192,6 +2730,7 @@ export default function MapPage({
       );
     }
 
+    await prepareEditorUpdate(stillCurrent);
     setState((current) =>
       current.status === "success" && current.map.id === targetMapId
         ? {
@@ -2210,15 +2749,31 @@ export default function MapPage({
     );
   }
 
+  // Refresh only an unfinished initial load when the client binding changes.
+  // A mounted editor may already contain unsaved input.
+  const [loadRevision, setLoadRevision] = useState(observationRevision);
+  if (state.status === "loading" && loadRevision !== observationRevision)
+    setLoadRevision(observationRevision);
+
   useEffect(() => {
     const controller = new AbortController();
+    const context = captureObservationContext(learnerSessionId ?? "", false, loadRevision);
+    const current = () => !controller.signal.aborted && isObservationContextCurrent(context);
+    function blockEditing() {
+      setState({
+        status: "stage-blocked",
+        sessionId: learnerSessionId!,
+        currentStageType: null,
+        inconsistent: true,
+      });
+    }
 
     async function loadMap() {
       setState({ status: "loading" });
       setIntegrationDeadline(null);
       setIntegrationRemainingSeconds(null);
       setIntegrationDeadlineCheck(null);
-      setDeadlineSubmissionConfirmed(false);
+      setDeadlineSubmission(null);
       setSubmittedView(null);
 
       try {
@@ -2229,6 +2784,7 @@ export default function MapPage({
           },
         );
 
+        if (!current()) return;
         if (response.status === 404) {
           if (isLearner && learnerSessionId) {
             navigate(`/sessions/${encodeURIComponent(learnerSessionId)}`);
@@ -2250,6 +2806,17 @@ export default function MapPage({
         }
 
         const map = (await response.json()) as MapResponse;
+        if (!current()) return;
+        const experimentMap = isLearner && learnerSessionId &&
+          map.sessionProtocolKey === "SBKB_INTEGRATION_V1";
+        if (experimentMap &&
+            (map.id !== mapId || map.sessionId !== learnerSessionId ||
+             !map.sessionStageId || (map.status === "DRAFT" && map.submittedAt !== null) ||
+             (map.status === "SUBMITTED" && !isSubmissionTimestamp(map.submittedAt)) ||
+             (map.status !== "DRAFT" && map.status !== "SUBMITTED"))) {
+          blockEditing();
+          return;
+        }
         if (map.sessionStageId && map.sessionId) {
           const flowRequestedAt = performance.now();
           const flowResponse = await apiFetch(
@@ -2258,6 +2825,46 @@ export default function MapPage({
           );
           if (!flowResponse.ok) throw new Error("Session flow refresh failed");
           const flow = (await flowResponse.json()) as SessionFlowResponse;
+          if (!current()) return;
+          const stage = flow.stages.find((item) => item.id === map.sessionStageId);
+          if (experimentMap && (flow.session.id !== learnerSessionId ||
+              flow.session.protocolKey !== map.sessionProtocolKey)) {
+            blockEditing();
+            return;
+          }
+          const active = flow.currentStage;
+          if (experimentMap && map.status === "DRAFT" && active?.id === map.sessionStageId) {
+            // Only integration may hide a still-active draft at its deadline.
+            const missingDraftId = (map.type === "PRIOR" || map.type === "KB") &&
+              !active.mapId && !stage?.mapId;
+            if (missingDraftId || active.stageType !== map.type + "_MAP" ||
+                (stage?.stageType != null && stage.stageType !== active.stageType) ||
+                (active.mapId != null && active.mapId !== map.id) ||
+                (stage?.mapId != null && stage.mapId !== map.id)) {
+              blockEditing();
+              return;
+            }
+            if (map.type === "INTEGRATION") {
+              const autoAt = flow.currentMapAutoSubmittedAt;
+              const manualOnly = flow.session.integrationDeadlineMode === "manual_only";
+              // Flow hides this stage's single map ID after submission or expiry.
+              // Never render the previously read draft as a submitted snapshot.
+              if (flow.session.status !== "IN_PROGRESS" || stage?.status !== "IN_PROGRESS" ||
+                  (active.status != null && active.status !== stage.status) ||
+                  flow.currentIntegrationMapExists !== true ||
+                  typeof flow.currentMapSubmitted !== "boolean" ||
+                  (autoAt != null && (!isSubmissionTimestamp(autoAt) ||
+                    !flow.currentMapSubmitted || manualOnly)) ||
+                  (manualOnly && !flow.currentMapSubmitted && !active.mapId && !stage.mapId)) {
+                blockEditing();
+                return;
+              }
+              if (flow.currentMapSubmitted) {
+                navigate(`/sessions/${encodeURIComponent(map.sessionId)}`);
+                return;
+              }
+            }
+          }
           setRehearsalSkipMapId(isLearner && map.type === "KB" && flow.canSkipKitBuild &&
             flow.currentStage?.id === map.sessionStageId ? map.id : null);
           if (
@@ -2285,9 +2892,6 @@ export default function MapPage({
               setIntegrationDeadlineCheck("checking");
             }
           }
-          const stage = flow.stages.find(
-            (item) => item.id === map.sessionStageId,
-          );
           const submittedPastStage =
             map.status === "SUBMITTED" && stage?.status === "COMPLETED";
           const currentStageIsActive =
@@ -2306,7 +2910,7 @@ export default function MapPage({
         setState({ status: "success", map });
         await reloadUndoRedoState(map.id);
       } catch {
-        if (!controller.signal.aborted) {
+        if (current()) {
           setState({
             status: "error",
             message:
@@ -2318,7 +2922,7 @@ export default function MapPage({
 
     void loadMap();
     return () => controller.abort();
-  }, [mapId, reloadUndoRedoState, isLearner, learnerSessionId, navigate]);
+  }, [mapId, reloadUndoRedoState, isLearner, learnerSessionId, navigate, loadRevision]);
 
   const deadlineMap = state.status === "success" ? state.map : null;
   const deadlineMapId = deadlineMap?.id ?? null;
@@ -2367,6 +2971,12 @@ export default function MapPage({
 
       checkingSubmission = true;
       lastSubmissionCheck = performance.now();
+      const editor = mapEditorMutationsRef.current;
+      const context = captureObservationContext(activeSessionId);
+      const currentCheck = () =>
+        !controller.signal.aborted &&
+        editor === mapEditorMutationsRef.current &&
+        isObservationContextCurrent(context);
       if (!deadlineSubmissionConfirmed) setIntegrationDeadlineCheck("checking");
       try {
         const response = await apiFetch(
@@ -2375,7 +2985,7 @@ export default function MapPage({
             "/flow",
           { signal: controller.signal, cache: "no-store" },
         );
-        if (controller.signal.aborted) return;
+        if (!currentCheck() || (response.status === 409 && isExperimentClientStale())) return;
         if (!response.ok) {
           if (deadlineSubmissionConfirmed || [401, 403, 404, 409, 410].includes(response.status)) {
             leaveMap();
@@ -2386,7 +2996,7 @@ export default function MapPage({
         }
 
         const flow = (await response.json()) as SessionFlowResponse;
-        if (controller.signal.aborted) return;
+        if (!currentCheck()) return;
         if (
           flow.session.id !== activeSessionId ||
           flow.session.status !== "IN_PROGRESS" ||
@@ -2404,8 +3014,22 @@ export default function MapPage({
           return;
         }
         if (flow.currentMapSubmitted) {
-          setSubmittedView(captureDeadlineView.current?.() ?? null);
-          setDeadlineSubmissionConfirmed(true);
+          // Invalidate this editor's pending result before the next React render.
+          editor.deadlineConfirmed = true;
+          const unverified = editor.inFlight > 0 || editor.unverified || graphUnverified.current ||
+            editor.operation === "history" || editor.operation === "position";
+          setSubmittedView(unverified ? null : captureDeadlineView.current?.() ?? null);
+          undoRedoRequestRef.current++;
+          // Keep the read-only history controls in place for a synchronized graph.
+          if (unverified) setUndoRedoState(null);
+          setUndoRedoFeedback(null);
+          setUndoRedoBusy(false);
+          setPositionSaving(false);
+          setPositionFeedback(null);
+          setMergingConcepts(false);
+          setMapEditorSaveStatus("saved");
+          setSubmitFeedback((previous) => previous?.confirmed ? previous : undefined);
+          setDeadlineSubmission(unverified ? "graph-unverified" : "confirmed");
           setIntegrationDeadlineCheck(null);
           setState((current) =>
             current.status === "success" &&
@@ -2427,7 +3051,7 @@ export default function MapPage({
           setIntegrationDeadlineCheck("waiting");
         }
       } catch {
-        if (!controller.signal.aborted) {
+        if (currentCheck()) {
           if (deadlineSubmissionConfirmed) leaveMap();
           else setIntegrationDeadlineCheck("error");
         }
@@ -2492,6 +3116,8 @@ export default function MapPage({
     async function checkAccess() {
       if (checking || document.visibilityState !== "visible") return;
       checking = true;
+      const context = captureObservationContext(learnerSessionId!);
+      const current = () => !controller.signal.aborted && isObservationContextCurrent(context);
       try {
         const response = await apiFetch(
           `/api/maps/${encodeURIComponent(mapId)}/access`,
@@ -2505,16 +3131,17 @@ export default function MapPage({
         const expectedDeadlineDenial = response.status === 404 &&
           checkDeadlineWithFlow && performance.now() >= integrationDeadline;
         if (
-          !controller.signal.aborted &&
+          current() &&
           !response.ok &&
           !expectedDeadlineDenial &&
+          !(response.status === 409 && isExperimentClientStale()) &&
           (isSubmittedMap || [401, 403, 404].includes(response.status) ||
             (checkDeadlineWithFlow && [409, 410].includes(response.status)))
         ) {
           leaveMap();
         }
       } catch {
-        if (!controller.signal.aborted && isSubmittedMap) leaveMap();
+        if (current() && isSubmittedMap) leaveMap();
       } finally {
         checking = false;
       }
@@ -2599,6 +3226,15 @@ export default function MapPage({
     };
   }, [checkedKitMapId, checkedFeedbackSignature, checkedFeedbackRequestId]);
 
+  if (clientStale && state.status !== "success" && learnerSessionId) {
+    return (
+      <main className="page map-page">
+        <h1>利用画面が無効です</h1>
+        <p className="map-message is-error" role="alert">{staleEditorMessage}</p>
+        <a className="back-link" href={`/sessions/${encodeURIComponent(learnerSessionId)}`}>セッション画面へ戻る</a>
+      </main>
+    );
+  }
   if (state.status === "loading") {
     return (
       <MapPageFrame>
@@ -2624,9 +3260,9 @@ export default function MapPage({
     return (
       <MapPageFrame>
         <section className="map-message" role="status">
-          <h2>この活動はまだ開けません</h2>
+          <h2>{state.inconsistent ? "マップの状態を確認できません" : "この活動はまだ開けません"}</h2>
           <p>
-            セッション画面から現在の活動を開始してください。
+            {state.inconsistent ? "セッション画面で提出状況を確認してください。" : "セッション画面から現在の活動を開始してください。"}
             {!isLearner && state.currentStageType
               ? ` 現在の活動: ${stageDisplayName(state.currentStageType)}`
               : null}
@@ -2659,10 +3295,13 @@ export default function MapPage({
   const isRegisteredGoalMap =
     state.map.type === "GOAL" && state.map.kitDefinitionId !== null;
   const isReadOnlyMap =
+    submissionLocked === true ||
     isReadOnlyPriorMap ||
     isReadOnlyKBMap ||
     isReadOnlyIntegrationMap ||
     isRegisteredGoalMap;
+  const submittedGraphUnverified = deadlineSubmission === "graph-unverified" ||
+    submitFeedback?.submittedGraphUnverified === true;
   const isKBMap = state.map.type === "KB";
   const isIntegrationMap = state.map.type === "INTEGRATION";
   const integrationDeadlineReached =
@@ -2672,7 +3311,11 @@ export default function MapPage({
     integrationRemainingSeconds === 0;
   const integrationDeadlineLabel =
     isLearner && isIntegrationMap
-      ? state.map.status === "SUBMITTED"
+      ? mapEditorSaveStatus === "unverified"
+        ? "マップの反映を確認できません"
+        : submitFeedback?.needsVerification
+        ? "提出状態を確認してください"
+        : isReadOnlyMap
         ? "提出済み"
         : integrationRemainingSeconds === null
           ? null
@@ -2691,23 +3334,24 @@ export default function MapPage({
   const showIntegrationMerge =
     isIntegrationMap &&
     (state.map.status === "DRAFT" || reserveIntegrationDeadlineLayout);
-  // Render these sibling controls from MapEditorShell's current draft state.
-  // No asynchronous parent state is needed to block a Merge or Kit assignment.
-  const integrationEditorSupplement = (reconnectionActive: boolean) =>
-    showIntegrationKitAssignment || showIntegrationMerge ? (
+  // Keep history and graph changes exclusive until the refreshed draft is applied.
+  const integrationEditorSupplement = (editing: boolean) => {
+    const disabled = editing || clientStale || isReadOnlyMap || undoRedoBusy || positionSaving ||
+      submitting || mergingConcepts || integrationDeadlineReached || state.map.status !== "DRAFT";
+    async function changeIntegration(operation: () => Promise<void>) {
+      const current = captureEditorCheck();
+      if (disabled || mapEditorMutationsRef.current.inFlight > 0 || !current())
+        throw new Error("マップの状態を確認してから操作してください。");
+      await trackMapEditorMutation(operation, current);
+    }
+    return showIntegrationKitAssignment || showIntegrationMerge ? (
       <div className="map-editor-supplement-grid">
         {showIntegrationKitAssignment && (
           <IntegrationKitAssignmentPanel
             availableKitDefinitions={state.map.availableKitDefinitions}
-            disabled={
-              positionSaving ||
-              submitting ||
-              mergingConcepts ||
-              reconnectionActive ||
-              state.map.status !== "DRAFT"
-            }
+            disabled={disabled}
             onAssignKit={(kitDefinitionId) =>
-              trackMapEditorMutation(() =>
+              changeIntegration(() =>
                 assignIntegrationKit(kitDefinitionId),
               )
             }
@@ -2717,12 +3361,12 @@ export default function MapPage({
           <IntegrationConceptMergeForm
             concepts={state.map.concepts}
             displayLabelsByConceptId={buildDuplicateConceptDisplayLabels(state.map.concepts)}
-            disabled={positionSaving || submitting || mergingConcepts || reconnectionActive || integrationDeadlineReached || state.map.status !== "DRAFT"}
+            disabled={disabled}
             onCancel={() =>
               recordMapOperationCancellation(state.map.id, "MERGE_CONCEPT")
             }
             onMerge={(conceptIds, label) =>
-              trackMapEditorMutation(() =>
+              changeIntegration(() =>
                 mergeConcepts(state.map.id, conceptIds, label),
               )
             }
@@ -2730,6 +3374,7 @@ export default function MapPage({
         )}
       </div>
     ) : null;
+  };
 
   const isEditableGoalMap = state.map.type === "GOAL" && !isReadOnlyMap;
   const goalRetries = [...pendingGoalEdits.values()].filter((edit) =>
@@ -2761,11 +3406,17 @@ export default function MapPage({
         activityLogWarning={activityLogWarning}
         integrationDeadlineLabel={integrationDeadlineLabel}
         deadlineReached={integrationDeadlineReached}
-        deadlineLayout={isLearner && isIntegrationMap && integrationDeadline !== null ? {
-          capture: captureDeadlineView,
-          restore: deadlineSubmissionConfirmed && submittedView?.mapId === state.map.id ? submittedView : null,
-        } : undefined}
+        deadlineLayout={isLearner && isIntegrationMap && integrationDeadline !== null &&
+          !submittedGraphUnverified ? {
+            capture: captureDeadlineView,
+            restore: deadlineSubmission === "confirmed" && submittedView?.mapId === state.map.id
+              ? submittedView
+              : null,
+          } : undefined}
+        submittedGraphUnverified={submittedGraphUnverified}
+        clientStale={clientStale}
         readOnly={
+          clientStale ||
           isReadOnlyMap ||
           submitting ||
           (state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && !online) ||
@@ -2892,7 +3543,7 @@ export default function MapPage({
                   オフライン：保存・提出はできません。未保存内容を別画面へ移さず、接続状態を確認してください。
                 </p>
               )}
-            {integrationEditorSupplement(reconnectionActive)}
+            {integrationEditorSupplement(reconnectionActive || editing)}
           </>
         )}
         additionalBusy={
@@ -2912,16 +3563,32 @@ export default function MapPage({
         undoRedoFeedback={undoRedoFeedback}
         onUndoRedo={performUndoRedo}
         onSubmit={submitMap}
+        skipBusy={skipBusy}
         onRehearsalSkip={rehearsalSkipMapId === state.map.id && online ? async () => {
           const { sessionId, sessionStageId } = state.map;
-          if (!sessionId || !sessionStageId) return;
-          const response = await apiFetch(`/api/session-stages/${sessionStageId}/skip-rehearsal-kb`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ requestKey: newClientId() }),
-          });
-          if (!response.ok) throw new Error("Kit-Buildをスキップできませんでした。");
-          navigate(`/sessions/${encodeURIComponent(sessionId)}`);
+          if (!sessionId || !sessionStageId || isExperimentClientStale() || skipBusy || undoRedoBusy ||
+              submitting || submissionLocked || kitFeedbackChecking) return;
+          const release = beginEditorOperation("skip");
+          if (!release) return;
+          const editor = mapEditorMutationsRef.current;
+          const context = captureObservationContext(sessionId);
+          const current = () => editor === mapEditorMutationsRef.current &&
+            !isExperimentClientStale() && isObservationContextCurrent(context);
+          setSkipBusy(true);
+          try {
+            const response = await apiFetch(`/api/session-stages/${sessionStageId}/skip-rehearsal-kb`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ requestKey: newClientId() }),
+            });
+            if (!response.ok) throw new Error("Kit-Buildをスキップできませんでした。");
+            if (current()) navigate(`/sessions/${encodeURIComponent(sessionId)}`);
+          } catch (error) {
+            if (current()) throw error;
+          } finally {
+            release();
+            if (current()) setSkipBusy(false);
+          }
         } : undefined}
         onCancelOperation={(eventType, targetId) =>
           recordMapOperationCancellation(state.map.id, eventType, targetId)
@@ -2943,7 +3610,10 @@ export default function MapPage({
         onSaveLinkLabel={(link, label) =>
           trackMapEditorMutation(() => saveLinkLabel(link, label))
         }
-        onSavedMapRefresh={(latest) => setState(current => current.status === "success" && current.map.id === latest.id ? { status: "success", map: latest } : current)}
+        onSavedMapRefresh={(latest) => {
+          if (!mapEditorMutationsRef.current.operation && editorIsCurrent(mapEditorMutationsRef.current) && !isExperimentClientStale())
+            applyMapRefresh(latest);
+        }}
         onReconnectLink={(link, sourceConceptId, targetConceptId, expectedConnection) => {
           if (isEditableGoalMap) {
             return saveGoalConnection(link, sourceConceptId, targetConceptId);
@@ -2951,7 +3621,7 @@ export default function MapPage({
           const context = captureObservationContext(state.map.sessionId ?? "", true);
           const scope = mapEditorMutationsRef.current;
           const isCurrent = () =>
-            scope === mapEditorMutationsRef.current && isObservationContextCurrent(context);
+            editorIsCurrent(scope) && isObservationContextCurrent(context);
           return trackMapEditorMutation(
             () => reconnectLink(link, sourceConceptId, targetConceptId, expectedConnection, isCurrent),
             isCurrent,
@@ -3221,6 +3891,8 @@ function MapEditorShell({
   integrationDeadlineLabel,
   deadlineReached,
   deadlineLayout,
+  submittedGraphUnverified,
+  clientStale,
   readOnly,
   canCreateConcept,
   canCreateLink,
@@ -3247,6 +3919,7 @@ function MapEditorShell({
   onUndoRedo,
   onSubmit,
   onRehearsalSkip,
+  skipBusy,
   onCancelOperation,
   onCreateConcept,
   onSaveConceptLabel,
@@ -3267,6 +3940,8 @@ function MapEditorShell({
   integrationDeadlineLabel: string | null;
   deadlineReached: boolean;
   deadlineLayout?: DeadlineCanvasLayout;
+  submittedGraphUnverified: boolean;
+  clientStale: boolean;
   readOnly: boolean;
   canCreateConcept: boolean;
   canCreateLink: boolean;
@@ -3276,8 +3951,7 @@ function MapEditorShell({
   positionSaving: boolean;
   positionFeedback: PositionSaveFeedback | null;
   saveStatus: MapEditorSaveStatus;
-  submitFeedback:
-    { type: "success" | "error" | "saving"; message: string } | undefined;
+  submitFeedback: SubmissionFeedback | undefined;
   kitBuildFeedback: KitBuildFeedbackState | null;
   inlineKitFeedback?: InlineKitFeedback;
   kitFeedbackFreshness: KitFeedbackFreshness;
@@ -3294,6 +3968,7 @@ function MapEditorShell({
   onUndoRedo?: (action: "UNDO" | "REDO") => Promise<void>;
   onSubmit: () => Promise<void>;
   onRehearsalSkip?: () => Promise<void>;
+  skipBusy: boolean;
   onCancelOperation: (
     eventType: CancellableMapEventType,
     targetId?: string,
@@ -3366,11 +4041,11 @@ function MapEditorShell({
     map.type === "INTEGRATION"
       ? buildDuplicateConceptDisplayLabels(map.concepts)
       : undefined;
+  const [reconnectionDraft, setReconnectionDraft] = useState<ReconnectionDraft | null>(null);
   const isSaving =
-    saveStatus === "saving" || positionSaving || drawerSaving || additionalBusy;
+    saveStatus === "saving" || positionSaving || drawerSaving || additionalBusy || !!reconnectionDraft?.saving;
   const [skipEntryOpen, setSkipEntryOpen] = useState(false);
   const [skipEntry, setSkipEntry] = useState("");
-  const [skipBusy, setSkipBusy] = useState(false);
   const [skipWarning, setSkipWarning] = useState<string | null>(null);
   const skipInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (skipEntryOpen) skipInputRef.current?.focus(); }, [skipEntryOpen]);
@@ -3388,18 +4063,19 @@ function MapEditorShell({
     window.addEventListener("keydown", openSkipEntry);
     return () => window.removeEventListener("keydown", openSkipEntry);
   }, [canOpenRehearsalSkip]);
-  const interactionLocked = readOnly || deadlineReached || additionalBusy || skipBusy;
+  const savingGraph = isLearner && map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
+    (positionSaving || saveStatus === "saving" || reconnectionDraft?.saving === true);
+  const interactionLocked = readOnly || deadlineReached || additionalBusy || skipBusy || savingGraph;
   const reserveIntegrationDeadlineLayout =
     isLearner &&
     map.type === "INTEGRATION" &&
     integrationDeadlineLabel !== null;
-  const [reconnectionDraft, setReconnectionDraft] = useState<ReconnectionDraft | null>(null);
   const [reconnectionNotice, setReconnectionNotice] = useState<string | null>(null);
   const reconnectionRef = useRef<ReconnectionDraft | null>(null);
   const [reconnectionBlocked, setReconnectionBlocked] = useState(false);
   const reconnectionAllowed = map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
     (map.type === "PRIOR" || map.type === "KB" || map.type === "INTEGRATION") && isLearner && !readOnly && !deadlineReached && !reconnectionBlocked && map.status === "DRAFT";
-  const validReconnection = reconnectionAllowed && reconnectionDraft?.mapId === map.id &&
+  const validReconnection = (reconnectionAllowed || clientStale) && reconnectionDraft?.mapId === map.id &&
     isObservationContextCurrent(reconnectionDraft.context) &&
     (sameSavedLink(map.links.find(l => l.id === reconnectionDraft?.id), reconnectionDraft.original) ||
       (reconnectionDraft.saving && sameSavedLink(map.links.find(l => l.id === reconnectionDraft.id), { ...reconnectionDraft.original, sourceConceptId: reconnectionDraft.sourceConceptId ?? "", targetConceptId: reconnectionDraft.targetConceptId ?? "" })))
@@ -3447,7 +4123,7 @@ function MapEditorShell({
   }
   async function cancelReconnection() {
     const current = reconnectionRef.current;
-    if (!current || current.saving || !isObservationContextCurrent(current.context)) return;
+    if (interactionLocked || !current || current.saving || !isObservationContextCurrent(current.context)) return;
     if (current.conflicted) {
       const pending = { ...current, saving: true };
       reconnectionRef.current = pending;
@@ -3473,7 +4149,7 @@ function MapEditorShell({
   }
   async function updateReconnection(connector: TemporaryConnector) {
     const before = reconnectionRef.current;
-    if (!before || before.id !== connector.id || before.saving || before.conflicted || !isObservationContextCurrent(before.context)) return;
+    if (interactionLocked || !before || before.id !== connector.id || before.saving || before.conflicted || !isObservationContextCurrent(before.context)) return;
     const next = { ...before, position: connector.position,
       sourceConceptId: connector.sourceConceptId,
       targetConceptId: connector.targetConceptId, error: connector.error };
@@ -3547,7 +4223,7 @@ function MapEditorShell({
   }
 
   function cancelDrawer() {
-    if (drawerSaving) return;
+    if (clientStale || drawerSaving) return;
     if (drawerFeedback?.type !== "success") {
       const cancellation =
         drawer.kind === "add-concept"
@@ -3568,14 +4244,14 @@ function MapEditorShell({
   }
 
   function openAddConcept() {
-    if (!canCreateConcept || drawerSaving) return;
+    if (interactionLocked || !canCreateConcept || drawerSaving) return;
     setConceptLabel("");
     setDrawerFeedback(null);
     setDrawer({ kind: "add-concept" });
   }
 
   function openAddLink() {
-    if (!canCreateLink || drawerSaving || reconnectionRef.current) return;
+    if (interactionLocked || !canCreateLink || drawerSaving || reconnectionRef.current) return;
     setLinkCreation(null);
     setLinkCreationFeedback(null);
     setLinkLabel("");
@@ -3584,6 +4260,7 @@ function MapEditorShell({
   }
 
   const canReturnKitParts = isLearner && map.type === "KB" && !readOnly;
+  const keepNameInput = saveStatus === "unverified" && map.type !== "KB" && map.status === "DRAFT";
 
   async function returnKitConcept() {
     if (!activeConcept || drawerSaving || interactionLocked) return;
@@ -3831,8 +4508,12 @@ function MapEditorShell({
   }
 
   async function handleSubmitMap() {
-    if (reconnectionRef.current) return;
+    if (interactionLocked || reconnectionRef.current || (experimentLayout &&
+        (isSaving || !canSubmit || drawer.kind !== "closed" || linkCreation))) return;
+    const context = captureObservationContext(map.sessionId ?? "");
     await onSubmit();
+    // A newly approved client may already be editing this same map.
+    if (!isObservationContextCurrent(context)) return;
     setDrawer({ kind: "closed" });
     setLinkCreation(null);
   }
@@ -3848,20 +4529,26 @@ function MapEditorShell({
       return;
     }
     if (!window.confirm("保存済みのマップを下書きとして残し、Kit-Buildをスキップして統合マップへ進みますか？")) return;
-    setSkipBusy(true);
     setSkipWarning(null);
     try {
       await onRehearsalSkip();
     } catch {
       setSkipWarning("スキップを確認できませんでした。画面を再読み込みして進行状況を確認してください。");
-    } finally {
-      setSkipBusy(false);
     }
   }
   const experimentLayout=map.sessionProtocolKey==="SBKB_INTEGRATION_V1";
   const experimentKB = experimentLayout && isLearner && map.type === "KB";
-  const kbSubmissionHint = readOnly
+  // A temporary interaction lock is not evidence of submission.
+  const submissionConfirmed = map.status === "SUBMITTED" || submitFeedback?.confirmed === true;
+  // A matching grade does not resolve a rejected or unconfirmed submission.
+  const showKitSubmitHint = submitFeedback?.type !== "error";
+  const kbSubmissionHint = clientStale
+    ? "この画面では一時提出・最終提出はできません。"
+    : submissionConfirmed
     ? "提出済みです。内容は変更できません。"
+    : saveStatus === "unverified" ? "マップの反映を確認できません。セッション画面に戻ってください。"
+    : skipBusy ? "スキップを確認中です。"
+    : submitting ? "提出中です。"
     : kitFeedbackChecking
       ? "一致状況を確認中です。完了するまでお待ちください。"
       : validReconnection
@@ -3873,19 +4560,21 @@ function MapEditorShell({
           : !kitBuildFeedback
             ? "未確認です。「一時提出」で一致状況を確認してください。"
             : kitFeedbackPanel === null && kitFeedbackFreshness === "current"
-              ? (canSubmit ? "最終提出できます。必要なら「一時提出」で再確認できます。" : "「一時提出」で一致状況を確認できます。")
+              ? (showKitSubmitHint && canSubmit ? "最終提出できます。必要なら「一時提出」で再確認できます。" : "「一時提出」で一致状況を確認できます。")
             : kitFeedbackFreshness === "stale"
               ? "構造が変わったため、前回の結果は古くなっています。この画面の最終提出は、「一時提出」で最新の一致を確認すると有効になります。"
               : kitFeedbackFreshness !== "current"
                 ? "最新の保存状態の確認が必要です。「一時提出」で再確認してください。"
                 : !kitBuildFeedback.result.matched
                   ? "確認結果：不一致。マップを編集し、「一時提出」で再確認してください。"
-                  : !canSubmit ||
+                  : !showKitSubmitHint
+                    ? "確認結果：一致。"
+                    : !canSubmit ||
                       drawer.kind !== "closed" ||
                       (linkCreation !== null || validReconnection !== null)
-                    ? "確認結果：一致。編集中の操作を完了し、オンラインで保存状態を確認すると最終提出できます。"
-    : "確認結果：一致。「最終提出」でこのマップを提出できます。";
-  const creationTools = (!interactionLocked || reserveIntegrationDeadlineLayout) &&
+                      ? "確認結果：一致。編集中の操作を完了し、オンラインで保存状態を確認すると最終提出できます。"
+                      : "確認結果：一致。「最終提出」でこのマップを提出できます。";
+  const creationTools = (!interactionLocked || reserveIntegrationDeadlineLayout || savingGraph) &&
     (canCreateConcept || canCreateLink) && (
             <div className="map-editor-tools" aria-label="マップ操作">
               <span>追加</span>
@@ -3912,7 +4601,7 @@ function MapEditorShell({
         </p>
       )}
       <KitBuildFeedbackCheckButton
-        disabled={isSaving || submitting || kitFeedbackChecking || kitDraftConnections.some(({ saving }) => saving)}
+        disabled={readOnly || skipBusy || isSaving || submitting || kitFeedbackChecking || kitDraftConnections.some(({ saving }) => saving)}
         loading={kitFeedbackChecking}
         label={map.sessionProtocolKey === "SBKB_INTEGRATION_V1" ? "一時提出" : "一致状況を確認"}
         onClick={() => void onCheckKitFeedback(draftKey === null ? undefined : {
@@ -3987,7 +4676,7 @@ function MapEditorShell({
               リハーサル操作コード
               <input ref={skipInputRef} value={skipEntry} onChange={(event) => setSkipEntry(event.target.value)} disabled={skipBusy} />
             </label>
-            <button type="submit" disabled={skipBusy || skipEntry.trim() !== "skip-kb"}>確認へ進む</button>
+            <button type="submit" disabled={skipBusy || isSaving || skipEntry.trim() !== "skip-kb"}>確認へ進む</button>
             <button type="button" disabled={skipBusy} onClick={() => {
               setSkipEntryOpen(false);
               setSkipEntry("");
@@ -4048,22 +4737,26 @@ function MapEditorShell({
             role="status"
             aria-live="polite"
           >
-            {validReconnection ? "接続編集中・未保存" : experimentLayout && drawer.kind !== "closed"
+            {clientStale ? "利用画面が無効です"
+              : saveStatus === "unverified" ? "反映未確認"
+              : savingGraph ? "保存中…"
+              : validReconnection ? "接続編集中・未保存" : experimentLayout && drawer.kind !== "closed"
               ? "入力編集中：保存または閉じて確認"
               : hasSaveError
               ? "保存エラー"
               : isSaving
                 ? "保存中…"
-                : readOnly
+                : submissionConfirmed
                   ? "提出済み"
-                  : "保存済み"}
+                  : submitting ? "提出中…"
+                  : positionFeedback?.type === "unchanged" ? "移動は未反映" : "保存済み"}
           </p>
           {isLearner && undoRedoState && (
             <div className="map-editor-history-actions" aria-label="編集履歴">
               <button
                 type="button"
                 disabled={
-                  readOnly ||
+                  interactionLocked ||
                   isSaving ||
                   submitting ||
                   drawer.kind !== "closed" ||
@@ -4080,7 +4773,7 @@ function MapEditorShell({
               <button
                 type="button"
                 disabled={
-                  readOnly ||
+                  interactionLocked ||
                   isSaving ||
                   submitting ||
                   drawer.kind !== "closed" ||
@@ -4119,8 +4812,7 @@ function MapEditorShell({
               className="map-editor-submit-button"
               type="button"
               disabled={
-                readOnly ||
-                deadlineReached ||
+                interactionLocked ||
                 isSaving ||
                 submitting ||
                 drawerSaving ||
@@ -4137,7 +4829,12 @@ function MapEditorShell({
                     : "提出"}
             </button>
           )}
-          {submitFeedback && (
+          {clientStale && (
+            <p className="map-editor-submit-feedback is-error" role="alert">
+              {staleEditorMessage}
+            </p>
+          )}
+          {submitFeedback && (!clientStale || submitFeedback.confirmed) && (
             <p
               className={`map-editor-submit-feedback is-${submitFeedback.type}`}
               role={submitFeedback.type === "error" ? "alert" : "status"}
@@ -4162,12 +4859,12 @@ function MapEditorShell({
         <section className="map-editor-link-creation-status" aria-label="保存済みリンクの接続編集">
           {validReconnection.error && <p role="alert">{validReconnection.error}</p>}
           {validReconnection.error && !validReconnection.conflicted && validReconnection.sourceConceptId && validReconnection.targetConceptId &&
-            <button type="button" onClick={() => void updateReconnection({ ...validReconnection, error: null })}>接続の保存を再試行</button>}
-          <button type="button" disabled={validReconnection.saving} onClick={cancelReconnection}>接続編集を取消</button>
+            <button type="button" disabled={interactionLocked} onClick={() => void updateReconnection({ ...validReconnection, error: null })}>接続の保存を再試行</button>}
+          <button type="button" disabled={interactionLocked || validReconnection.saving} onClick={cancelReconnection}>接続編集を取消</button>
         </section>
       )}
       {reconnectionNotice && <p role="status">{reconnectionNotice}</p>}
-      {readOnly &&
+      {submissionConfirmed &&
         !(reserveIntegrationDeadlineLayout && map.status === "SUBMITTED") && (
         <p className="map-editor-read-only" role="status">
           提出済みの{submittedMapName}です。内容は読み取り専用です。
@@ -4191,20 +4888,29 @@ function MapEditorShell({
         )}
       {!experimentLayout && feedbackControls}
 
-      {typeof supplementalContent === "function"
+      {submittedGraphUnverified ? (
+        <p className="map-message" role="status">
+          提出済みです。最新の提出内容を取得できないため、マップを非表示にしています。
+          セッション画面へ戻り、セッション完了後に提出済みマップを確認してください。
+        </p>
+      ) : typeof supplementalContent === "function"
         ? supplementalContent(validReconnection !== null, isSaving || drawer.kind !== "closed" || linkCreation !== null)
         : supplementalContent}
 
       <section
+        hidden={submittedGraphUnverified}
+        style={submittedGraphUnverified ? { display: "none" } : undefined}
         className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && isLearner && map.type === "PRIOR" && drawer.kind === "edit-link" ? " is-sb-link-selection" : ""}${map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && isLearner && map.type === "INTEGRATION" && drawer.kind === "edit-link" ? " is-integration-link-selection" : ""}`}
       >
         <div className="map-editor-canvas-column">
           {((isLearner && !readOnly && !deadlineReached && !(experimentLayout && (map.type === "PRIOR" || map.type === "KB"))) || reserveIntegrationDeadlineLayout) && (
             <p className="map-editor-operation-hint">
               {reserveIntegrationDeadlineLayout && (readOnly || deadlineReached)
-                ? readOnly
+                ? submissionConfirmed
                   ? "提出済みの統合マップです。内容は読み取り専用です。"
-                  : "期限到達後は編集できません。提出状態を確認してください。"
+                  : deadlineReached
+                    ? "期限到達後は編集できません。提出状態を確認してください。"
+                    : submitting ? "提出中です。" : "現在は編集できません。"
                 : <>
                     {map.type === "KB"
                       ? "部品をマップへドラッグし、リンクの両端を概念へ接続します。"
@@ -4226,8 +4932,9 @@ function MapEditorShell({
               </span>
               <button
                 type="button"
-                disabled={linkCreationSaving || additionalBusy}
+                disabled={clientStale || linkCreationSaving || additionalBusy}
                 onClick={() => {
+                  if (clientStale) return;
                   if (linkCreation) void onCancelOperation("ADD_LINK");
                   setLinkCreation(null);
                   setLinkCreationFeedback(null);
@@ -4336,7 +5043,7 @@ function MapEditorShell({
               <button
                 type="button"
                 aria-label="編集欄を閉じる"
-                disabled={drawerSaving || additionalBusy}
+                disabled={clientStale || drawerSaving || additionalBusy}
                 onClick={cancelDrawer}
               >
                 ×
@@ -4361,7 +5068,7 @@ function MapEditorShell({
                   <button
                     type="button"
                     className="is-secondary"
-                    disabled={drawerSaving || additionalBusy}
+                    disabled={clientStale || drawerSaving || additionalBusy}
                     onClick={cancelDrawer}
                   >
                     キャンセル
@@ -4403,7 +5110,7 @@ function MapEditorShell({
                   <button
                     type="button"
                     className="is-secondary"
-                    disabled={drawerSaving || additionalBusy}
+                    disabled={clientStale || drawerSaving || additionalBusy}
                   onClick={cancelDrawer}
                   >
                     キャンセル
@@ -4432,7 +5139,7 @@ function MapEditorShell({
 
             {drawer.kind === "edit-concept" &&
               activeConcept &&
-              canEditConceptStructure && (
+              (canEditConceptStructure || keepNameInput) && (
                 <form
                   className="map-editor-drawer-form"
                   onSubmit={(event) => void handleConceptSave(event)}
@@ -4540,7 +5247,7 @@ function MapEditorShell({
                 </p>
                 {reconnectionAllowed && <button type="button" disabled={drawerSaving || interactionLocked || validReconnection !== null || linkCreation !== null}
                   onClick={() => canvasFitRef.current?.editConnection?.(activeLink)}>接続を編集</button>}
-                {canEditLinkLabel ? (
+                {canEditLinkLabel || keepNameInput ? (
                   <>
                     <label htmlFor="map-editor-link-edit-label">
                       リンク名
@@ -4599,7 +5306,7 @@ function MapEditorShell({
               </form>
             )}
 
-            {drawerFeedback && (
+            {drawerFeedback && saveStatus !== "unverified" && (
               <p
                 className={`map-editor-drawer-feedback is-${drawerFeedback.type}`}
                 role={drawerFeedback.type === "error" ? "alert" : "status"}
@@ -6362,11 +7069,13 @@ export function ConceptCanvas({
       return;
     }
 
+    const revision = getObservationRevision();
     void onPositionSave(conceptId, position, drag.originalPosition)
-      .then((savedPosition) =>
-        setConceptPosition(conceptId, savedPosition ?? drag.originalPosition),
-      )
-      .catch(() => setConceptPosition(conceptId, drag.originalPosition));
+      .catch(() => null)
+      .then((savedPosition) => {
+        if (getObservationRevision() === revision)
+          setConceptPosition(conceptId, savedPosition ?? drag.originalPosition);
+      });
   }
 
   function handlePointerCancel(
@@ -6573,8 +7282,9 @@ export function ConceptCanvas({
           x: Math.max(0, point.x - drag.offsetX),
           y: Math.max(0, point.y - drag.offsetY),
         };
+        const revision = getObservationRevision();
         void onLinkPositionSave(drag.id, next).then((saved) => {
-          if (!saved)
+          if (!saved && getObservationRevision() === revision)
             setLinkConnectorPositions((current) => {
               const m = new Map(current);
               m.set(drag.id, drag.originalPosition);
@@ -7852,7 +8562,7 @@ export function ConceptCanvas({
       {positionFeedback && (
         <p
           className={`canvas-feedback is-${positionFeedback.type}`}
-          role={positionFeedback.type === "error" ? "alert" : "status"}
+          role={positionFeedback.type === "error" || positionFeedback.type === "unchanged" ? "alert" : "status"}
           aria-live="polite"
         >
           {positionFeedback.message}

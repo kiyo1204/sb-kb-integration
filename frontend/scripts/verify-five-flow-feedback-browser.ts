@@ -9,16 +9,17 @@ const browser = await chromium.launch({
   headless: true,
 });
 const sid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
-  mid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02",
-  stage = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03",
-  kit = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa04";
+  kbMapId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02",
+  kbStageId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa03",
+  kit = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa04",
+  integrationMapId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11",
+  integrationStageId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa12";
 let kind: "KB" | "INTEGRATION" = "KB",
   stale = false,
   checks = 0;
 let protocol = "STAGE1_5";
 let concepts: {
   id: string;
-  mapId: string;
   label: string;
   positionX: number;
   positionY: number;
@@ -27,7 +28,6 @@ let concepts: {
 }[] = [
   {
     id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05",
-    mapId: mid,
     label: "TEST-ONLY UI",
     positionX: 100,
     positionY: 100,
@@ -35,7 +35,7 @@ let concepts: {
   },
 ];
 const signature = JSON.stringify([
-  mid,
+  kbMapId,
   kit,
   concepts.map((c) => [c.id, c.label]),
   [],
@@ -53,6 +53,9 @@ try {
   );
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    const integration = kind === "INTEGRATION";
+    const mapId = integration ? integrationMapId : kbMapId;
+    const stageId = integration ? integrationStageId : kbStageId;
     if (
       path.startsWith("/api/concepts/") &&
       route.request().method() === "DELETE"
@@ -62,7 +65,6 @@ try {
       concepts = concepts.filter((c) => c.id !== target);
       const make = (suffix: string, label: string, isMergeResult = false) => ({
         id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa" + suffix,
-        mapId: mid,
         label,
         positionX: 100 + (Number(suffix) - 7) * 340,
         positionY: 100,
@@ -80,17 +82,19 @@ try {
       return route.fulfill({
         json: { role: "learner", sessionId: sid, kitId: kit },
       });
-    if (path === `/api/maps/${mid}`)
+    if (path === `/api/maps/${mapId}`)
       return route.fulfill({
         json: {
-          id: mid,
+          id: mapId,
           type: kind,
           status: "DRAFT",
+          submittedAt: null,
           basedOnMapId: null,
           kitDefinitionId: kit,
           kitDefinitionName: "TEST-ONLY Kit",
           sessionId: sid,
-          sessionStageId: stage,
+          sessionStageId: stageId,
+          sessionStageStatus: "IN_PROGRESS",
           sessionProtocolKey: protocol,
           concepts,
           links: [],
@@ -99,13 +103,15 @@ try {
         },
       });
     if (path === `/api/sessions/${sid}/flow`) {
+      const now = new Date().toISOString();
       const current = {
-        id: stage,
-        stageType: kind === "KB" ? "KB_MAP" : "INTEGRATION_MAP",
+        id: stageId,
+        sessionId: sid,
+        stageType: integration ? "INTEGRATION_MAP" : "KB_MAP",
         status: "IN_PROGRESS",
-        startedAt: new Date().toISOString(),
-        orderIndex: kind === "KB" ? 2 : 3,
-        mapId: mid,
+        startedAt: now,
+        orderIndex: integration ? (protocol === "STAGE1_6" ? 4 : 3) : 2,
+        mapId,
       };
       return route.fulfill({
         json: {
@@ -113,16 +119,21 @@ try {
             id: sid,
             status: "IN_PROGRESS",
             protocolKey: protocol,
-            studyGroup: null,
+            studyGroup: protocol === "STAGE1_6" ? "EXPERIMENTAL" : null,
             groupActivitySeconds: 1800,
+            integrationDeadlineMode: "timed",
           },
           stages: [current],
           currentStage: current,
-          serverNow: new Date().toISOString(),
+          // The learner flow reports these facts about the current integration map.
+          currentMapSubmitted: false,
+          currentIntegrationMapExists: integration,
+          currentMapAutoSubmittedAt: null,
+          serverNow: now,
         },
       });
     }
-    if (path === `/api/maps/${mid}/access`)
+    if (path === `/api/maps/${mapId}/access`)
       return route.fulfill({
         json: {
           allowed: true,
@@ -130,7 +141,7 @@ try {
           expiresAt: null,
         },
       });
-    if (path === `/api/maps/${mid}/undo-redo`)
+    if (path === `/api/maps/${mapId}/undo-redo`)
       return route.fulfill({
         json: {
           status: "AVAILABLE",
@@ -139,7 +150,7 @@ try {
           sequenceNumber: 0,
         },
       });
-    if (path === `/api/maps/${mid}/kit-feedback`) {
+    if (path === `/api/maps/${mapId}/kit-feedback`) {
       checks++;
       return route.fulfill({
         json: {
@@ -153,7 +164,7 @@ try {
         },
       });
     }
-    if (path === `/api/maps/${mid}/kit-graph-signature`)
+    if (path === `/api/maps/${mapId}/kit-graph-signature`)
       return route.fulfill({
         json: { mapSignature: stale ? signature + "changed" : signature },
       });
@@ -172,8 +183,9 @@ try {
       json: { error: "test_only_not_found" },
     });
   });
-  const url = vite.resolvedUrls!.local[0]! + "maps/" + mid;
-  await page.goto(url);
+  const mapUrl = (id: string) =>
+    new URL("/maps/" + id, vite.resolvedUrls!.local[0]!).href;
+  await page.goto(mapUrl(kbMapId));
   await page
     .getByRole("button", { name: "一致状況を確認", exact: true })
     .click();
@@ -188,14 +200,14 @@ try {
   await refreshed;
   await feedback.waitFor({ state: "hidden" });
   protocol = "SBKB_INTEGRATION_V1";
-  await page.goto(url);
+  await page.goto(mapUrl(kbMapId));
   await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
   await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
   await page.getByRole("searchbox", { name: "パレットを検索", exact: true }).waitFor();
   await page.getByRole("button", { name: "一時提出", exact: true }).waitFor();
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
   kind = "INTEGRATION";
-  await page.goto(url);
+  await page.goto(mapUrl(integrationMapId));
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
   await page.getByRole("region", { name: "概念をマージ", exact: true }).waitFor();
   await page.getByText("マージには概念が2件以上必要です。", { exact: true }).waitFor();
@@ -231,7 +243,7 @@ try {
       isMergeResult: true,
     },
   ];
-  await page.goto(url);
+  await page.goto(mapUrl(integrationMapId));
   const canvas = page.locator(".concept-canvas");
   const conceptHeading = (name: string) =>
     canvas.getByRole("heading", { name, exact: true });
@@ -263,7 +275,7 @@ try {
         isMergeResult: true,
       },
     ];
-    await page.goto(url);
+    await page.goto(mapUrl(integrationMapId));
     await conceptHeading("TEST-ONLY legacy merged").click();
     await page.locator("#map-editor-concept-edit-label").waitFor();
     assert.equal(
