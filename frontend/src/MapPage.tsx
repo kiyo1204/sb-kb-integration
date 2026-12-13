@@ -5022,6 +5022,8 @@ export function ConceptCanvas({
     message: string;
   } | null>(null);
   const [kitPartQuery, setKitPartQuery] = useState("");
+  const paletteRef = useRef<HTMLElement>(null);
+  const [paletteSearchSize, setPaletteSearchSize] = useState<{ width: number; height: number }>();
   const [connectionPreview, setConnectionPreview] = useState<{
     start: Point;
     current: Point;
@@ -5344,7 +5346,41 @@ export function ConceptCanvas({
   ]);
 
   const supportsKitPalette = mapType === "KB" || mapType === "INTEGRATION";
-  const normalizedKitPartQuery = kitPartQuery.trim().toLowerCase();
+  function updateKitPartQuery(query: string) {
+    if (!query.trim()) setPaletteSearchSize(undefined);
+    setKitPartQuery(query);
+  }
+
+  const sizingSearch = learnerPalette && supportsKitPalette && Boolean(kitDefinitionName) &&
+    !kbReferenceVisible && Boolean(kitPartQuery.trim());
+  // Let the existing keyed lists take their unfiltered height before paint, once
+  // per layout. Never invalidate the measurement in response to our own height.
+  useLayoutEffect(() => {
+    const palette = paletteRef.current;
+    if (!sizingSearch || !palette) return;
+    const viewportHeight = window.innerHeight;
+    const checkLayout = () => {
+      const { width, height } = palette.getBoundingClientRect();
+      if (!width) return;
+      if (!paletteSearchSize) setPaletteSearchSize({ width, height });
+      else if (width !== paletteSearchSize.width) {
+        setPaletteSearchSize(undefined);
+      }
+    };
+    if (!paletteSearchSize) checkLayout();
+    const observer = new ResizeObserver(checkLayout);
+    observer.observe(palette, { box: "border-box" });
+    const checkHeightLimit = () => {
+      if (window.innerHeight !== viewportHeight) setPaletteSearchSize(undefined);
+    };
+    window.addEventListener("resize", checkHeightLimit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", checkHeightLimit);
+    };
+  }, [sizingSearch, paletteSearchSize]);
+
+  const normalizedKitPartQuery = sizingSearch && !paletteSearchSize ? "" : kitPartQuery.trim().toLowerCase();
   const visibleKitConcepts = normalizedKitPartQuery
     ? kitConcepts.filter((item) =>
         item.label.toLowerCase().includes(normalizedKitPartQuery),
@@ -6598,6 +6634,34 @@ export function ConceptCanvas({
     return rectangleBoundaryPoint(position, size, connectorPosition);
   }
 
+  const paletteHeader = supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
+    <>
+      <div className="kit-palette-heading">
+        <div>
+          <h2>{mapType === "INTEGRATION" ? "キット一覧" : "パレット"}</h2>
+        </div>
+      </div>
+      <p className="kit-palette-instructions">キットから部品をドラッグして配置します。</p>
+      <label className="kit-palette-search">
+        {!learnerPalette && <span>{mapType === "INTEGRATION" ? "キット一覧を検索" : "パレットを検索"}</span>}
+        <input
+          type="search"
+          value={kitPartQuery}
+          onChange={(event) => updateKitPartQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (!learnerPalette || event.key !== "Escape") return;
+            event.stopPropagation();
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            updateKitPartQuery("");
+          }}
+          placeholder="概念名・関係語"
+          aria-label={mapType === "INTEGRATION" ? "キット一覧を検索" : "パレットを検索"}
+        />
+      </label>
+    </>
+  );
+
   return (
     <section
       className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}`}
@@ -6626,7 +6690,10 @@ export function ConceptCanvas({
             <>
               <div className="integration-source-tabs" role="group" aria-label="表示する資料">
                 <button type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
-                  disabled={!canShowKbReference} onClick={() => setShowKbReference(true)}>参照マップ</button>
+                  disabled={!canShowKbReference} onClick={() => {
+                    setPaletteSearchSize(undefined);
+                    setShowKbReference(true);
+                  }}>参照マップ</button>
                 <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
                   onClick={() => setShowKbReference(false)}>キット一覧</button>
               </div>
@@ -6658,23 +6725,9 @@ export function ConceptCanvas({
             </section>
           )}
           {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
-            <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}${learnerPalette ? " learner-kit-palette" : ""}`} aria-label={mapType === "INTEGRATION" ? "キット一覧" : "パレット"}>
-              <div className="kit-palette-heading">
-                <div>
-                  <h2>{mapType === "INTEGRATION" ? "キット一覧" : "パレット"}</h2>
-                </div>
-              </div>
-              <p className="kit-palette-instructions">キットから部品をドラッグして配置します。</p>
-              <label className="kit-palette-search">
-                <span>{mapType === "INTEGRATION" ? "キット一覧を検索" : "パレットを検索"}</span>
-                <input
-                  type="search"
-                  value={kitPartQuery}
-                  onChange={(event) => setKitPartQuery(event.target.value)}
-                  placeholder="概念名・関係語"
-                  aria-label={mapType === "INTEGRATION" ? "キット一覧を検索" : "パレットを検索"}
-                />
-              </label>
+            <section ref={paletteRef} style={sizingSearch && paletteSearchSize ? { height: paletteSearchSize.height } : undefined}
+              className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}${learnerPalette ? " learner-kit-palette" : ""}`} aria-label={mapType === "INTEGRATION" ? "キット一覧" : "パレット"}>
+              {learnerPalette ? <div className="kit-palette-top">{paletteHeader}</div> : paletteHeader}
               <div className="kit-palette-groups">
                 <div className="kit-palette-concepts">
                   {learnerPalette ? (

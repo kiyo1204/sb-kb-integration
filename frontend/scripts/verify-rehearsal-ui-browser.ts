@@ -1,5 +1,6 @@
 // Synthetic display fixtures only. No database, credentials or real participant data.
 import assert from "node:assert/strict";
+import { checkKitPalette } from "./kit-palette-check";
 import { verifyKitDrawerDrop } from "./kit-drawer-drop-check";
 import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
@@ -1752,6 +1753,7 @@ try {
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-concept:not(:disabled)").count(), 3, "all three Kit concepts are available in the palette");
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-link:not(:disabled)").count(), 2, "both Kit links are available in the palette");
     const kbPalette = activeTutorialPanel.locator(".is-kb-palette");
+    await checkKitPalette(kbPalette, width === 1366);
     assert.equal(await kbPalette.getByText("未使用", { exact: true }).first().isVisible(), false);
     const kbCounts = kbPalette.locator(".kit-group-count");
     assert.deepEqual(await kbCounts.allTextContents(), ["3", "2"]);
@@ -2483,6 +2485,7 @@ try {
     await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
     await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
     await checkIntegrationCanvas(integrationSection, "practice-kit", directory);
+    await checkKitPalette(integrationSection.locator(".learner-kit-palette"), width === 1366);
     assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress ol li").count(), 3);
     const integrationTasks = await activeTutorialPanel.locator(".tutorial-task-progress ol li").allInnerTexts();
     assert.equal(integrationTasks.length, 3);

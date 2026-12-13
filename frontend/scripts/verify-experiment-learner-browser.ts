@@ -1362,7 +1362,7 @@ learnerFlow: try {
     .locator("#kb-submission-guidance")
     .filter({ hasText: "「一時提出」で一致状況を確認できます。" })
     .waitFor();
-  const palette = page.locator(".is-kb-palette");
+  const palette = page.locator(".is-kb-palette .kit-palette-groups");
   const lists = palette.locator(".kit-palette-list");
   assert.equal(await lists.count(), 2);
   assert.ok(
@@ -1384,6 +1384,8 @@ learnerFlow: try {
   // The real API fixture has two concepts and one link. Force a second concept
   // row and a short scrollport without replacing the application's scroll rules.
   await palette.evaluate((node) => {
+    // Exercise the stacked layout so both parts still require distinct vertical scrolls.
+    node.closest<HTMLElement>(".is-kb-palette")!.style.maxWidth = "800px";
     node.style.maxHeight = "100px";
     const first = node.querySelector<HTMLElement>(".kit-palette-concepts li");
     if (!first) throw new Error("palette concept fixture unavailable");
@@ -1406,7 +1408,7 @@ learnerFlow: try {
   async function revealPart(item: typeof part) {
     await item.scrollIntoViewIfNeeded();
     const geometry = await item.evaluate((node) => {
-      const panel = node.closest<HTMLElement>(".is-kb-palette")!;
+      const panel = node.closest<HTMLElement>(".kit-palette-groups")!;
       const bounds = node.getBoundingClientRect();
       const top = panel.getBoundingClientRect().top + panel.clientTop;
       return {
@@ -1484,6 +1486,7 @@ learnerFlow: try {
   await cancelLink.click();
   await cancelLink.waitFor({ state: "hidden" });
   await palette.evaluate((node) => {
+    node.closest<HTMLElement>(".is-kb-palette")!.style.maxWidth = "";
     node.style.maxHeight = "";
     const first = node.querySelector<HTMLElement>(".kit-palette-concepts li");
     if (first) {
