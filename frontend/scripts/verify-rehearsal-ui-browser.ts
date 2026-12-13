@@ -1,6 +1,7 @@
 // Synthetic display fixtures only. No database, credentials or real participant data.
 import assert from "node:assert/strict";
 import { verifyKitDrawerDrop } from "./kit-drawer-drop-check";
+import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { requestDigest } from "../src/client-identity";
 import type { IntegrationPracticeProgress } from "../src/practice-progress";
@@ -2406,7 +2407,10 @@ try {
     assert.ok(leftReference && rightReference);
     assert.ok(leftReference.y + leftReference.height <= rightReference.y);
     const materialsBounds = await sources.boundingBox();
-    const editBounds = await activeTutorialPanel.locator(".has-integration-sources > .concept-canvas-viewport").boundingBox();
+    const integrationSection = activeTutorialPanel.locator(".has-integration-sources");
+    const standardEdit = await checkIntegrationCanvas(integrationSection, "practice-reference-standard", directory);
+    const editBounds = await integrationSection.locator(":scope > .concept-canvas-viewport").boundingBox();
+    if (width === 1366) await checkIntegrationCanvasBoundaries(tutorialPage, integrationSection, "practice-boundary");
     assert.ok(materialsBounds && editBounds && materialsBounds.x + materialsBounds.width <= editBounds.x);
     assert.ok(editBounds.width > materialsBounds.width);
     const materialSize = sources.getByRole("slider", { name: "資料の表示サイズ" });
@@ -2420,6 +2424,8 @@ try {
     assert.ok(initialReferenceBounds && widerMaterials && tallerReference);
     assert.ok(widerMaterials.width > materialsBounds.width);
     assert.ok(tallerReference.height > initialReferenceBounds.height);
+    const maxEdit = await checkIntegrationCanvas(integrationSection, "practice-reference-max", directory);
+    assert.ok(maxEdit.frame.height > standardEdit.frame.height);
     await assertReferenceMapFits(sbReference, "enlarged practice Scratch-Build reference at 100%");
     await assertReferenceMapFits(practiceReference, "enlarged practice Kit-Build reference at 100%");
     for (const [reference, title] of [[sbReference, "Scratch-Build"], [practiceReference, "Kit-Build"]] as const) {
@@ -2429,6 +2435,8 @@ try {
       await assertReferenceMapFits(reference, `enlarged practice ${title} reference after fit`);
     }
     await materialSize.press("Home");
+    const minEdit = await checkIntegrationCanvas(integrationSection, "practice-reference-min");
+    assert.ok(minEdit.frame.height < maxEdit.frame.height);
     await tutorialPage.setViewportSize({ width: 390, height: 844 });
     const openMaterials = sources.getByRole("button", { name: "資料を開く" });
     await openMaterials.waitFor();
@@ -2448,6 +2456,7 @@ try {
     assert.equal(enlargedMobileReference.width, mobileReferenceBounds.width);
     assert.ok(enlargedMobileReference.height > mobileReferenceBounds.height);
     await assertNoHorizontalOverflow(tutorialPage, "enlarged practice reference at 390px", 390);
+    if (width === 1366) await checkIntegrationCanvas(integrationSection, "practice-mobile-reference", directory);
     await materialSize.press("Home");
     await tutorialPage.setViewportSize({ width, height });
     const referenceZoom = practiceReference.locator(".map-study-controls");
@@ -2463,6 +2472,7 @@ try {
     assert.equal(await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(), 0);
     await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
     await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
+    await checkIntegrationCanvas(integrationSection, "practice-kit", directory);
     assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress ol li").count(), 3);
     const integrationTasks = await activeTutorialPanel.locator(".tutorial-task-progress ol li").allInnerTexts();
     assert.equal(integrationTasks.length, 3);
@@ -2572,9 +2582,46 @@ try {
     await plantPart.dispatchEvent("dragstart", { dataTransfer: await tutorialPage.evaluateHandle(() => new DataTransfer()) });
     await plantPart.dispatchEvent("dragend");
     assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "0 / 3 件達成");
-    await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "植物", { x: 650, y: 255 });
+    const integrationSize = tutorialPage.viewportSize()!;
+    await tutorialPage.setViewportSize({ width, height: Math.max(height, 1100) });
+    const unscaled = await readIntegrationCanvas(integrationSection);
+    const smallerMap = integrationSection.getByRole("button", { name: "マップを縮小" });
+    const largerMap = integrationSection.getByRole("button", { name: "マップを拡大" });
+    for (let i = 0; i < 5; i++) await smallerMap.click();
+    const shrunk = await checkIntegrationCanvas(integrationSection, "practice-kit-50");
+    assert.equal(shrunk.zoom, 0.5);
+    const plantDrop = await dropNearIntegrationEdge(tutorialPage, plantPart, unscaled.logical[1]);
     const importedPlant = activeTutorialPanel.locator(".concept-node").filter({ hasText: "植物" });
     await importedPlant.waitFor();
+    const placedPlant = await importedPlant.evaluate((element) => [parseFloat(element.style.left), parseFloat(element.style.top)]);
+    assert.deepEqual(placedPlant, [plantDrop.x - 95, plantDrop.y - 44]);
+    await checkIntegrationCanvas(integrationSection, "practice-edge-placed", directory);
+    await importedPlant.scrollIntoViewIfNeeded();
+    const edgePlantBounds = await importedPlant.boundingBox();
+    assert.ok(edgePlantBounds);
+    const plantDragStart = { x: edgePlantBounds.x + edgePlantBounds.width / 2, y: edgePlantBounds.y + edgePlantBounds.height / 2 };
+    const releasePosition = await importedPlant.evaluateHandle((element, offset) => {
+      const canvas = element.closest<HTMLElement>(".concept-canvas")!;
+      const state = { position: null as number[] | null };
+      element.addEventListener("pointerup", (event) => {
+        const bounds = canvas.getBoundingClientRect();
+        state.position = [
+          Math.round((event.clientX - bounds.left - offset.x) * canvas.offsetWidth / bounds.width),
+          Math.round((event.clientY - bounds.top - offset.y) * canvas.offsetHeight / bounds.height),
+        ];
+      }, { capture: true, once: true });
+      return state;
+    }, { x: edgePlantBounds.width / 2, y: edgePlantBounds.height / 2 });
+    await tutorialPage.mouse.move(plantDragStart.x, plantDragStart.y);
+    await tutorialPage.mouse.down();
+    await tutorialPage.mouse.move(plantDragStart.x - 300, plantDragStart.y - 180, { steps: 8 });
+    await tutorialPage.mouse.up();
+    const { position: expectedMovedPlant } = await releasePosition.jsonValue();
+    await releasePosition.dispose();
+    const movedPlant = await importedPlant.evaluate((element) => [parseFloat(element.style.left), parseFloat(element.style.top)]);
+    assert.ok(expectedMovedPlant);
+    assert.deepEqual(movedPlant, expectedMovedPlant);
+    assert.ok(movedPlant.every((coordinate, i) => coordinate < placedPlant[i]));
     assert.ok(await plantPart.isDisabled());
     assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "1 / 3 件達成");
     await copiedNodes.first().scrollIntoViewIfNeeded();
@@ -2586,9 +2633,11 @@ try {
     await tutorialPage.mouse.up();
     const integrationCanvas = activeTutorialPanel.locator(".is-map-editor-canvas .concept-canvas");
     const importedLinkPart = kit.locator(".kit-palette-part.is-link").filter({ hasText: "行う" });
-    await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 475, y: 340 });
+    const relationDrop = await dropNearIntegrationEdge(tutorialPage, importedLinkPart);
     const integrationConnector = integrationCanvas.locator(".link-connector.is-temporary");
     await importedLinkPart.getByText("接続中", { exact: true }).waitFor();
+    assert.equal(await integrationConnector.count(), 1);
+    assert.deepEqual(await readKitLinkPosition(integrationConnector), [relationDrop.x, relationDrop.y]);
     const connectingFits = await importedLinkPart.evaluate((part) =>
       part.scrollHeight <= part.clientHeight && part.scrollWidth <= part.clientWidth,
     );
@@ -2598,6 +2647,8 @@ try {
     await integrationConnector.waitFor({ state: "detached" });
     assert.ok(await importedLinkPart.isDisabled(), "an imported relation is no longer available");
     await importedLinkPart.getByText("使用済み", { exact: true }).waitFor();
+    for (let i = 0; i < 5; i++) await largerMap.click();
+    await tutorialPage.setViewportSize(integrationSize);
     await tutorialPage.setViewportSize({ width: 390, height: 844 });
     const usedFits = await importedLinkPart.evaluate((part) =>
       part.clientHeight > 0 && part.scrollHeight <= part.clientHeight && part.scrollWidth <= part.clientWidth,
@@ -4233,15 +4284,52 @@ try {
     await submissionPage.getByRole("button", { name: "参照マップ", exact: true }).click();
     const submittedReference = submissionPage.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
     await submittedReference.getByText("提出済みKBの合成概念").waitFor();
+    for (const reference of [submissionSbReference, submittedReference]) {
+      const frame = reference.locator(".concept-canvas-viewport");
+      assert.ok(await frame.evaluate((element) =>
+        Math.abs(element.getBoundingClientRect().height -
+          parseFloat(getComputedStyle(element).getPropertyValue("--integration-reference-height"))) <= 1,
+      ), "reference fit preserves the selected materials height");
+    }
     assert.equal(await submissionPage.locator(".kit-palette").count(), 0);
     await submissionPage.getByRole("button", { name: "キット一覧", exact: true }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     await submissionPage.locator(".map-editor-history-actions").waitFor();
+    const deadlineSection = submissionPage.locator(".has-integration-sources");
+    const deadlineFrame = deadlineSection.locator(":scope > .concept-canvas-viewport");
+    if (width === 1440) {
+      await deadlineSection.getByRole("slider", { name: "資料の表示サイズ" }).press("End");
+      await deadlineSection.getByRole("button", { name: "マップを縮小" }).click();
+      await deadlineFrame.evaluate((frame) => {
+        window.scrollTo(0, 180);
+        frame.scrollTo(80, 48);
+      });
+    }
     await waitForDeadlineLayoutToSettle(submissionPage, "before-deadline");
     await assertIntegrationTimerHidden(submissionPage);
     assert.equal(await submissionLabel.innerText(), "編集中");
     assert.equal(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isEnabled(), true);
     const beforeDeadlineLayout = await readDeadlineLayout(submissionPage);
+    const readDeadlineView = async (phase: string) => {
+      const m = await readIntegrationCanvas(deadlineSection);
+      const view = await deadlineSection.evaluate((section) => ({
+        size: section.querySelector<HTMLInputElement>('input[type="range"]')!.value,
+        guidance: section.querySelector(":scope > .canvas-connection-area")!.getBoundingClientRect().top,
+        controls: section.querySelector(":scope > .concept-canvas-view-controls")!.getBoundingClientRect().top,
+        page: [scrollX, scrollY],
+      }));
+      const gap = m.frame.bottom - m.materials.bottom;
+      console.log(JSON.stringify({ check: "deadline-view", width, phase, gap, ...view,
+        top: m.frame.top, bottom: m.frame.bottom, height: m.frame.height, surface: m.logical, zoom: m.zoom, scroll: m.scroll }));
+      assert.ok(Math.abs(gap) <= 1, phase);
+      return { ...view, height: m.frame.height, surface: m.logical, zoom: m.zoom, scroll: m.scroll };
+    };
+    const editingView = await readDeadlineView("editing");
+    if (width === 1440) {
+      assert.equal(editingView.zoom, 0.9);
+      assert.ok(editingView.scroll.every((value) => value > 0));
+    }
+    await submissionPage.screenshot({ path: join(directory, `deadline-editing-${width}.png`) });
     deadlineExpired = true;
     await submissionPage.clock.fastForward(submissionDurationSeconds * 1000);
     await submissionPage.waitForFunction(
@@ -4253,6 +4341,7 @@ try {
       { timeout: 10000 },
     );
     assert.ok(submissionFlow.requestCount() >= 2);
+    assert.deepEqual(await readDeadlineView("zero"), editingView);
     if (width === 1366) await observeMapAccessDenial();
     assert.equal(await submissionLabel.innerText(), "提出状態を確認中", "access denial does not confirm submission");
     await assertIntegrationTimerHidden(submissionPage);
@@ -4274,6 +4363,8 @@ try {
       "zero countdown does not move the canvas",
     );
 
+    assert.deepEqual(await readDeadlineView("checking"), editingView);
+    await submissionPage.screenshot({ path: join(directory, `deadline-checking-${width}.png`) });
     allowAutoSubmission = true;
     // Advance the installed clock past the next Flow poll's throttle window.
     await submissionPage.clock.fastForward(2000);
@@ -4294,16 +4385,23 @@ try {
       await submissionPage.locator(".map-editor-save-status").innerText(),
       "提出済み",
     );
+    assert.deepEqual(await readDeadlineView("confirmed"), editingView);
+    assert.ok(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled());
+    assert.equal(await deadlineFrame.locator(".concept-canvas.is-read-only").count(), 1);
     await waitForDeadlineLayoutToSettle(submissionPage, "server-confirmed-submitted");
     await assertDeadlineAreasStable(
       submissionPage,
       beforeDeadlineLayout,
       "changing to server-confirmed submitted status does not move the canvas",
     );
+    assert.deepEqual(await readDeadlineView("settled"), editingView);
+    await submissionPage.screenshot({ path: join(directory, `deadline-submitted-${width}.png`) });
     assert.ok(submissionFlow.requestCount() >= 3);
     if (width === 1440) {
       await observeMapAccessDenial();
       assert.equal(await submissionLabel.innerText(), "提出済み", "a late access denial does not discard Flow confirmation");
+      await assertDeadlineAreasStable(submissionPage, beforeDeadlineLayout, "late access denial");
+      assert.deepEqual(await readDeadlineView("late-access"), editingView);
     }
     await assertNoHorizontalOverflow(
       submissionPage,
