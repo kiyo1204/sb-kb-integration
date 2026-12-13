@@ -25,6 +25,10 @@ let experimentClient: {
 } | null = null;
 let experimentOwner: ExperimentClientOwner | null = null;
 let observationRevision = 0;
+// A server refusal applies only to the binding that sent this request.
+// Notify the editor without changing ownership, credentials or the log's revision.
+let staleClientRevision: number | null = null;
+export const isExperimentClientStale = () => staleClientRevision === observationRevision;
 const observationListeners = new Set<() => void>();
 function observationChanged() {
   observationRevision++;
@@ -165,16 +169,13 @@ export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     headers.set("X-Experiment-Generation", String(experimentClient.generation));
   }
   return reliableFetch(input, { ...init, headers }).then(async (response) => {
-    if (
-      response.status === 409 &&
-      (
-        await response
-          .clone()
-          .json()
-          .catch(() => null)
-      )?.error === "experiment_ended"
-    ) {
-      if (current())
+    if (response.status === 409) {
+      const code = (await response.clone().json().catch(() => null))?.error;
+      if (code === "experiment_client_stale" && experimentClient && current() && !isExperimentClientStale()) {
+        staleClientRevision = bindingRevision;
+        observationListeners.forEach((listener) => listener());
+      }
+      if (code === "experiment_ended" && current())
         window.dispatchEvent(
           new CustomEvent("experiment-ended", {
             detail: { authenticationRevision: revision },

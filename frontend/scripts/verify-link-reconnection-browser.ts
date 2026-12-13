@@ -20,7 +20,7 @@ const initialMap = {
   kitDefinitionId: null as string | null,
   kitDefinitionName: null as string | null,
   basedOnMapId: null,
-  submittedAt: null,
+  submittedAt: null as string | null,
   concepts: [5, 6, 7].map((n, i) => ({
     id: id(n),
     mapId: mid,
@@ -93,8 +93,9 @@ try {
       positionReject = false,
       conflict = false,
       patches = 0,
+      deletions = 0,
       positionWrites = 0,
-      savedPosition: { labelPositionX: number; labelPositionY: number } | null = null,
+      savedPosition = null as { labelPositionX: number; labelPositionY: number } | null,
       submits = 0,
       conceptReject = false,
       ended = false,
@@ -143,9 +144,11 @@ try {
           },
           serverNow: now,
           currentMapSubmitted: false,
+          currentIntegrationMapExists: map.type === "INTEGRATION",
+          currentMapAutoSubmittedAt: null,
           currentStage: {
             id: stage,
-            stageType: "PRIOR_MAP",
+            stageType: map.type + "_MAP",
             status: "IN_PROGRESS",
             startedAt: now,
             mapId: mid,
@@ -153,7 +156,7 @@ try {
           stages: [
             {
               id: stage,
-              stageType: "PRIOR_MAP",
+              stageType: map.type + "_MAP",
               status: "IN_PROGRESS",
               mapId: mid,
               orderIndex: 1,
@@ -250,6 +253,7 @@ try {
         req.method() === "DELETE" &&
         path === `/api/concepts/${id(6)}`
       ) {
+        deletions++;
         map.concepts = map.concepts.filter((c) => c.id !== id(6));
         map.links = [];
         body = { id: id(6) };
@@ -689,7 +693,20 @@ try {
     assert.equal(await page.locator(".is-reconnecting").count(), 0);
     assert.equal(patches, 2);
     ended = false;
-    // A late successful PATCH response cannot resurrect a link deleted locally meanwhile.
+    // A pending reconnect forbids another edit in this binding. A new
+    // authorized editor may delete it after reading the committed graph.
+    // The original reply still must not resurrect the deleted link.
+    const rebind = () =>
+      page.evaluate(async ({ sessionId, clientId }) => {
+        const authModule = "/src/auth-client.ts";
+        const auth = await import(authModule);
+        const owner = auth.registerExperimentClientOwner(sessionId);
+        auth.bindExperimentClient({
+          secret: "SYNTHETIC_SCREEN",
+          generation: 2,
+          clientId,
+        }, owner);
+      }, { sessionId: sid, clientId: id(11) });
     await page.reload();
     await page.locator(root).waitFor();
     await begin();
@@ -701,9 +718,22 @@ try {
       (r) => r.method() === "PATCH" && r.url().endsWith("/reconnect"),
     );
     await drag(page, "source", id(5));
-    await drag(page, "target", id(7));
+    await drag(page, "target", id(6));
     await requestArrived;
     const removedConcept = { ...map.concepts.find((c) => c.id === id(6))! };
+    const locked = page.locator(`[data-concept-id="${id(6)}"]`);
+    assert.equal(await locked.getAttribute("tabindex"), null);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+    assert.equal(deletions, 0);
+    const rebound = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === `/api/maps/${mid}` && r.request().method() === "GET",
+    );
+    await rebind();
+    assert.equal((await rebound).status(), 200);
+    await page.locator(".map-editor-save-status").filter({ hasText: "保存済み" }).waitFor();
+    await page.locator(`[data-concept-id="${id(6)}"][tabindex="0"]`).waitFor();
+    assert.equal(deletions, 0);
     await page.locator(`[data-concept-id="${id(6)}"]`).focus();
     await page.keyboard.press("Enter");
     page.once("dialog", (d) => d.accept());
@@ -716,7 +746,10 @@ try {
       (r) => r.request().method() === "PATCH" && r.url().endsWith("/reconnect"),
     );
     finishPatch();
-    await patchReply;
+    const deletionRaceReply = await patchReply;
+    assert.equal(deletionRaceReply.status(), 200);
+    await deletionRaceReply.finished();
+    assert.equal(deletions, 1);
     patchGate = null;
     assert.equal(await page.locator(root).count(), 0);
     assert.equal(map.links.length, 0);
@@ -759,16 +792,13 @@ try {
     await drag(page, "source", id(5));
     await drag(page, "target", id(7));
     await oldRequest;
-    await page.evaluate(async ({ sessionId, clientId }) => {
-      const authModule = "/src/auth-client.ts";
-      const auth = await import(authModule);
-      const owner = auth.registerExperimentClientOwner(sessionId);
-      auth.bindExperimentClient({
-        secret: "SYNTHETIC_SCREEN",
-        generation: 2,
-        clientId,
-      }, owner);
-    }, { sessionId: sid, clientId: id(11) });
+    let finishRead!: () => void;
+    const heldRead = new Promise<void>((resolve) => { finishRead = resolve; });
+    preflight = () => heldRead;
+    const nextRead = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === `/api/maps/${mid}` && r.request().method() === "GET",
+    );
+    await rebind();
     await page.locator(".is-reconnecting").waitFor({ state: "detached" });
     const oldReply = page.waitForResponse((r) => isReconnect(r.request()));
     finishPatch();
@@ -782,6 +812,13 @@ try {
     assert.equal(map.links[0].targetConceptId, id(7), "fixture accepted the old write");
     assert.equal(await savedEdge.getAttribute("aria-label"), savedLabel);
     assert.equal(await page.getByText("接続を保存しました。", { exact: true }).count(), 0);
+    // Only the read in the new binding may update the visible connection.
+    assert.equal(await page.locator(".map-editor-submit-button").isDisabled(), true);
+    finishRead();
+    assert.equal((await nextRead).status(), 200);
+    preflight = null;
+    await page.locator(".map-editor-save-status").filter({ hasText: "保存済み" }).waitFor();
+    assert.equal(await savedEdge.getAttribute("aria-label"), `リンク ${lid}: MOCK 0 → MOCK relation → MOCK 2`);
 
     // New-flow KB reuses the saved-link draft without releasing its Kit part.
     // Only synthetic API fixtures are used; no existing research DB is touched.
