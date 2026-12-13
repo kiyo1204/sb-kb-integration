@@ -1,5 +1,6 @@
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
+import { checkKitPalette, checkMixedKitSearch } from "./kit-palette-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, readIntegrationCanvas } from "./integration-canvas-check";
 import { mkdir } from "node:fs/promises";
@@ -75,6 +76,7 @@ try {
       const page = await context.newPage();
       await page.addInitScript("globalThis.__name = (fn) => fn;");
       let submittedIntegration = false;
+      let mixedKit = false;
       let importedKitConceptId: string | null = null;
       await page.route("**/api/**", async (route) => {
         const { pathname } = new URL(route.request().url());
@@ -203,7 +205,7 @@ try {
             ],
             links: [],
             kitLinks:
-              mapType === "KB"
+              mapType !== "PRIOR"
                 ? Array.from({ length: 9 }, (_, index) => ({
                     kitLinkItemId: `synthetic-link-${index + 1}`,
                     label: index === 8
@@ -213,13 +215,15 @@ try {
                   }))
                 : [],
             kitConcepts:
-              mapType === "KB"
+              mapType !== "PRIOR"
                 ? Array.from({ length: 9 }, (_, index) => ({
                     kitConceptItemId: `synthetic-part-${index + 1}`,
-                    label: index === 8
+                    label: mixedKit && index < 2 ? "同名教材" :
+                      mixedKit && index === 2 ? "長い日本語教材".repeat(10) :
+                      index === 8
                       ? "合成部品9・折り返し確認用の長い名称"
                       : `合成部品${index + 1}`,
-                    imported: false,
+                    imported: mixedKit && index === 0,
                   }))
                 : [],
             availableKitDefinitions: [],
@@ -429,6 +433,30 @@ try {
         assert.equal(await kit.getAttribute("aria-pressed"), "true");
         const section = page.locator(".has-integration-sources");
         await checkIntegrationCanvas(section, "main-kit", directory);
+        const palette = materials.locator(".learner-kit-palette");
+        await checkKitPalette(palette);
+        if (width === 1366 || width === 1440) {
+          const slider = materials.getByRole("slider", { name: "資料の表示サイズ" });
+          await slider.press("End");
+          if (width === 1440) {
+            await page.setViewportSize({ width, height: 900 });
+            const maximum = await checkIntegrationCanvas(section, "kit-maximum");
+            assert.ok(Math.abs(maximum.frame.height - 478) <= 1, "the editor keeps its pre-layout height");
+            await page.setViewportSize({ width, height: 768 });
+          }
+          await checkKitPalette(palette, width === 1366);
+          if (width === 1366) {
+            for (const boundary of [721, 760, 761]) {
+              await page.setViewportSize({ width: boundary, height: 768 });
+              for (const key of ["Home", "ArrowRight", "ArrowRight", "End"]) {
+                await slider.press(key);
+                await checkKitPalette(palette);
+              }
+            }
+            await page.setViewportSize({ width, height: 768 });
+          }
+          await slider.press("Home");
+        }
         assert.equal((await readIntegrationCanvas(section)).windowWidth, width);
         if (width === 390) {
           await materials.getByRole("button", { name: "資料を閉じる" }).click();
@@ -550,7 +578,7 @@ try {
             },
           ),
           paletteScroll: (() => {
-            const element = document.querySelector<HTMLElement>(".is-kb-palette");
+            const element = document.querySelector<HTMLElement>(".is-kb-palette .kit-palette-groups");
             if (!element) return null;
             const style = getComputedStyle(element);
             return {
@@ -660,6 +688,16 @@ try {
             metrics.palette.bottom < metrics.canvas.y,
             `KB at ${width}: palette and canvas must not overlap`,
           );
+          const kbPalette = page.locator(".is-kb-palette");
+          await checkKitPalette(kbPalette, width === 1366);
+          if (width === 1366) {
+            const groups = kbPalette.locator(".kit-palette-groups");
+            assert.ok(await groups.evaluate((element) =>
+              element.scrollHeight <= element.clientHeight &&
+              Array.from(element.querySelectorAll("button")).every((part) =>
+                part.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 1)),
+              "all 9 concepts and 9 links fit at 1366px");
+          }
           assert.equal(metrics.palettePartLists.length, 2);
           assert.ok(
             metrics.palettePartLists.every((list) => list.itemCount === 9),
@@ -719,12 +757,18 @@ try {
               await lastLink.locator("span").getAttribute("title"),
               "合成関係9・折り返し確認用の長い名称",
             );
+            for (let i = 0; i < 18; i++) await page.keyboard.press("Tab");
+            assert.ok(await lastLink.evaluate((part) => part === document.activeElement));
+            assert.ok(await search.evaluate((input) => {
+              const panel = input.closest(".is-kb-palette")!.getBoundingClientRect();
+              return input.getBoundingClientRect().top >= panel.top;
+            }), "search stays above the shared scrollport");
             await lastConcept.scrollIntoViewIfNeeded();
             await lastConcept.waitFor({ state: "visible" });
             const conceptReachability = await lastConcept.evaluate((element) => {
-              const paletteBounds = element.closest(".is-kb-palette")!.getBoundingClientRect();
+              const paletteBounds = element.closest(".kit-palette-groups")!.getBoundingClientRect();
               const partBounds = element.getBoundingClientRect();
-              const palette = element.closest(".is-kb-palette") as HTMLElement;
+              const palette = element.closest(".kit-palette-groups") as HTMLElement;
               return {
                 reachable: partBounds.top >= paletteBounds.top && partBounds.bottom <= paletteBounds.bottom,
                 scrollTop: palette.scrollTop,
@@ -780,7 +824,7 @@ try {
 
             await lastLink.scrollIntoViewIfNeeded();
             const linkReachability = await lastLink.evaluate((element) => {
-              const paletteBounds = element.closest(".is-kb-palette")!.getBoundingClientRect();
+              const paletteBounds = element.closest(".kit-palette-groups")!.getBoundingClientRect();
               const partBounds = element.getBoundingClientRect();
               return partBounds.top >= paletteBounds.top && partBounds.bottom <= paletteBounds.bottom;
             });
@@ -827,6 +871,11 @@ try {
           await page.locator(".session-card").getAttribute("aria-label"),
           "学習活動", "the session section retains an accessible name",
         );
+      }
+      if (screen === "kb" && width === 1366) {
+        mixedKit = true;
+        await page.reload();
+        await checkMixedKitSearch(page.locator(".is-kb-palette"));
       }
       if (screen === "integration" && width !== 390) {
         if (width === 1440) await page.setViewportSize({ width, height: 900 });
