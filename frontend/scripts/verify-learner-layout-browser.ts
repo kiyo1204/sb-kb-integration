@@ -1,10 +1,13 @@
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
+import { checkKitPalette, checkMixedKitSearch } from "./kit-palette-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
+import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, readIntegrationCanvas } from "./integration-canvas-check";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
+import { expect } from "playwright/test";
 import { createServer } from "vite";
 
 const sessionId = "00000000-0000-4000-8000-000000000101";
@@ -72,6 +75,8 @@ try {
       );
       const page = await context.newPage();
       await page.addInitScript("globalThis.__name = (fn) => fn;");
+      let submittedIntegration = false;
+      let mixedKit = false;
       let importedKitConceptId: string | null = null;
       await page.route("**/api/**", async (route) => {
         const { pathname } = new URL(route.request().url());
@@ -136,7 +141,7 @@ try {
               groupActivitySeconds: 900,
             },
             serverNow: now,
-            currentMapSubmitted: false,
+            currentMapSubmitted: submittedIntegration,
             currentIntegrationMapExists: screen === "integration",
             currentMapAutoSubmittedAt: null,
             stages,
@@ -164,10 +169,10 @@ try {
           body = {
             id,
             type: mapType,
-            status: "DRAFT",
+            status: submittedIntegration ? "SUBMITTED" : "DRAFT",
             title: null,
             createdAt: now,
-            submittedAt: null,
+            submittedAt: submittedIntegration ? now : null,
             basedOnMapId: null,
             kitDefinitionId:
               mapType === "PRIOR"
@@ -200,7 +205,7 @@ try {
             ],
             links: [],
             kitLinks:
-              mapType === "KB"
+              mapType !== "PRIOR"
                 ? Array.from({ length: 9 }, (_, index) => ({
                     kitLinkItemId: `synthetic-link-${index + 1}`,
                     label: index === 8
@@ -210,16 +215,27 @@ try {
                   }))
                 : [],
             kitConcepts:
-              mapType === "KB"
+              mapType !== "PRIOR"
                 ? Array.from({ length: 9 }, (_, index) => ({
                     kitConceptItemId: `synthetic-part-${index + 1}`,
-                    label: index === 8
+                    label: mixedKit && index < 2 ? "同名教材" :
+                      mixedKit && index === 2 ? "長い日本語教材".repeat(10) :
+                      index === 8
                       ? "合成部品9・折り返し確認用の長い名称"
                       : `合成部品${index + 1}`,
-                    imported: false,
+                    imported: mixedKit && index === 0,
                   }))
                 : [],
             availableKitDefinitions: [],
+          };
+        } else if (pathname.endsWith("/integration-prior-reference") || pathname.endsWith("/integration-kb-reference")) {
+          const type = pathname.endsWith("/integration-prior-reference") ? "PRIOR" : "KB";
+          const mapId = type === "PRIOR" ? mapIds.prior : mapIds.kb;
+          body = {
+            mapType: type,
+            mapId,
+            concepts: [{ id: mapId + "-concept-reference", mapId, label: "参照用の合成概念", positionX: 170, positionY: 150, mergedIntoConceptId: null }],
+            links: [],
           };
         } else if (pathname.endsWith("/undo-redo")) {
           const id = pathname.split("/")[3];
@@ -229,8 +245,8 @@ try {
             sequenceNumber: 0,
             canUndo: false,
             canRedo: false,
-            undoOperation: null,
-            redoOperation: null,
+            undoOperation: screen === "prior" ? { id: "fixture-undo", operationType: "ADD_LINK" } : null,
+            redoOperation: screen === "prior" ? { id: "fixture-redo", operationType: "EDIT_CONCEPT" } : null,
             reason: null,
           };
         } else if (pathname.endsWith("/access")) {
@@ -275,7 +291,7 @@ try {
       if (screen !== "lesson") {
         try {
           await page
-            .locator(".concept-canvas-viewport")
+            .locator(screen === "integration" ? ".has-integration-sources > .concept-canvas-viewport" : ".concept-canvas-viewport")
             .waitFor({ timeout: 5000 });
         } catch (error) {
           console.error(
@@ -287,12 +303,9 @@ try {
           });
           throw error;
         }
-        await page
-          .getByRole("status", { name: "保存済み" })
-          .waitFor()
-          .catch(async () => {
-            await page.getByText("保存済み", { exact: true }).waitFor();
-          });
+        const saveStatus = page.locator(".map-editor-save-status");
+        await saveStatus.filter({ hasText: /^保存済み$/ }).waitFor();
+        await expect(saveStatus).toHaveAttribute("role", "status");
         assert.equal(
           await page.locator(".map-editor-operation-hint").count(),
           screen === "prior" || screen === "kb" ? 0 : 1,
@@ -301,6 +314,12 @@ try {
       }
       if (screen === "prior" || screen === "integration") {
         const drawer = page.locator(".map-editor-drawer");
+        if (screen === "prior") {
+          const undo = page.getByRole("button", { name: "元に戻す", exact: true });
+          const redo = page.getByRole("button", { name: "やり直す", exact: true });
+          await expect(undo).toHaveAttribute("title", "リンクの追加");
+          await expect(redo).toHaveAttribute("title", "概念名の変更");
+        }
         await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
         if (screen === "prior") {
           await verifyDuplicateConceptWarning(drawer, "合成概念A", "概念を追加", directory, "sb-main-duplicate");
@@ -333,12 +352,132 @@ try {
           assert.ok(expanded && remaining && expanded.width > materialBounds.width);
           assert.ok(expanded.x + expanded.width <= remaining.x);
           assert.ok(remaining.width > 0);
+          const section = page.locator(".has-integration-sources");
+          await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+          await checkIntegrationCanvas(section, "main-reference-max", directory);
+          await size.press("Home");
+          await checkIntegrationCanvas(section, "main-reference-min");
+          await size.press("ArrowRight");
+          await size.press("ArrowRight");
+          await checkIntegrationCanvas(section, "main-reference-standard", directory);
+          if (width === 1366) {
+            await checkIntegrationCanvasBoundaries(page, section, "main-boundary");
+            const zoom = section.getByRole("button", { name: "マップを縮小", exact: true });
+            await zoom.click();
+            await zoom.click();
+            await canvas.evaluate((element) => { element.scrollLeft = 160; });
+            const beforeLock = await checkIntegrationCanvas(section, "main-before-offline");
+            assert.ok(beforeLock.scroll[0] > 0, "offline check starts with the editor scrolled");
+            await context.setOffline(true);
+            try {
+              await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
+              const locked = await checkIntegrationCanvas(section, "main-offline");
+              assert.equal(locked.zoom, beforeLock.zoom);
+              assert.deepEqual(locked.logical, beforeLock.logical);
+              assert.deepEqual(locked.scroll, beforeLock.scroll);
+              assert.ok(Math.abs(locked.frame.height - beforeLock.frame.height) <= 1);
+              assert.ok(Math.abs((locked.frame.y - locked.materials.y) -
+                (beforeLock.frame.y - beforeLock.materials.y)) <= 1);
+              assert.ok(await page.getByRole("button", { name: "参照マップ", exact: true }).isDisabled());
+            } finally {
+              await context.setOffline(false);
+            }
+            await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+            await section.locator(":scope > .concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
+            await checkIntegrationCanvas(section, "main-fit");
+            await section.getByRole("button", { name: "マップを拡大", exact: true }).click();
+            await checkIntegrationCanvas(section, "main-zoom-in");
+            await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+            const drawer = page.getByRole("complementary", { name: "マップ編集" });
+            await drawer.waitFor();
+            await checkIntegrationCanvasBoundaries(page, section, "main-drawer-boundary", [760, 761]);
+            await drawer.getByRole("button", { name: "キャンセル", exact: true }).click();
+            await drawer.waitFor({ state: "hidden" });
+
+            const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
+            let submitCount = 0;
+            let draftReads = 0;
+            const mapPath = "**/api/maps/" + mapIds.integration;
+            await page.route(mapPath, async (route) => {
+              assert.equal(route.request().method(), "GET");
+              ++draftReads;
+              await route.fallback();
+            });
+            let finishSubmit!: () => void;
+            const responseGate = new Promise<void>((resolve) => { finishSubmit = resolve; });
+            await page.route(submitPath, async (route) => {
+              ++submitCount;
+              await responseGate;
+              await route.fulfill({ status: 503, json: { error: "TEST_ONLY_SUBMIT_FAILURE" } });
+            });
+            const submit = page.getByRole("button", { name: "最終提出", exact: true });
+            await submit.scrollIntoViewIfNeeded();
+            const beforeSubmit = await checkIntegrationCanvas(section, "main-before-submit");
+            page.once("dialog", (dialog) => dialog.accept());
+            try {
+              await Promise.all([page.waitForRequest(submitPath), submit.click()]);
+              await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
+              const pending = await checkIntegrationCanvas(section, "main-submit-pending");
+              assert.deepEqual(pending.logical, beforeSubmit.logical);
+              assert.deepEqual(pending.scroll, beforeSubmit.scroll);
+              assert.equal(pending.zoom, beforeSubmit.zoom);
+              assert.ok(Math.abs(pending.frame.height - beforeSubmit.frame.height) <= 1);
+              assert.equal(draftReads, 0);
+            } finally {
+              finishSubmit();
+            }
+            await page.locator(".map-editor-submit-feedback")
+              .filter({ hasText: "未提出です。内容を確認して再度提出してください。" }).waitFor();
+            assert.deepEqual([submitCount, draftReads, submittedIntegration], [1, 1, false]);
+            assert.ok(await submit.isEnabled());
+            await page.unroute(submitPath);
+            await page.unroute(mapPath);
+            await section.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)").waitFor();
+            await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+            const recovered = await checkIntegrationCanvas(section, "main-submit-failed-recovered");
+            assert.deepEqual(recovered.logical, beforeSubmit.logical);
+            assert.deepEqual(recovered.scroll, beforeSubmit.scroll);
+            assert.equal(recovered.zoom, beforeSubmit.zoom);
+            assert.ok(Math.abs(recovered.frame.height - beforeSubmit.frame.height) <= 1);
+            await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+            await drawer.getByLabel("概念名", { exact: true }).fill("未提出確認後の入力");
+            await drawer.getByRole("button", { name: "キャンセル", exact: true }).click();
+            await drawer.waitFor({ state: "hidden" });
+            console.log(JSON.stringify({check:"draft-after-503", submitCount, draftReads, recovered}));
+          }
           await size.press("Home");
         }
         const kit = tabs.getByRole("button", { name: "キット一覧", exact: true });
         await kit.focus();
         await kit.press("Space");
         assert.equal(await kit.getAttribute("aria-pressed"), "true");
+        const section = page.locator(".has-integration-sources");
+        await checkIntegrationCanvas(section, "main-kit", directory);
+        const palette = materials.locator(".learner-kit-palette");
+        await checkKitPalette(palette);
+        if (width === 1366 || width === 1440) {
+          const slider = materials.getByRole("slider", { name: "資料の表示サイズ" });
+          await slider.press("End");
+          if (width === 1440) {
+            await page.setViewportSize({ width, height: 900 });
+            const maximum = await checkIntegrationCanvas(section, "kit-maximum");
+            assert.ok(Math.abs(maximum.frame.height - 478) <= 1, "the editor keeps its pre-layout height");
+            await page.setViewportSize({ width, height: 768 });
+          }
+          await checkKitPalette(palette, width === 1366);
+          if (width === 1366) {
+            for (const boundary of [721, 760, 761]) {
+              await page.setViewportSize({ width: boundary, height: 768 });
+              for (const key of ["Home", "ArrowRight", "ArrowRight", "End"]) {
+                await slider.press(key);
+                await checkKitPalette(palette);
+              }
+            }
+            await page.setViewportSize({ width, height: 768 });
+          }
+          await slider.press("Home");
+        }
+        assert.equal((await readIntegrationCanvas(section)).windowWidth, width);
         if (width === 390) {
           await materials.getByRole("button", { name: "資料を閉じる" }).click();
           assert.equal(await tabs.isVisible(), false);
@@ -459,7 +598,7 @@ try {
             },
           ),
           paletteScroll: (() => {
-            const element = document.querySelector<HTMLElement>(".is-kb-palette");
+            const element = document.querySelector<HTMLElement>(".is-kb-palette .kit-palette-groups");
             if (!element) return null;
             const style = getComputedStyle(element);
             return {
@@ -569,6 +708,16 @@ try {
             metrics.palette.bottom < metrics.canvas.y,
             `KB at ${width}: palette and canvas must not overlap`,
           );
+          const kbPalette = page.locator(".is-kb-palette");
+          await checkKitPalette(kbPalette, width === 1366);
+          if (width === 1366) {
+            const groups = kbPalette.locator(".kit-palette-groups");
+            assert.ok(await groups.evaluate((element) =>
+              element.scrollHeight <= element.clientHeight &&
+              Array.from(element.querySelectorAll("button")).every((part) =>
+                part.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 1)),
+              "all 9 concepts and 9 links fit at 1366px");
+          }
           assert.equal(metrics.palettePartLists.length, 2);
           assert.ok(
             metrics.palettePartLists.every((list) => list.itemCount === 9),
@@ -604,7 +753,7 @@ try {
             const lastLink = palette.locator(
               ".kit-palette-part.is-link:not(:disabled)",
             ).last();
-            await palette.getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
+            await palette.getByRole("heading", { name: screen === "kb" ? "パレット" : "キット一覧", exact: true }).waitFor();
             for (const part of [lastConcept, lastLink]) {
               const label = await part.locator("span").evaluate((element) => ({
                 wraps: getComputedStyle(element).whiteSpace === "normal",
@@ -612,8 +761,11 @@ try {
               }));
               assert.ok(label.wraps && label.fits, "the entire long label is visible without a tooltip");
             }
-            const search = page.getByRole("searchbox", { name: "キット一覧を検索" });
+            const search = page.getByRole("searchbox", { name: screen === "kb" ? "パレットを検索" : "キット一覧を検索" });
+            const counts = palette.locator(".kit-group-count");
+            assert.deepEqual(await counts.allTextContents(), ["9", "9"]);
             await search.fill("合成部品9");
+            assert.deepEqual(await counts.allTextContents(), ["1/9", "0/9"]);
             assert.equal(await palette.locator(".kit-palette-part.is-concept").count(), 1);
             assert.equal(await palette.locator(".kit-palette-part.is-link").count(), 0);
             await search.clear();
@@ -625,12 +777,18 @@ try {
               await lastLink.locator("span").getAttribute("title"),
               "合成関係9・折り返し確認用の長い名称",
             );
+            for (let i = 0; i < 18; i++) await page.keyboard.press("Tab");
+            assert.ok(await lastLink.evaluate((part) => part === document.activeElement));
+            assert.ok(await search.evaluate((input) => {
+              const panel = input.closest(".is-kb-palette")!.getBoundingClientRect();
+              return input.getBoundingClientRect().top >= panel.top;
+            }), "search stays above the shared scrollport");
             await lastConcept.scrollIntoViewIfNeeded();
             await lastConcept.waitFor({ state: "visible" });
             const conceptReachability = await lastConcept.evaluate((element) => {
-              const paletteBounds = element.closest(".is-kb-palette")!.getBoundingClientRect();
+              const paletteBounds = element.closest(".kit-palette-groups")!.getBoundingClientRect();
               const partBounds = element.getBoundingClientRect();
-              const palette = element.closest(".is-kb-palette") as HTMLElement;
+              const palette = element.closest(".kit-palette-groups") as HTMLElement;
               return {
                 reachable: partBounds.top >= paletteBounds.top && partBounds.bottom <= paletteBounds.bottom,
                 scrollTop: palette.scrollTop,
@@ -686,7 +844,7 @@ try {
 
             await lastLink.scrollIntoViewIfNeeded();
             const linkReachability = await lastLink.evaluate((element) => {
-              const paletteBounds = element.closest(".is-kb-palette")!.getBoundingClientRect();
+              const paletteBounds = element.closest(".kit-palette-groups")!.getBoundingClientRect();
               const partBounds = element.getBoundingClientRect();
               return partBounds.top >= paletteBounds.top && partBounds.bottom <= paletteBounds.bottom;
             });
@@ -733,6 +891,74 @@ try {
           await page.locator(".session-card").getAttribute("aria-label"),
           "学習活動", "the session section retains an accessible name",
         );
+      }
+      if (screen === "kb" && width === 1366) {
+        mixedKit = true;
+        await page.reload();
+        await checkMixedKitSearch(page.locator(".is-kb-palette"));
+      }
+      if (screen === "integration" && width !== 390) {
+        if (width === 1440) await page.setViewportSize({ width, height: 900 });
+        if (width === 1366) {
+          const url = page.url();
+          const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
+          const mapPath = "**/api/maps/" + mapIds.integration;
+          let submits = 0;
+          let reads = 0;
+          let commits = 0;
+          const keys = new Set<string>();
+          await page.route(submitPath, async (route) => {
+            keys.add(route.request().headers()["idempotency-key"] ?? "");
+            if (++submits === 1) {
+              submittedIntegration = true;
+              ++commits;
+              return route.abort("connectionreset");
+            }
+            await route.fulfill({ status: 503, json: { error: "operation_receipt_unavailable", operationOutcome: "FAILURE" } });
+          });
+          await page.route(mapPath, async (route) => {
+            assert.equal(route.request().method(), "GET");
+            ++reads;
+            await route.fulfill({ status: 503, json: { error: "map_read_failed" } });
+          });
+          page.once("dialog", (dialog) => dialog.accept());
+          const submit = page.getByRole("button", { name: "最終提出", exact: true });
+          await submit.click();
+          const notice = page.locator(".map-editor-submit-feedback").filter({ hasText: "提出結果を確認できませんでした。" });
+          await notice.waitFor();
+          assert.doesNotMatch(await notice.innerText(), /提出済み|未提出|再度提出/);
+          assert.ok(await submit.isDisabled());
+          assert.ok(await page.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled());
+          const lockedPalette = page.locator(".learner-kit-palette");
+          await lockedPalette.locator(".kit-palette-part").first().waitFor();
+          await expect(lockedPalette.locator(
+            '.kit-palette-part:not(:disabled), .kit-palette-part[draggable="true"]',
+          )).toHaveCount(0);
+          const node = page.locator(".has-integration-sources > .concept-canvas-viewport [data-concept-id]").first();
+          await node.press("Enter");
+          assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+          await submit.scrollIntoViewIfNeeded();
+          const box = await submit.boundingBox();
+          assert.ok(box);
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+          await page.locator(".map-editor-back-link").click();
+          await page.getByRole("button", { name: "活動を終了する", exact: true }).waitFor();
+          assert.deepEqual([submits, keys.size, keys.has(""), commits, reads], [2, 1, false, 1, 1]);
+          console.log(JSON.stringify({check:"blocked-after-503", submits, keyCount:keys.size, commits, reads}));
+          await page.unroute(submitPath);
+          await page.unroute(mapPath);
+          await page.goto(url);
+        }
+        submittedIntegration = true;
+        await page.reload();
+        const section = page.locator(".has-integration-sources");
+        await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
+        await expect(section).not.toHaveClass(/align-integration-canvas/);
+        const direct = await readIntegrationCanvas(section);
+        assert.equal(direct.zoom, 1);
+        assert.deepEqual(direct.scroll, [0, 0]);
+        console.log(JSON.stringify({ check: "submitted-direct", width, ...direct }));
+        await page.screenshot({ path: join(directory, `submitted-direct-${width}.png`), fullPage: true });
       }
       await context.close();
       console.log(JSON.stringify({ screen, width, metrics }));

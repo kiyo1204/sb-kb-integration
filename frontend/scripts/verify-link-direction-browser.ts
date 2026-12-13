@@ -1,6 +1,7 @@
 // Synthetic API responses exercise the real shared Map editor; no database is used.
 import assert from "node:assert/strict";
-import { chromium, type Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
+import { expect } from "playwright/test";
 import { createServer } from "vite";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,6 +18,60 @@ const dir =
 await mkdir(dir, { recursive: true });
 const id = (n: number) =>
   `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}`;
+const viewportWidth = Number(process.env.LINK_DIRECTION_VIEWPORT_WIDTH ?? "1440");
+
+async function dropKitPart(page: Page, part: Locator, horizontal: number, description: string) {
+  await part.scrollIntoViewIfNeeded();
+  const source = await part.boundingBox();
+  assert.ok(source, `${description}: Kit part must be visible`);
+  const from = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+  const canvas = page.locator(".concept-canvas");
+  const geometry = await canvas.evaluateHandle((element, horizontal) => {
+    const frame = element.closest<HTMLElement>(".concept-canvas-viewport")!;
+    const bounds = element.getBoundingClientRect();
+    const viewport = frame.getBoundingClientRect();
+    const left = Math.max(0, bounds.left, viewport.left + frame.clientLeft);
+    const top = Math.max(0, bounds.top, viewport.top + frame.clientTop);
+    const right = Math.min(innerWidth, bounds.right, viewport.left + frame.clientLeft + frame.clientWidth);
+    const bottom = Math.min(innerHeight, bounds.bottom, viewport.top + frame.clientTop + frame.clientHeight);
+    const points = [horizontal, 0.7, 0.15].map(fraction => ({
+      x: Math.round(left + (right - left) * fraction),
+      y: Math.round((top + bottom) / 2),
+    }));
+    const point = right - left > 16 && bottom - top > 16
+      ? points.find(({ x, y }) => document.elementFromPoint(x, y) === element) ?? null
+      : null;
+    const state = {
+      paletteHeight: document.querySelector(".is-kb-palette")!.getBoundingClientRect().height,
+      frame: viewport.toJSON(),
+      canvas: bounds.toJSON(),
+      visible: { left, top, right, bottom },
+      scroll: { page: [scrollX, scrollY], canvas: [frame.scrollLeft, frame.scrollTop] },
+      zoom: getComputedStyle(element).zoom,
+      point,
+      drop: null as { x: number; y: number } | null,
+    };
+    element.addEventListener("drop", (event) => {
+      const pointer = event as DragEvent;
+      state.drop = { x: pointer.clientX, y: pointer.clientY };
+    }, { capture: true, once: true });
+    return state;
+  }, horizontal);
+  const before = await geometry.jsonValue();
+  assert.ok(before.point, `${description}: no exposed canvas drop target: ${JSON.stringify(before)}`);
+  const point = before.point;
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x - 4, point.y - 3, { steps: 12 });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.up();
+
+  const after = await geometry.jsonValue();
+  await geometry.dispose();
+  console.log(JSON.stringify({ check: "kb-direction-drop", description, width: viewportWidth, from, ...after }));
+  assert.deepEqual(after.drop, point, `${description}: the native drop must reach the canvas at the chosen point`);
+}
+
 async function drag(page: Page, handle: string, concept: string) {
   const fit = page.getByRole("button", { name: "全体表示", exact: true });
   if (await fit.count()) await fit.click();
@@ -79,7 +134,7 @@ try {
       conceptCreates = 0,
       rejectConcept = false;
     const page = await browser.newPage({
-      viewport: { width: 1440, height: 1000 },
+      viewport: { width: viewportWidth, height: 1000 },
     });
     page.setDefaultTimeout(8000);
     await page.addInitScript(() =>
@@ -228,22 +283,17 @@ try {
     }
     async function add(partIndex = 0) {
       if (type === "KB") {
-        const p = await page
-            .locator(".kit-palette-part.is-link:not(:disabled)")
-            .nth(partIndex)
-            .boundingBox(),
-          c = await page.locator(".concept-canvas").boundingBox();
-        assert.ok(p && c);
-        await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(c.x + 400, c.y + 280, { steps: 12 });
-        await page.mouse.up();
+        const pending = page.locator(".concept-canvas .is-temporary");
+        const count = await pending.count();
+        const part = page.locator(".kit-palette-part.is-link:not(:disabled)").nth(partIndex);
+        await dropKitPart(page, part, 0.36, `${protocol}: link ${partIndex + 1}`);
+        await expect(pending).toHaveCount(count + 1);
       } else {
         await page
           .getByRole("button", { name: "＋ リンク", exact: true })
           .click();
         await page
-          .getByLabel(type === "INTEGRATION" ? "リンク名称" : "リンクラベル", { exact: true })
+          .getByLabel("リンク名", { exact: true })
           .fill("MOCK relation");
         await page
           .getByRole("button", { name: "接続を開始", exact: true })
@@ -271,19 +321,12 @@ try {
         const part = page
           .locator(".kit-palette-part.is-concept:not(:disabled)")
           .first();
-        await part.scrollIntoViewIfNeeded();
-        const p = await part.boundingBox(),
-          c = await page.locator(".concept-canvas").boundingBox();
-        assert.ok(p && c);
-        await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
-        await page.mouse.down();
         const imported = page.waitForResponse(
           (r) =>
             r.request().method() === "POST" &&
             r.url().includes("/kit-concepts/"),
         );
-        await page.mouse.move(c.x + 150, c.y + 180, { steps: 12 });
-        await page.mouse.up();
+        await dropKitPart(page, part, 0.22, `${protocol}: concept with pending link`);
         assert.equal((await imported).status(), 201);
         await page.waitForFunction(
           () => !document.body.textContent?.includes("を配置中"),
@@ -507,7 +550,7 @@ try {
     const deletion = page
       .locator(".map-editor-drawer")
       .getByRole("button", {
-        name: type === "KB" ? "Linkを削除" : "削除",
+        name: type === "KB" ? "リンクを削除" : "削除",
         exact: true,
       });
     page.once("dialog", (d) => d.dismiss());

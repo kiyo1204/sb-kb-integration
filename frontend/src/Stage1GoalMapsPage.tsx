@@ -343,7 +343,7 @@ export default function Stage1GoalMapsPage() {
           <p className="home-card-kicker">新規作成</p>
           <h2 id="goal-map-create-title">ゴールマップを作る</h2>
           <p>
-            作成後にマップ編集画面が開きます。ConceptとLinkを編集し、最後にKit名を付けて登録してください。
+            作成後に編集画面が開きます。概念とリンクを編集し、キット名を入力して登録してください。
           </p>
         </div>
         <form
@@ -409,10 +409,10 @@ export default function Stage1GoalMapsPage() {
                 <div className="goal-map-list-item-main">
                   <h3>{map.title || map.kitDefinitionName || "ゴールマップ"}</h3>
                   <p>
-                    {map.conceptCount} Concept · {map.linkCount} Link
+                    概念 {map.conceptCount}件 · リンク {map.linkCount}件
                     {map.kitDefinitionName
-                      ? ` · Kit登録済み：${map.kitDefinitionName}`
-                      : " · Kit未登録"}
+                      ? ` · キット登録済み：${map.kitDefinitionName}`
+                      : " · キット未登録"}
                   </p>
                   <time dateTime={map.createdAt}>
                     作成：{new Date(map.createdAt).toLocaleString()}

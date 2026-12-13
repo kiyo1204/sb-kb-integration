@@ -30,6 +30,7 @@ import {
   usePracticeProgress,
   writePracticeRecord,
   photosynthesisKitConcepts,
+  practiceSbSeedId,
   photosynthesisKitLinks,
   type KitConceptPlacement,
   type KitLinkPlacement,
@@ -105,7 +106,8 @@ export default function TutorialPage({
       practiceSteps.findIndex((step) => step.mode === firstIncomplete)
     ? initialProgress.navigation.value.mode
     : firstIncomplete;
-  const [mode, setMode] = useState<PracticeStep>(initialMode);
+  const [practiceView, setPracticeView] = useState({ mode: initialMode });
+  const { mode } = practiceView;
   const [kitVisit, setKitVisit] = useState(0);
   const [visitedSteps, setVisitedSteps] = useState<PracticeStep[]>(() => {
     const currentIndex = practiceSteps.findIndex((step) => step.mode === initialMode);
@@ -122,6 +124,22 @@ export default function TutorialPage({
   const [finishError, setFinishError] = useState<string | null>(null);
   const navigationHeading = useRef<HTMLHeadingElement>(null);
   const selectedMapHeading = useRef<HTMLHeadingElement>(null);
+  const pendingHeadingFocus = useRef<{ from: Element | null } | null>(null);
+
+  useLayoutEffect(() => {
+    const request = pendingHeadingFocus.current;
+    pendingHeadingFocus.current = null;
+    const heading = selectedMapHeading.current;
+    if (!request || !heading || heading.closest("[hidden], [inert]")) return;
+
+    const active = document.activeElement;
+    // The previous panel can lose focus when it becomes hidden.
+    const previousFocusWasHidden = request.from &&
+      (!request.from.isConnected || request.from.closest("[hidden], [inert]"));
+    if (active === request.from || (active === document.body && previousFocusWasHidden)) {
+      heading.focus();
+    }
+  }, [practiceView]);
   const completeStep = useCallback((step: PracticeStep) => {
     setCompletedSteps((current) =>
       current.includes(step) ? current : [...current, step],
@@ -147,8 +165,9 @@ export default function TutorialPage({
     }
     setVisitedSteps((current) => current.includes(step) ? current : [...current, step]);
     if (mode !== step && step === "KB") setKitVisit((visit) => visit + 1);
-    setMode(step);
-    requestAnimationFrame(() => selectedMapHeading.current?.focus());
+    pendingHeadingFocus.current = { from: document.activeElement };
+    // A new view request also handles reselecting the current practice.
+    setPracticeView({ mode: step });
   }
 
   function finishPractice() {
@@ -302,6 +321,10 @@ function SbPracticeCanvas({
     isValidSbPracticeProgress,
   );
   const { concepts, links, linkCreation, completedTasks } = progress;
+  // Keep the SB-only protection out of stored records and integration copies.
+  const canvasConcepts = useMemo(() => concepts.map((concept) =>
+    concept.id === practiceSbSeedId ? { ...concept, isSeed: true } : concept), [concepts]);
+  const hasSeed = concepts.some(({ id }) => id === practiceSbSeedId);
   const achievements = new Set([...completedTasks, ...retainedTasks]);
   const [drawer, setDrawer] = useState<SbPracticeDrawer>({ kind: "closed" });
   const [conceptLabel, setConceptLabel] = useState("");
@@ -387,13 +410,20 @@ function SbPracticeCanvas({
     event.preventDefault();
     const label = conceptLabel.trim();
     if (!label) return;
+    let slot = concepts.length;
+    if (hasSeed) {
+      slot = 0;
+      while (concepts.some(({ positionX, positionY }) =>
+        Math.abs(positionX - (80 + (slot % 4) * 200)) < 190 &&
+        Math.abs(positionY - (80 + Math.floor(slot / 4) * 130)) < 100)) slot++;
+    }
     const saved = update((current) => ({
       ...current,
       concepts: [...current.concepts, {
         id: id(),
         label,
-        positionX: 80 + (current.concepts.length % 4) * 200,
-        positionY: 80 + Math.floor(current.concepts.length / 4) * 130,
+        positionX: 80 + (slot % 4) * 200,
+        positionY: 80 + Math.floor(slot / 4) * 130,
         createdAt: "",
         updatedAt: "",
       }],
@@ -431,7 +461,7 @@ function SbPracticeCanvas({
 
   function saveConceptLabel(conceptId: string, value: string) {
     const label = value.trim();
-    if (!label) return false;
+    if (!label || conceptId === practiceSbSeedId) return false;
     return update((current) => {
       const selected = current.concepts.find((concept) => concept.id === conceptId);
       if (!selected || selected.label === label) return current;
@@ -467,6 +497,7 @@ function SbPracticeCanvas({
   function deleteSelection() {
     if (activeConcept) {
       const conceptId = activeConcept.id;
+      if (conceptId === practiceSbSeedId) return;
       update((current) => ({
         ...current,
         completedTasks: markDeletion(current.completedTasks),
@@ -514,6 +545,12 @@ function SbPracticeCanvas({
           completed: completedTasks.includes(task.key),
         }))} />
         {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
+        {hasSeed && (
+          <p className="tutorial-practice-description">
+            「光合成」に関係する概念を追加し、リンクでつないでみましょう。
+            初期概念「光合成」は移動できますが、名前の変更や削除はできません。
+          </p>
+        )}
 
         {linkCreation && (
           <div className="map-editor-link-creation-status" role="status">
@@ -532,10 +569,9 @@ function SbPracticeCanvas({
               mapId={mapId}
               mapType="PRIOR"
               showZoomControls
-              concepts={concepts}
+              concepts={canvasConcepts}
               links={links}
               kitDefinitionName={null}
-              kitPaletteCopy="kits"
               kitConcepts={[]}
               kitLinks={[]}
               readOnly={storageBlocked}
@@ -545,6 +581,7 @@ function SbPracticeCanvas({
               positionFeedback={null}
               onLabelSave={async (conceptId, label) => { saveConceptLabel(conceptId, label); }}
               onConceptDelete={async (conceptId) => {
+                if (conceptId === practiceSbSeedId) return;
                 update((current) => ({ ...current,
                   completedTasks: markDeletion(current.completedTasks),
                   concepts: current.concepts.filter((concept) => concept.id !== conceptId),
@@ -588,7 +625,7 @@ function SbPracticeCanvas({
               }
               onMapLinkCreationCancel={() => update((current) => ({ ...current, linkCreation: null }))}
               onMapConceptSelect={(concept) => {
-                if (linkCreation) return;
+                if (linkCreation || concept.id === practiceSbSeedId) return;
                 setEditLabel(concept.label);
                 setDrawer({ kind: "edit-concept", conceptId: concept.id });
               }}
@@ -598,7 +635,6 @@ function SbPracticeCanvas({
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
               learnerConnectionGestures
-              participantJapaneseCopy
               selectedMapConceptId={activeConcept?.id}
               fitRef={canvasTools}
               practiceReconnectionDraft={reconnectionDraft}
@@ -965,8 +1001,8 @@ function KitPracticeCanvas({
               showZoomControls
               concepts={concepts}
               links={links}
+              learnerPalette
               kitDefinitionName="練習用キット：光合成"
-              kitPaletteCopy="kits"
               kitConcepts={photosynthesisKitConcepts.map((item) => ({
                 ...item,
                 imported: placedConcepts.some(
