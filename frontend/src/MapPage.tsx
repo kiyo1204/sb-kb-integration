@@ -553,6 +553,24 @@ function mapDisplayName(type: MapResponse["type"]) {
 }
 
 const navigateMap=(path:string)=>window.location.replace(path);
+// Only visual state crosses the keyed remount on deadline confirmation.
+type DeadlineCanvasView = {
+  mapId: string;
+  zoom: number;
+  materialsSize: number;
+  materialsOpen: boolean;
+  viewport: { width: number; height: number };
+  scrollLeft: number;
+  scrollTop: number;
+  height: string;
+  guidanceHeight: string;
+};
+
+type DeadlineCanvasLayout = {
+  capture: Ref<() => DeadlineCanvasView | null>;
+  restore: DeadlineCanvasView | null;
+};
+
 export default function MapPage({
   mapId,
   isLearner = false,
@@ -602,6 +620,8 @@ export default function MapPage({
   const [integrationDeadlineCheck, setIntegrationDeadlineCheck] = useState<
     "checking" | "waiting" | "error" | null
   >(null);
+  const captureDeadlineView = useRef<() => DeadlineCanvasView | null>(null);
+  const [submittedView, setSubmittedView] = useState<DeadlineCanvasView | null>(null);
   const [deadlineSubmissionConfirmed, setDeadlineSubmissionConfirmed] =
     useState(false);
   const [kitBuildFeedback, setKitBuildFeedback] =
@@ -2199,6 +2219,7 @@ export default function MapPage({
       setIntegrationRemainingSeconds(null);
       setIntegrationDeadlineCheck(null);
       setDeadlineSubmissionConfirmed(false);
+      setSubmittedView(null);
 
       try {
         const response = await apiFetch(
@@ -2383,6 +2404,7 @@ export default function MapPage({
           return;
         }
         if (flow.currentMapSubmitted) {
+          setSubmittedView(captureDeadlineView.current?.() ?? null);
           setDeadlineSubmissionConfirmed(true);
           setIntegrationDeadlineCheck(null);
           setState((current) =>
@@ -2739,6 +2761,10 @@ export default function MapPage({
         activityLogWarning={activityLogWarning}
         integrationDeadlineLabel={integrationDeadlineLabel}
         deadlineReached={integrationDeadlineReached}
+        deadlineLayout={isLearner && isIntegrationMap && integrationDeadline !== null ? {
+          capture: captureDeadlineView,
+          restore: deadlineSubmissionConfirmed && submittedView?.mapId === state.map.id ? submittedView : null,
+        } : undefined}
         readOnly={
           isReadOnlyMap ||
           submitting ||
@@ -3194,6 +3220,7 @@ function MapEditorShell({
   activityLogWarning,
   integrationDeadlineLabel,
   deadlineReached,
+  deadlineLayout,
   readOnly,
   canCreateConcept,
   canCreateLink,
@@ -3239,6 +3266,7 @@ function MapEditorShell({
   activityLogWarning: boolean;
   integrationDeadlineLabel: string | null;
   deadlineReached: boolean;
+  deadlineLayout?: DeadlineCanvasLayout;
   readOnly: boolean;
   canCreateConcept: boolean;
   canCreateLink: boolean;
@@ -4222,7 +4250,9 @@ function MapEditorShell({
             mapId={map.id}
             mapType={map.type}
             fitRef={canvasFitRef}
-            alignIntegrationCanvas={isLearner && map.type === "INTEGRATION" && map.status === "DRAFT"}
+            alignIntegrationCanvas={isLearner && map.type === "INTEGRATION" &&
+              (map.status === "DRAFT" || Boolean(deadlineLayout?.restore))}
+            deadlineLayout={deadlineLayout}
             integrationKbReference={isLearner && map.type === "INTEGRATION" &&
               map.sessionId && map.sessionStageId
               ? { sessionId: map.sessionId, available: !readOnly && !deadlineReached }
@@ -4725,6 +4755,7 @@ export function ConceptCanvas({
   kitLinks,
   integrationKbReference,
   alignIntegrationCanvas = false,
+  deadlineLayout,
   readOnly,
   snapshotZoom,
   showZoomControls = false,
@@ -4777,6 +4808,7 @@ export function ConceptCanvas({
   kitLinks: KitLinkItem[];
   integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
   alignIntegrationCanvas?: boolean;
+  deadlineLayout?: DeadlineCanvasLayout;
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
@@ -4843,8 +4875,9 @@ export function ConceptCanvas({
   ) => void;
 }) {
   const [showKbReference, setShowKbReference] = useState(() => Boolean(integrationKbReference && "sessionId" in integrationKbReference));
-  const [materialsOpen, setMaterialsOpen] = useState(false);
-  const [materialsSize, setMaterialsSize] = useState(2);
+  const restoredView = deadlineLayout?.restore;
+  const [materialsOpen, setMaterialsOpen] = useState(restoredView?.materialsOpen ?? false);
+  const [materialsSize, setMaterialsSize] = useState(restoredView?.materialsSize ?? 2);
   const materialsId = useId();
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
@@ -4971,10 +5004,31 @@ export function ConceptCanvas({
   const canvasSectionRef = useRef<HTMLElement>(null);
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [canvasZoom,setCanvasZoom]=useState(1);
+  const [canvasZoom, setCanvasZoom] = useState(restoredView?.zoom ?? 1);
   const usesSnapshotFit = readOnly && snapshotZoom !== undefined;
   const arrowMarkerId = `concept-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const [canvasViewportSize, setCanvasViewportSize] = useState({ width: 960, height: 0 });
+  const [canvasViewportSize, setCanvasViewportSize] = useState(restoredView?.viewport ?? { width: 960, height: 0 });
+
+  useImperativeHandle(deadlineLayout?.capture, () => () => {
+    const section = canvasSectionRef.current;
+    const viewport = canvasViewportRef.current;
+    if (!section || !viewport || !alignIntegration) return null;
+    return {
+      mapId, zoom: canvasZoom, materialsOpen, materialsSize, viewport: canvasViewportSize,
+      scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop,
+      height: section.style.getPropertyValue("--integration-unlocked-height"),
+      guidanceHeight: section.style.getPropertyValue("--integration-unlocked-guidance-height"),
+    };
+  });
+
+  useLayoutEffect(() => {
+    const section = canvasSectionRef.current;
+    if (!restoredView || !section) return;
+    section.style.setProperty("--integration-unlocked-height", restoredView.height);
+    section.style.setProperty("--integration-unlocked-guidance-height", restoredView.guidanceHeight);
+    canvasViewportRef.current?.scrollTo(restoredView.scrollLeft, restoredView.scrollTop);
+  }, [restoredView]);
+
   const nodeElementsRef = useRef(new Map<string, HTMLElement>());
   const [nodeSizes, setNodeSizes] = useState(new Map<string, NodeSize>());
   const connectorElementsRef = useRef(new Map<string, HTMLElement>());

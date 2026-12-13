@@ -1944,6 +1944,11 @@ span.kit-practice-feedback.is-mismatch::before {
     max-height: var(--integration-unlocked-height, none);
   }
 
+  /* The nested reference fit must not resize its own viewport. */
+  .has-integration-deadline .align-integration-canvas .map-study-preview .concept-canvas-viewport {
+    flex: 0 0 auto;
+  }
+
   .align-integration-canvas[data-editor-locked="true"] > .integration-materials {
     min-height: 0;
     overflow: auto;

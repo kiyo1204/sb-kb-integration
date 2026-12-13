@@ -2543,7 +2543,7 @@ try {
     await importedPlant.scrollIntoViewIfNeeded();
     const edgePlantBounds = await importedPlant.boundingBox();
     assert.ok(edgePlantBounds);
-    const start = { x: edgePlantBounds.x + edgePlantBounds.width / 2, y: edgePlantBounds.y + edgePlantBounds.height / 2 };
+    const plantDragStart = { x: edgePlantBounds.x + edgePlantBounds.width / 2, y: edgePlantBounds.y + edgePlantBounds.height / 2 };
     const releasePosition = await importedPlant.evaluateHandle((element, offset) => {
       const canvas = element.closest<HTMLElement>(".concept-canvas")!;
       const state = { position: null as number[] | null };
@@ -2556,9 +2556,9 @@ try {
       }, { capture: true, once: true });
       return state;
     }, { x: edgePlantBounds.width / 2, y: edgePlantBounds.height / 2 });
-    await tutorialPage.mouse.move(start.x, start.y);
+    await tutorialPage.mouse.move(plantDragStart.x, plantDragStart.y);
     await tutorialPage.mouse.down();
-    await tutorialPage.mouse.move(start.x - 300, start.y - 180, { steps: 8 });
+    await tutorialPage.mouse.move(plantDragStart.x - 300, plantDragStart.y - 180, { steps: 8 });
     await tutorialPage.mouse.up();
     const { position: expectedMovedPlant } = await releasePosition.jsonValue();
     await releasePosition.dispose();
@@ -4065,15 +4065,52 @@ try {
     await submissionPage.getByRole("button", { name: "参照マップ", exact: true }).click();
     const submittedReference = submissionPage.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
     await submittedReference.getByText("提出済みKBの合成概念").waitFor();
+    for (const reference of [submissionSbReference, submittedReference]) {
+      const frame = reference.locator(".concept-canvas-viewport");
+      assert.ok(await frame.evaluate((element) =>
+        Math.abs(element.getBoundingClientRect().height -
+          parseFloat(getComputedStyle(element).getPropertyValue("--integration-reference-height"))) <= 1,
+      ), "reference fit preserves the selected materials height");
+    }
     assert.equal(await submissionPage.locator(".kit-palette").count(), 0);
     await submissionPage.getByRole("button", { name: "キット一覧", exact: true }).click();
     await submissionPage.locator(".kit-palette").waitFor();
     await submissionPage.locator(".map-editor-history-actions").waitFor();
+    const deadlineSection = submissionPage.locator(".has-integration-sources");
+    const deadlineFrame = deadlineSection.locator(":scope > .concept-canvas-viewport");
+    if (width === 1440) {
+      await deadlineSection.getByRole("slider", { name: "資料の表示サイズ" }).press("End");
+      await deadlineSection.getByRole("button", { name: "マップを縮小" }).click();
+      await deadlineFrame.evaluate((frame) => {
+        window.scrollTo(0, 180);
+        frame.scrollTo(80, 48);
+      });
+    }
     await waitForDeadlineLayoutToSettle(submissionPage, "before-deadline");
     await assertIntegrationTimerHidden(submissionPage);
     assert.equal(await submissionLabel.innerText(), "編集中");
     assert.equal(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isEnabled(), true);
     const beforeDeadlineLayout = await readDeadlineLayout(submissionPage);
+    const readDeadlineView = async (phase: string) => {
+      const m = await readIntegrationCanvas(deadlineSection);
+      const view = await deadlineSection.evaluate((section) => ({
+        size: section.querySelector<HTMLInputElement>('input[type="range"]')!.value,
+        guidance: section.querySelector(":scope > .canvas-connection-area")!.getBoundingClientRect().top,
+        controls: section.querySelector(":scope > .concept-canvas-view-controls")!.getBoundingClientRect().top,
+        page: [scrollX, scrollY],
+      }));
+      const gap = m.frame.bottom - m.materials.bottom;
+      console.log(JSON.stringify({ check: "deadline-view", width, phase, gap, ...view,
+        top: m.frame.top, bottom: m.frame.bottom, height: m.frame.height, surface: m.logical, zoom: m.zoom, scroll: m.scroll }));
+      assert.ok(Math.abs(gap) <= 1, phase);
+      return { ...view, height: m.frame.height, surface: m.logical, zoom: m.zoom, scroll: m.scroll };
+    };
+    const editingView = await readDeadlineView("editing");
+    if (width === 1440) {
+      assert.equal(editingView.zoom, 0.9);
+      assert.ok(editingView.scroll.every((value) => value > 0));
+    }
+    await submissionPage.screenshot({ path: join(directory, `deadline-editing-${width}.png`) });
     deadlineExpired = true;
     await submissionPage.clock.fastForward(submissionDurationSeconds * 1000);
     await submissionPage.waitForFunction(
@@ -4085,6 +4122,7 @@ try {
       { timeout: 10000 },
     );
     assert.ok(submissionFlow.requestCount() >= 2);
+    assert.deepEqual(await readDeadlineView("zero"), editingView);
     if (width === 1366) await observeMapAccessDenial();
     assert.equal(await submissionLabel.innerText(), "提出状態を確認中", "access denial does not confirm submission");
     await assertIntegrationTimerHidden(submissionPage);
@@ -4106,6 +4144,8 @@ try {
       "zero countdown does not move the canvas",
     );
 
+    assert.deepEqual(await readDeadlineView("checking"), editingView);
+    await submissionPage.screenshot({ path: join(directory, `deadline-checking-${width}.png`) });
     allowAutoSubmission = true;
     // Advance the installed clock past the next Flow poll's throttle window.
     await submissionPage.clock.fastForward(2000);
@@ -4126,16 +4166,23 @@ try {
       await submissionPage.locator(".map-editor-save-status").innerText(),
       "提出済み",
     );
+    assert.deepEqual(await readDeadlineView("confirmed"), editingView);
+    assert.ok(await submissionPage.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled());
+    assert.equal(await deadlineFrame.locator(".concept-canvas.is-read-only").count(), 1);
     await waitForDeadlineLayoutToSettle(submissionPage, "server-confirmed-submitted");
     await assertDeadlineAreasStable(
       submissionPage,
       beforeDeadlineLayout,
       "changing to server-confirmed submitted status does not move the canvas",
     );
+    assert.deepEqual(await readDeadlineView("settled"), editingView);
+    await submissionPage.screenshot({ path: join(directory, `deadline-submitted-${width}.png`) });
     assert.ok(submissionFlow.requestCount() >= 3);
     if (width === 1440) {
       await observeMapAccessDenial();
       assert.equal(await submissionLabel.innerText(), "提出済み", "a late access denial does not discard Flow confirmation");
+      await assertDeadlineAreasStable(submissionPage, beforeDeadlineLayout, "late access denial");
+      assert.deepEqual(await readDeadlineView("late-access"), editingView);
     }
     await assertNoHorizontalOverflow(
       submissionPage,

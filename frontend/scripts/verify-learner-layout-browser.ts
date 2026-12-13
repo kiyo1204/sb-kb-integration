@@ -828,12 +828,18 @@ try {
           "学習活動", "the session section retains an accessible name",
         );
       }
-      if (screen === "integration" && width === 1366) {
+      if (screen === "integration" && width !== 390) {
+        if (width === 1440) await page.setViewportSize({ width, height: 900 });
         submittedIntegration = true;
         await page.reload();
         const section = page.locator(".has-integration-sources");
         await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
         await expect(section).not.toHaveClass(/align-integration-canvas/);
+        const direct = await readIntegrationCanvas(section);
+        assert.equal(direct.zoom, 1);
+        assert.deepEqual(direct.scroll, [0, 0]);
+        console.log(JSON.stringify({ check: "submitted-direct", width, ...direct }));
+        await page.screenshot({ path: join(directory, `submitted-direct-${width}.png`), fullPage: true });
       }
       await context.close();
       console.log(JSON.stringify({ screen, width, metrics }));
