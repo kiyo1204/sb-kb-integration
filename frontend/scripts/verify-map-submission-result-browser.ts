@@ -536,6 +536,9 @@ try {
           scenario === "foreign-session";
         const releaseHistory = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
+        const holdKitCheck = type === "KB" && scenario === "pending-rejected";
+        const releaseKitResult = Promise.withResolvers<void>();
+        const releaseKitSignature = Promise.withResolvers<void>();
         const checks: Record<string, unknown> = {};
         const pageErrors: string[] = [];
         page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -1564,10 +1567,15 @@ try {
               edits++;
               return json(route, { ...map().concepts[0], mapId });
             }
-            if (path.endsWith("/kit-graph-signature"))
+            if (path.endsWith("/kit-graph-signature")) {
+              if (holdKitCheck && feedbackAttempts === 1)
+                await releaseKitSignature.promise;
               return json(route, { mapSignature: signature() });
+            }
             if (path.endsWith("/kit-feedback")) {
               feedbackAttempts++;
+              if (holdKitCheck && feedbackAttempts === 1)
+                await releaseKitResult.promise;
               if (
                 scenario === "feedback-generation" &&
                 feedbackAttempts === 1
@@ -3011,19 +3019,86 @@ try {
               .waitFor();
             assert.equal(edits, 1);
           }
+          const handles = page.locator(".link-connector-handle");
+          const palette = page.locator(".kit-palette-part");
           const beforeSubmitLabel = label;
-          if (type === "KB")
-            await page
-              .getByRole("button", { name: "一時提出", exact: true })
-              .click();
+          if (type === "KB") {
+            const firstCheck = page.getByRole("button", {
+              name: "一時提出",
+              exact: true,
+            });
+            if (holdKitCheck) {
+              const result = page.getByRole("region", {
+                name: "Kit-Buildの判定結果",
+              });
+              const feedbackPath = "/api/maps/" + mapId + "/kit-feedback";
+              const signaturePath = "/api/maps/" + mapId + "/kit-graph-signature";
+              async function assertKitCheckLocked() {
+                await guidance
+                  .filter({ hasText: "一致状況を確認中です。" })
+                  .waitFor();
+                assert.ok(await preview.isDisabled());
+                assert.ok(await submit.isDisabled());
+                assert.equal(await result.count(), 0);
+                assert.equal(await handles.count(), 2);
+                assert.equal(
+                  await page.locator(".link-connector-handle:enabled").count(),
+                  0,
+                );
+                assert.equal(await palette.count(), 2);
+                assert.equal(
+                  await page
+                    .locator(
+                      ".kit-palette-part:enabled, .kit-palette-part[draggable=true]",
+                    )
+                    .count(),
+                  0,
+                );
+                assert.equal(submitAttempts, 0);
+              }
+              await Promise.all([
+                page.waitForRequest(
+                  (req) => new URL(req.url()).pathname === feedbackPath,
+                ),
+                firstCheck.click(),
+              ]);
+              await assertKitCheckLocked();
+
+              const signatureRequest = page.waitForRequest(
+                (req) => new URL(req.url()).pathname === signaturePath,
+              );
+              releaseKitResult.resolve();
+              await signatureRequest;
+              await assertKitCheckLocked();
+              await tryLockedTarget(page, node);
+              assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+              assert.deepEqual(mapWrites, []);
+
+              const signatureResponse = page.waitForResponse(
+                (res) => new URL(res.url()).pathname === signaturePath,
+              );
+              releaseKitSignature.resolve();
+              const verified = await signatureResponse;
+              assert.ok(verified.ok());
+              assert.deepEqual(await verified.json(), {
+                mapSignature: signature(),
+              });
+              await result.getByText("関係 1/1", { exact: true }).waitFor();
+              await guidance.filter({ hasText: "確認結果：一致" }).waitFor();
+              await page.locator(".concept-canvas:not(.is-read-only)").waitFor();
+              assert.ok(await submit.isEnabled());
+              assert.equal(feedbackAttempts, 1);
+              checks.kitCheckLockedUntilVerified = true;
+            } else {
+              await firstCheck.click();
+            }
+          }
           page.on("dialog", async (dialog) => {
             dialogs++;
             await dialog.accept();
           });
           const feedback = page.locator(".map-editor-submit-feedback");
           const status = page.locator(".integration-deadline-status");
-          const handles = page.locator(".link-connector-handle");
-          const palette = page.locator(".kit-palette-part");
           const merge = page.locator(".integration-concept-merge-form select");
           const tools = page.locator(".map-editor-tools button");
           const issues: string[] = [];
@@ -3848,6 +3923,8 @@ try {
             .screenshot({ path: join(output, scenarioKey + ".png") })
             .catch(() => undefined);
         } finally {
+          releaseKitResult.resolve();
+          releaseKitSignature.resolve();
           release.resolve();
           releaseHistory.resolve();
           await context.close();
