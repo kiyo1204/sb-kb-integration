@@ -2135,7 +2135,11 @@ learnerFlow: try {
   assert.ok(expectedKitLink && !expectedKitLink.used, "the original KB link part is available for integration");
   const relationPart = integrationCanvasSection.getByRole("list", { name: "リンクパレット" })
     .locator(".kit-palette-part.is-link").filter({ has: page.getByText(expectedKitLink.label, { exact: true }) });
-  assert.ok(await relationPart.isEnabled());
+  // The merged concepts render before the map/history refresh releases the editor lock.
+  await expect(page.locator(".map-editor-save-status")).toHaveText("保存済み");
+  await expect(addConcept).toBeEnabled();
+  await expect(relationPart.getByText("未使用", { exact: true })).toBeVisible();
+  await expect(relationPart).toBeEnabled();
   await relationPart.scrollIntoViewIfNeeded();
   const kitTransfer = await page.evaluateHandle(() => new DataTransfer());
   await relationPart.dispatchEvent("dragstart", { dataTransfer: kitTransfer });
