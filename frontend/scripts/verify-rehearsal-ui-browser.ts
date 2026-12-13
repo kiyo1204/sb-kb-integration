@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { chromium, type Locator, type Page, type Request, type Route } from "playwright";
 import { createServer } from "vite";
+import { expect } from "playwright/test";
 
 type Scenario =
   | "login"
@@ -788,6 +789,48 @@ async function dragSbLinkEnd(panel: Locator, handle: Locator, node: Locator, mob
   } finally {
     await page.mouse.up();
   }
+}
+
+// Delay frame callbacks scheduled by this click until after the next user action.
+async function clickWithDeferredFrames(button: Locator) {
+  const frames = await button.page().evaluateHandle(() => {
+    const request = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextId = -1;
+    document.addEventListener("click", () => {
+      window.requestAnimationFrame = (callback) => {
+        const id = nextId--;
+        queued.set(id, callback);
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => {
+        if (!queued.delete(id)) cancel(id);
+      };
+    }, { capture: true, once: true });
+    return {
+      restore() {
+        window.requestAnimationFrame = request;
+        window.cancelAnimationFrame = cancel;
+      },
+      async release() {
+        await new Promise<void>((resolve) => request((time) => {
+          for (const callback of queued.values()) callback(time);
+          queued.clear();
+          resolve();
+        }));
+      },
+    };
+  });
+  try {
+    await button.click();
+  } finally {
+    await frames.evaluate((control) => control.restore());
+  }
+  return async () => {
+    await frames.evaluate((control) => control.release());
+    await frames.dispose();
+  };
 }
 
 const directory = process.env.SBKB_BROWSER_SCREENSHOTS ?? join(tmpdir(), `sbkb-kb-practice-${Date.now()}-${process.pid}`);
@@ -1704,7 +1747,10 @@ try {
       await tutorialPage.getByRole("heading", { name: "活動の案内" }).waitFor();
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
       await tutorialPage.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
-      await tutorialPage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }).click();
+      const releaseFrames = await clickWithDeferredFrames(
+        tutorialPage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }),
+      );
+      await expect(activeTutorialPanel.getByRole("heading", { name: "Scratch-Buildの練習", exact: true })).toBeVisible();
       const resumedSbLink = activeTutorialPanel.locator(`.link-connector:not(.is-temporary):not(.is-reconnecting)[data-connector-id="${sbLinkId}"]`);
       await resumedSbLink.waitFor({ state: "visible" });
       assert.equal(await resumedSbLink.locator(".link-connector-label").innerText(), "合成リンク", "same-tab practice resume restores the saved link ID and label");
@@ -1713,8 +1759,23 @@ try {
       for (const id of [sourceId, targetId, addedId]) {
         assert.equal(await conceptById(id).locator("h3").innerText(), "合成B", "resume preserves each duplicate concept ID");
       }
-      await conceptById(sourceId).press("Enter");
+      const resumedSource = conceptById(sourceId);
+      await expect(resumedSource).toHaveCount(1);
+      await expect(resumedSource).toBeVisible();
+      await expect(resumedSource).toHaveAttribute("tabindex", "0");
+      assert.notEqual(sourceId, "practice-sb-seed-photosynthesis");
+      await resumedSource.focus();
+      await expect(resumedSource).toBeFocused();
+      const scrollBeforeFrames = await tutorialPage.evaluate(() => [window.scrollX, window.scrollY]);
+      await releaseFrames();
+      await expect(resumedSource).toBeFocused();
+      assert.deepEqual(await tutorialPage.evaluate(() => [window.scrollX, window.scrollY]), scrollBeforeFrames);
+      await tutorialPage.keyboard.press("Enter");
+      await expect(resumedSource).toHaveClass(/\bis-editing\b/);
+      await expect(sbDrawer.getByRole("heading", { name: "概念を編集", exact: true })).toBeVisible();
       const reopenedName = sbDrawer.getByLabel("概念名", { exact: true });
+      await expect(reopenedName).toBeEditable();
+      await expect(reopenedName).toHaveValue("合成B");
       await reopenedName.fill(" 合成B　");
       assert.equal(await sbDrawer.getByText(duplicateConceptWarning, { exact: true }).count(), 0, "unchanged name with whitespace stays quiet even with duplicates");
       await reopenedName.fill("片端確認");
@@ -1732,7 +1793,8 @@ try {
     if (!inlineP02) {
       await tutorialPage.getByRole("button", { name: "次へ：Kit-Buildの練習", exact: true }).click();
     }
-    await tutorialPage.getByRole("heading", { name: "Kit-Buildの練習" }).waitFor();
+    await expect(activeTutorialPanel.getByRole("heading", { name: "Kit-Buildの練習", exact: true })).toBeFocused();
+    await expect(tutorialPage.locator(".tutorial-practice-panel[hidden] :focus")).toHaveCount(0);
     await activeTutorialPanel.getByRole("region", { name: "パレット" }).getByRole("heading", { name: "パレット", exact: true }).waitFor();
     await activeTutorialPanel.getByRole("region", { name: "キットの一致確認" }).waitFor();
     assert.equal(
@@ -2390,7 +2452,7 @@ try {
       await tutorialPage.setViewportSize({ width, height });
     }
     await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).click();
-    await tutorialPage.getByRole("heading", { name: "統合マップの練習" }).waitFor();
+    await expect(activeTutorialPanel.getByRole("heading", { name: "統合マップの練習", exact: true })).toBeFocused();
     await assertPracticeWireframe(activeTutorialPanel, "統合マップ", "練習内で提出");
     await activeTutorialPanel.getByText("キット一覧から概念をマップにドラッグしてください。").waitFor();
     assert.equal(await activeTutorialPanel.getByRole("button", { name: /異なる名前の概念で練習する|必須練習へ戻る/ }).count(), 0);
@@ -2867,7 +2929,7 @@ try {
       await activeTutorialPanel.getByText("練習内で提出しました。").waitFor();
     }
     await tutorialPage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }).click();
-    await tutorialPage.getByRole("heading", { name: "Scratch-Buildの練習" }).waitFor();
+    await expect(activeTutorialPanel.getByRole("heading", { name: "Scratch-Buildの練習", exact: true })).toBeFocused();
     assert.equal(
       await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(),
       "6 / 6 件達成",
@@ -4534,6 +4596,8 @@ try {
   await mobilePage.getByRole("heading", { name: "操作の練習" }).waitFor();
   const mobileSbPanel = mobilePage.locator(".tutorial-practice-panel:not([hidden])");
   await assertPracticeWireframe(mobileSbPanel, "Scratch-Build");
+  await mobilePage.getByRole("button", { name: "Scratch-Buildの練習", exact: true }).click();
+  await expect(mobileSbPanel.getByRole("heading", { name: "Scratch-Buildの練習", exact: true })).toBeFocused();
   await assertNoHorizontalOverflow(mobilePage, "mobile practice", 390);
   await mobileSbPanel.locator(".concept-seed-tag").waitFor();
   await mobilePage.screenshot({ path: join(directory, "sb-seed-390.png"), fullPage: true });
