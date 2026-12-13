@@ -299,12 +299,9 @@ try {
           });
           throw error;
         }
-        await page
-          .getByRole("status", { name: "保存済み" })
-          .waitFor()
-          .catch(async () => {
-            await page.getByText("保存済み", { exact: true }).waitFor();
-          });
+        const saveStatus = page.locator(".map-editor-save-status");
+        await saveStatus.filter({ hasText: /^保存済み$/ }).waitFor();
+        await expect(saveStatus).toHaveAttribute("role", "status");
         assert.equal(
           await page.locator(".map-editor-operation-hint").count(),
           screen === "prior" || screen === "kb" ? 0 : 1,
