@@ -7866,7 +7866,7 @@ export function IntegrationConceptMergeForm({
   onCancel,
   onMerge,
   onSelectionChange,
-  localPractice = false,
+  practice,
 }: {
   concepts: Concept[];
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
@@ -7874,7 +7874,10 @@ export function IntegrationConceptMergeForm({
   onCancel: () => Promise<void>;
   onMerge: (conceptIds: [string, string], label: string) => Promise<void>;
   onSelectionChange?: (conceptIds: [string, string]) => void;
-  localPractice?: boolean;
+  practice?: {
+    optionLabels: ReadonlyMap<string, string>;
+    validate: (ids: [string, string], label: string) => string | null;
+  };
 }) {
   const [firstConceptId, setFirstConceptId] = useState("");
   const [secondConceptId, setSecondConceptId] = useState("");
@@ -7890,7 +7893,11 @@ export function IntegrationConceptMergeForm({
   const secondConcept = concepts.find(
     (concept) => concept.id === secondConceptId,
   );
+  const practiceIssue = firstConcept && secondConcept
+    ? practice?.validate([firstConcept.id, secondConcept.id], label)
+    : null;
   const canMerge =
+    !practiceIssue &&
     concepts.length >= 2 &&
     firstConcept !== undefined &&
     secondConcept !== undefined &&
@@ -7934,7 +7941,7 @@ export function IntegrationConceptMergeForm({
       displayLabelsByConceptId?.get(secondConcept.id) ?? secondConcept.label;
     const confirmed = window.confirm(
       `「${firstDisplayLabel}」と「${secondDisplayLabel}」をマージし、「${finalLabel}」として表示します。
-元の概念はマージ済み状態で保持されます。確定しますか？`,
+${practice ? "練習では、マージ後に元の2つの概念へ戻すことはできません。マージしますか？" : "元の概念はマージ済み状態で保持されます。確定しますか？"}`,
     );
     if (!confirmed) {
       void onCancel();
@@ -7967,7 +7974,9 @@ export function IntegrationConceptMergeForm({
       <div className="integration-concept-merge-heading">
         <h3>概念をマージ</h3>
         <p>
-          2つの概念を選択し、新しい概念として統合します。候補の自動選択は行いません。
+          {practice
+            ? "同じ名前でも、異なる名前でもマージできます。2つの概念が同じ内容を表していると思ったら、統合後の名前を決めてください。"
+            : "2つの概念を選択し、新しい概念として統合します。候補の自動選択は行いません。"}
         </p>
       </div>
       {concepts.length < 2 ? (
@@ -7994,7 +8003,7 @@ export function IntegrationConceptMergeForm({
                   value={concept.id}
                   disabled={concept.id === secondConceptId}
                 >
-                  {displayLabelsByConceptId?.get(concept.id) ?? concept.label}
+                  {practice?.optionLabels.get(concept.id) ?? displayLabelsByConceptId?.get(concept.id) ?? concept.label}
                 </option>
               ))}
             </select>
@@ -8014,7 +8023,7 @@ export function IntegrationConceptMergeForm({
                   value={concept.id}
                   disabled={concept.id === firstConceptId}
                 >
-                  {displayLabelsByConceptId?.get(concept.id) ?? concept.label}
+                  {practice?.optionLabels.get(concept.id) ?? displayLabelsByConceptId?.get(concept.id) ?? concept.label}
                 </option>
               ))}
             </select>
@@ -8033,14 +8042,17 @@ export function IntegrationConceptMergeForm({
               required
             />
           </label>
-          {firstConcept && secondConcept && (
+          {firstConcept && secondConcept && (practice ? (
+            <p className="integration-concept-merge-summary" role="status">
+              {practiceIssue ?? "統合後の名前は自由に変更できます。"}
+            </p>
+          ) : (
             <p className="integration-concept-merge-summary">
               「{displayLabelsByConceptId?.get(firstConcept.id) ?? firstConcept.label}」と「{displayLabelsByConceptId?.get(secondConcept.id) ?? secondConcept.label}
               」から新しい概念を作成します。
-              元の概念と由来情報は
-              {localPractice ? "練習画面内だけに保持されます。" : "DBに保持されます。"}
+              元の概念と由来情報はDBに保持されます。
             </p>
-          )}
+          ))}
           <button type="submit" disabled={saving || disabled || !canMerge}>
             {saving ? "マージ中…" : "マージ"}
           </button>
