@@ -1,6 +1,7 @@
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
+import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, readIntegrationCanvas } from "./integration-canvas-check";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -73,6 +74,7 @@ try {
       );
       const page = await context.newPage();
       await page.addInitScript("globalThis.__name = (fn) => fn;");
+      let submittedIntegration = false;
       let importedKitConceptId: string | null = null;
       await page.route("**/api/**", async (route) => {
         const { pathname } = new URL(route.request().url());
@@ -137,7 +139,7 @@ try {
               groupActivitySeconds: 900,
             },
             serverNow: now,
-            currentMapSubmitted: false,
+            currentMapSubmitted: submittedIntegration,
             currentIntegrationMapExists: screen === "integration",
             currentMapAutoSubmittedAt: null,
             stages,
@@ -165,10 +167,10 @@ try {
           body = {
             id,
             type: mapType,
-            status: "DRAFT",
+            status: submittedIntegration ? "SUBMITTED" : "DRAFT",
             title: null,
             createdAt: now,
-            submittedAt: null,
+            submittedAt: submittedIntegration ? now : null,
             basedOnMapId: null,
             kitDefinitionId:
               mapType === "PRIOR"
@@ -221,6 +223,15 @@ try {
                   }))
                 : [],
             availableKitDefinitions: [],
+          };
+        } else if (pathname.endsWith("/integration-prior-reference") || pathname.endsWith("/integration-kb-reference")) {
+          const type = pathname.endsWith("/integration-prior-reference") ? "PRIOR" : "KB";
+          const mapId = type === "PRIOR" ? mapIds.prior : mapIds.kb;
+          body = {
+            mapType: type,
+            mapId,
+            concepts: [{ id: mapId + "-concept-reference", mapId, label: "参照用の合成概念", positionX: 170, positionY: 150, mergedIntoConceptId: null }],
+            links: [],
           };
         } else if (pathname.endsWith("/undo-redo")) {
           const id = pathname.split("/")[3];
@@ -276,7 +287,7 @@ try {
       if (screen !== "lesson") {
         try {
           await page
-            .locator(".concept-canvas-viewport")
+            .locator(screen === "integration" ? ".has-integration-sources > .concept-canvas-viewport" : ".concept-canvas-viewport")
             .waitFor({ timeout: 5000 });
         } catch (error) {
           console.error(
@@ -340,12 +351,88 @@ try {
           assert.ok(expanded && remaining && expanded.width > materialBounds.width);
           assert.ok(expanded.x + expanded.width <= remaining.x);
           assert.ok(remaining.width > 0);
+          const section = page.locator(".has-integration-sources");
+          await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+          await checkIntegrationCanvas(section, "main-reference-max", directory);
+          await size.press("Home");
+          await checkIntegrationCanvas(section, "main-reference-min");
+          await size.press("ArrowRight");
+          await size.press("ArrowRight");
+          await checkIntegrationCanvas(section, "main-reference-standard", directory);
+          if (width === 1366) {
+            await checkIntegrationCanvasBoundaries(page, section, "main-boundary");
+            const zoom = section.getByRole("button", { name: "マップを縮小", exact: true });
+            await zoom.click();
+            await zoom.click();
+            await canvas.evaluate((element) => { element.scrollLeft = 160; });
+            const beforeLock = await checkIntegrationCanvas(section, "main-before-offline");
+            assert.ok(beforeLock.scroll[0] > 0, "offline check starts with the editor scrolled");
+            await context.setOffline(true);
+            try {
+              await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
+              const locked = await checkIntegrationCanvas(section, "main-offline");
+              assert.equal(locked.zoom, beforeLock.zoom);
+              assert.deepEqual(locked.logical, beforeLock.logical);
+              assert.deepEqual(locked.scroll, beforeLock.scroll);
+              assert.ok(Math.abs(locked.frame.height - beforeLock.frame.height) <= 1);
+              assert.ok(Math.abs((locked.frame.y - locked.materials.y) -
+                (beforeLock.frame.y - beforeLock.materials.y)) <= 1);
+              assert.ok(await page.getByRole("button", { name: "参照マップ", exact: true }).isDisabled());
+            } finally {
+              await context.setOffline(false);
+            }
+            await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+            await section.locator(":scope > .concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
+            await checkIntegrationCanvas(section, "main-fit");
+            await section.getByRole("button", { name: "マップを拡大", exact: true }).click();
+            await checkIntegrationCanvas(section, "main-zoom-in");
+            await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
+            const drawer = page.getByRole("complementary", { name: "マップ編集" });
+            await drawer.waitFor();
+            await checkIntegrationCanvasBoundaries(page, section, "main-drawer-boundary", [760, 761]);
+            await drawer.getByRole("button", { name: "キャンセル", exact: true }).click();
+            await drawer.waitFor({ state: "hidden" });
+
+            const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
+            let finishSubmit!: () => void;
+            const responseGate = new Promise<void>((resolve) => { finishSubmit = resolve; });
+            await page.route(submitPath, async (route) => {
+              await responseGate;
+              await route.fulfill({ status: 503, json: { error: "TEST_ONLY_SUBMIT_FAILURE" } });
+            });
+            const submit = page.getByRole("button", { name: "最終提出", exact: true });
+            await submit.scrollIntoViewIfNeeded();
+            const beforeSubmit = await checkIntegrationCanvas(section, "main-before-submit");
+            page.once("dialog", (dialog) => dialog.accept());
+            try {
+              await Promise.all([page.waitForRequest(submitPath), submit.click()]);
+              await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
+              const pending = await checkIntegrationCanvas(section, "main-submit-pending");
+              assert.deepEqual(pending.logical, beforeSubmit.logical);
+              assert.deepEqual(pending.scroll, beforeSubmit.scroll);
+              assert.equal(pending.zoom, beforeSubmit.zoom);
+              assert.ok(Math.abs(pending.frame.height - beforeSubmit.frame.height) <= 1);
+            } finally {
+              finishSubmit();
+            }
+            await page.getByText("統合マップを提出できませんでした。時間をおいて再度お試しください。", { exact: true }).waitFor();
+            await section.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)").waitFor();
+            await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+            const recovered = await checkIntegrationCanvas(section, "main-submit-failed-recovered");
+            assert.deepEqual(recovered.logical, beforeSubmit.logical);
+            assert.deepEqual(recovered.scroll, beforeSubmit.scroll);
+            assert.equal(recovered.zoom, beforeSubmit.zoom);
+            assert.ok(Math.abs(recovered.frame.height - beforeSubmit.frame.height) <= 1);
+          }
           await size.press("Home");
         }
         const kit = tabs.getByRole("button", { name: "キット一覧", exact: true });
         await kit.focus();
         await kit.press("Space");
         assert.equal(await kit.getAttribute("aria-pressed"), "true");
+        const section = page.locator(".has-integration-sources");
+        await checkIntegrationCanvas(section, "main-kit", directory);
+        assert.equal((await readIntegrationCanvas(section)).windowWidth, width);
         if (width === 390) {
           await materials.getByRole("button", { name: "資料を閉じる" }).click();
           assert.equal(await tabs.isVisible(), false);
@@ -743,6 +830,19 @@ try {
           await page.locator(".session-card").getAttribute("aria-label"),
           "学習活動", "the session section retains an accessible name",
         );
+      }
+      if (screen === "integration" && width !== 390) {
+        if (width === 1440) await page.setViewportSize({ width, height: 900 });
+        submittedIntegration = true;
+        await page.reload();
+        const section = page.locator(".has-integration-sources");
+        await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
+        await expect(section).not.toHaveClass(/align-integration-canvas/);
+        const direct = await readIntegrationCanvas(section);
+        assert.equal(direct.zoom, 1);
+        assert.deepEqual(direct.scroll, [0, 0]);
+        console.log(JSON.stringify({ check: "submitted-direct", width, ...direct }));
+        await page.screenshot({ path: join(directory, `submitted-direct-${width}.png`), fullPage: true });
       }
       await context.close();
       console.log(JSON.stringify({ screen, width, metrics }));

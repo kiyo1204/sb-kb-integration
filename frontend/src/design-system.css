@@ -2058,6 +2058,54 @@ span.kit-practice-feedback.is-mismatch::before {
   background: var(--surface);
 }
 
+@media (width > 720px) {
+  .concept-canvas-section.has-integration-sources.align-integration-canvas {
+    grid-template-rows: auto auto 1fr;
+    row-gap: 0;
+  }
+
+  .concept-canvas-section.has-integration-sources.align-integration-canvas[data-editor-locked="true"] {
+    grid-template-rows: var(--integration-unlocked-guidance-height, auto) auto 1fr;
+    height: var(--integration-unlocked-height, auto);
+    min-height: var(--integration-unlocked-height, 0px);
+    max-height: var(--integration-unlocked-height, none);
+  }
+
+  /* The nested reference fit must not resize its own viewport. */
+  .has-integration-deadline .align-integration-canvas .map-study-preview .concept-canvas-viewport {
+    flex: 0 0 auto;
+  }
+
+  .align-integration-canvas[data-editor-locked="true"] > .integration-materials {
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .align-integration-canvas[data-editor-locked="true"] > .canvas-connection-area {
+    overflow: clip;
+  }
+
+  .has-integration-sources.align-integration-canvas > .integration-materials {
+    align-self: stretch;
+  }
+
+  .align-integration-canvas > .canvas-connection-area {
+    grid-row: 1;
+  }
+
+  .align-integration-canvas > .concept-canvas-view-controls {
+    grid-row: 2;
+  }
+
+  .concept-canvas-section.has-integration-sources.align-integration-canvas > .concept-canvas-viewport {
+    grid-row: 3;
+    contain: size;
+    height: auto;
+    min-height: clamp(280px, 100vh - 300px, 399px);
+    max-height: none;
+  }
+}
+
 .integration-materials-heading,
 .integration-source-tabs {
   display: flex;

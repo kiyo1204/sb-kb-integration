@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
+import { checkIntegrationCanvas, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { createServer } from "vite";
@@ -1888,7 +1889,10 @@ learnerFlow: try {
   }
   await assertReferenceMapFits(sbReference, "production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
+  const integrationLayout = page.locator(".has-integration-sources");
+  await checkIntegrationCanvas(integrationLayout, "real-reference-standard");
   await materialsSize.press("End");
+  await checkIntegrationCanvas(integrationLayout, "real-reference-max");
   for (const [reference, label] of [[sbReference, "Scratch-Build"], [kbReference, "Kit-Build"]] as const) {
     const controls = reference.locator(".map-study-controls");
     await controls.getByRole("button", { name: "全体表示", exact: true }).click();
@@ -1987,15 +1991,34 @@ learnerFlow: try {
     }
   };
   const importPath = `/api/maps/${integrationMapId}/kit-concepts/${kitConcept.kitConceptItemId}/import`;
-  const placeKitConcept = async () => {
+  const edgePlacements = new Map<string, [number, number]>();
+  const placeKitConcept = async (atEdge = false) => {
     assert.ok(await conceptPart.isEnabled());
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === importPath && r.request().method() === "POST");
-    await paletteDrop(true);
+    let point: { x: number; y: number } | undefined;
+    if (atEdge) {
+      const before = await readIntegrationCanvas(integrationLayout);
+      const smaller = integrationLayout.getByRole("button", { name: "マップを縮小" });
+      for (let i = 0; i < 5; i++) await smaller.click();
+      const layout = await checkIntegrationCanvas(integrationLayout, "real-kit-50");
+      assert.equal(layout.zoom, 0.5);
+      point = await dropNearIntegrationEdge(page, conceptPart, before.logical[1]);
+    } else {
+      await paletteDrop(true);
+    }
     const result = await response;
     assert.equal(result.status(), 201);
-    const placed = await result.json() as { id: string; kitConceptItemId: string };
+    const placed = await result.json() as { id: string; kitConceptItemId: string; positionX: number; positionY: number };
+    if (point) {
+      assert.deepEqual([placed.positionX, placed.positionY], [point.x - 95, point.y - 44]);
+      edgePlacements.set(placed.id, [placed.positionX, placed.positionY]);
+    }
     assert.equal(placed.kitConceptItemId, kitConcept.kitConceptItemId);
     await conceptNode(placed.id).waitFor();
+    if (atEdge) {
+      const larger = integrationLayout.getByRole("button", { name: "マップを拡大" });
+      for (let i = 0; i < 5; i++) await larger.click();
+    }
     return placed.id;
   };
   const assertKitConceptUsed = async (phase: string) => {
@@ -2032,7 +2055,7 @@ learnerFlow: try {
     await conceptNode(conceptId).waitFor({ state: "detached" });
     return concept.id;
   };
-  const initialKitPlacement = await placeKitConcept();
+  const initialKitPlacement = await placeKitConcept(true);
   await assertKitConceptUsed("placement");
   const mergeToRelease = await mergeKitConcept(initialKitPlacement);
   await assertKitConceptUsed("merge");
@@ -2046,7 +2069,7 @@ learnerFlow: try {
       type: string;
       status: string;
       sessionProtocolKey: string;
-      concepts: { id: string; isMergeResult: boolean; isSeed: boolean }[];
+      concepts: { id: string; isMergeResult: boolean; isSeed: boolean; positionX: number; positionY: number }[];
     };
   };
   const [mergedMap] = await Promise.all([readIntegrationMap(), page.reload()]);
@@ -2112,6 +2135,10 @@ learnerFlow: try {
   const restoredIds = releasedMap.concepts.map((concept) => concept.id)
     .filter((id) => originalConceptIds.includes(id)).sort();
   assert.deepEqual(restoredIds, originalConceptIds, "the saved map restores both original concept IDs");
+  const restoredKitConcept = releasedMap.concepts.find((concept) => concept.id === initialKitPlacement);
+  assert.ok(restoredKitConcept);
+  assert.deepEqual([restoredKitConcept.positionX, restoredKitConcept.positionY],
+    edgePlacements.get(initialKitPlacement), "reloading and releasing the merge preserves the saved edge placement");
   await conceptNode(sbConcept.id).waitFor();
   await conceptNode(initialKitPlacement).waitFor();
   console.log(JSON.stringify({ check: "integration-merge-release", mergeId: mergeToRelease,
