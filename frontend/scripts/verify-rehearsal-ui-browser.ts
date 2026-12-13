@@ -1753,10 +1753,14 @@ try {
     assert.equal(await activeTutorialPanel.locator(".kit-palette-part.is-link:not(:disabled)").count(), 2, "both Kit links are available in the palette");
     const kbPalette = activeTutorialPanel.locator(".is-kb-palette");
     assert.equal(await kbPalette.getByText("未使用", { exact: true }).first().isVisible(), false);
+    const kbCounts = kbPalette.locator(".kit-group-count");
+    assert.deepEqual(await kbCounts.allTextContents(), ["3", "2"]);
+    assert.equal(await kbPalette.locator('[data-part-state="未使用"]').count(), 5);
     const kbSearch = kbPalette.getByRole("searchbox");
     const kbConceptParts = kbPalette.getByRole("list", { name: "概念パレット" });
     const kbLinkParts = kbPalette.getByRole("list", { name: "リンクパレット" });
     await kbSearch.fill("必要とする");
+    assert.deepEqual(await kbCounts.allTextContents(), ["0/3", "1/2"]);
     assert.equal(await kbConceptParts.getByRole("button").count(), 0);
     assert.equal(await kbLinkParts.getByRole("button", { name: /必要とする/ }).count(), 1);
     await kbSearch.clear();
@@ -1780,6 +1784,10 @@ try {
         response.request().method() === "POST",
     );
 
+    const practicePartSizes = () => kbPalette.locator(".kit-palette-part").evaluateAll((parts) =>
+      parts.map((part) => [part.clientWidth, part.clientHeight]),
+    );
+    const availablePartSizes = await practicePartSizes();
     await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "植物", { x: 160, y: 150 });
     await dispatchSyntheticKitPartDrop(tutorialPage, "concept", "光合成", { x: 430, y: 250 });
     const probeWidths = width === 1366 ? [1366, 390] : [1440];
@@ -1803,6 +1811,8 @@ try {
     await dispatchSyntheticKitPartDrop(tutorialPage, "link", "行う", { x: 290, y: 205 });
     const performTemporaryLink = activeTutorialPanel.locator(".link-connector.is-temporary");
     await performTemporaryLink.waitFor({ state: "visible" });
+    await performLinkPart.getByText("接続中", { exact: true }).waitFor();
+    assert.deepEqual(await practicePartSizes(), availablePartSizes, "used and connecting parts retain their size");
     await performTemporaryLink.locator(".is-target").dragTo(activeTutorialPanel.locator(".concept-node").nth(1));
     const kitFeedback = activeTutorialPanel.getByRole("region", { name: "キットのフィードバック" });
     async function assertFeedbackWithoutAnswers(count: string) {
@@ -2636,6 +2646,8 @@ try {
     const relationDrop = await dropNearIntegrationEdge(tutorialPage, importedLinkPart);
     const integrationConnector = integrationCanvas.locator(".link-connector.is-temporary");
     await importedLinkPart.getByText("接続中", { exact: true }).waitFor();
+    assert.equal(await importedLinkPart.getAttribute("data-part-state"), "接続中");
+    assert.equal(await importedLinkPart.getAttribute("draggable"), "true");
     assert.equal(await integrationConnector.count(), 1);
     assert.deepEqual(await readKitLinkPosition(integrationConnector), [relationDrop.x, relationDrop.y]);
     const connectingFits = await importedLinkPart.evaluate((part) =>
@@ -2647,6 +2659,7 @@ try {
     await integrationConnector.waitFor({ state: "detached" });
     assert.ok(await importedLinkPart.isDisabled(), "an imported relation is no longer available");
     await importedLinkPart.getByText("使用済み", { exact: true }).waitFor();
+    assert.equal(await importedLinkPart.getAttribute("data-part-state"), "使用済み");
     for (let i = 0; i < 5; i++) await largerMap.click();
     await tutorialPage.setViewportSize(integrationSize);
     await tutorialPage.setViewportSize({ width: 390, height: 844 });

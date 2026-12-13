@@ -4267,6 +4267,7 @@ function MapEditorShell({
             concepts={map.concepts}
             displayLabelsByConceptId={conceptDisplayLabelsById}
             links={map.links}
+            learnerPalette={experimentLayout && isLearner}
             kitDefinitionName={map.kitDefinitionName}
             kitConcepts={map.kitConcepts}
             kitLinks={map.kitLinks}
@@ -4739,6 +4740,32 @@ function MapPageFrame({
   );
 }
 
+function KitPaletteHeading({ kind, total, visible, searching }: {
+  kind: "concept" | "link";
+  total: number;
+  visible: number;
+  searching: boolean;
+}) {
+  const concept = kind === "concept";
+  const name = concept ? "概念パレット" : "リンクパレット";
+  const count = searching ? `全${total}件中${visible}件を表示` : `全${total}件`;
+  return (
+    <h3 className="kit-group-title" aria-label={`${name}、${count}`}>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6">
+        {concept ? <rect x="2" y="2" width="14" height="14" rx="3" /> : (
+          <>
+            <circle cx="4" cy="12" r="2.5" />
+            <circle cx="14" cy="6" r="2.5" />
+            <path d="M6 11l6-4" />
+          </>
+        )}
+      </svg>
+      {concept ? "概念" : "関係語"}
+      <span className="kit-group-count">{searching ? `${visible}/${total}` : total}</span>
+    </h3>
+  );
+}
+
 export function ConceptCanvas({
   mapId,
   mapType,
@@ -4751,6 +4778,7 @@ export function ConceptCanvas({
   kitFeedback,
   kitMismatchLabel = "不一致",
   kitDefinitionName,
+  learnerPalette = false,
   kitConcepts,
   kitLinks,
   integrationKbReference,
@@ -4804,6 +4832,7 @@ export function ConceptCanvas({
   kitFeedback?: React.ReactNode;
   kitMismatchLabel?: string;
   kitDefinitionName: string | null;
+  learnerPalette?: boolean;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
   integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
@@ -6629,7 +6658,7 @@ export function ConceptCanvas({
             </section>
           )}
           {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
-            <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}`} aria-label={mapType === "INTEGRATION" ? "キット一覧" : "パレット"}>
+            <section className={`kit-palette${mapType === "KB" ? " is-kb-palette" : ""}${learnerPalette ? " learner-kit-palette" : ""}`} aria-label={mapType === "INTEGRATION" ? "キット一覧" : "パレット"}>
               <div className="kit-palette-heading">
                 <div>
                   <h2>{mapType === "INTEGRATION" ? "キット一覧" : "パレット"}</h2>
@@ -6648,11 +6677,13 @@ export function ConceptCanvas({
               </label>
               <div className="kit-palette-groups">
                 <div className="kit-palette-concepts">
-                  <h3>
-                    概念パレット ({visibleKitConcepts.length}/{kitConcepts.length})
-                  </h3>
+                  {learnerPalette ? (
+                    <KitPaletteHeading kind="concept" total={kitConcepts.length} visible={visibleKitConcepts.length}
+                      searching={Boolean(normalizedKitPartQuery)} />
+                  ) : <h3>概念パレット ({visibleKitConcepts.length}/{kitConcepts.length})</h3>}
                   <ul className="kit-palette-list" aria-label="概念パレット">
                     {visibleKitConcepts.map((item) => {
+                      const status = kitConceptSavingId === item.kitConceptItemId ? "配置中" : item.imported ? "使用済み" : "未使用";
                       const part: KitPalettePart = {
                         kind: "concept",
                         itemId: item.kitConceptItemId,
@@ -6663,6 +6694,7 @@ export function ConceptCanvas({
                           <button
                             type="button"
                             className="kit-palette-part is-concept"
+                            data-part-state={learnerPalette ? status : undefined}
                             draggable={!readOnly && !item.imported}
                             disabled={
                               readOnly ||
@@ -6682,12 +6714,8 @@ export function ConceptCanvas({
                             onPointerUp={finishTouchPaletteDrag}
                           >
                             <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
-                            <small className={!item.imported && kitConceptSavingId !== item.kitConceptItemId ? "kit-palette-part-available" : undefined}>
-                              {kitConceptSavingId === item.kitConceptItemId
-                                ? "配置中"
-                                : item.imported
-                                  ? "使用済み"
-                                  : "未使用"}
+                            <small className={status === "未使用" ? "kit-palette-part-available" : undefined}>
+                              {status}
                             </small>
                           </button>
                         </li>
@@ -6701,15 +6729,17 @@ export function ConceptCanvas({
                   </ul>
                 </div>
                 <div className="kit-palette-links">
-                  <h3>
-                    リンクパレット ({visibleKitLinks.length}/{kitLinks.length})
-                  </h3>
+                  {learnerPalette ? (
+                    <KitPaletteHeading kind="link" total={kitLinks.length} visible={visibleKitLinks.length}
+                      searching={Boolean(normalizedKitPartQuery)} />
+                  ) : <h3>リンクパレット ({visibleKitLinks.length}/{kitLinks.length})</h3>}
                   <ul className="kit-palette-list" aria-label="リンクパレット">
                     {visibleKitLinks.map((item) => {
                       const temporary = temporaryConnectors.some(
                         (connector) =>
                           connector.kitLinkItemId === item.kitLinkItemId,
                       );
+                      const status = item.used ? "使用済み" : temporary ? "接続中" : "未使用";
                       const part: KitPalettePart = {
                         kind: "link",
                         itemId: item.kitLinkItemId,
@@ -6720,6 +6750,7 @@ export function ConceptCanvas({
                           <button
                             type="button"
                             className="kit-palette-part is-link"
+                            data-part-state={learnerPalette ? status : undefined}
                             draggable={!readOnly && !item.used}
                             disabled={readOnly || item.used}
                             onDragStart={(event) => {
@@ -6735,12 +6766,8 @@ export function ConceptCanvas({
                             onPointerUp={finishTouchPaletteDrag}
                           >
                             <span title={mapType === "KB" ? item.label : undefined}>{item.label}</span>
-                            <small className={!item.used && !temporary ? "kit-palette-part-available" : undefined}>
-                              {item.used
-                                ? "使用済み"
-                                : temporary
-                                  ? "接続中"
-                                  : "未使用"}
+                            <small className={status === "未使用" ? "kit-palette-part-available" : undefined}>
+                              {status}
                             </small>
                           </button>
                         </li>
