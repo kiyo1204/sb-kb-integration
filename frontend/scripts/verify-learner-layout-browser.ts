@@ -620,7 +620,10 @@ try {
               assert.ok(label.wraps && label.fits, "the entire long label is visible without a tooltip");
             }
             const search = page.getByRole("searchbox", { name: screen === "kb" ? "パレットを検索" : "キット一覧を検索" });
+            const counts = palette.locator(".kit-group-count");
+            assert.deepEqual(await counts.allTextContents(), ["9", "9"]);
             await search.fill("合成部品9");
+            assert.deepEqual(await counts.allTextContents(), ["1/9", "0/9"]);
             assert.equal(await palette.locator(".kit-palette-part.is-concept").count(), 1);
             assert.equal(await palette.locator(".kit-palette-part.is-link").count(), 0);
             await search.clear();

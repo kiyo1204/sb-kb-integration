@@ -372,6 +372,7 @@ export default function IntegrationPractice({
               concepts={concepts}
               displayLabelsByConceptId={displayLabelsByConceptId}
               links={links}
+              learnerPalette
               kitDefinitionName="練習用キット：光合成"
               integrationKbReference={{ priorSnapshot: sbProgress.concepts.length ? {
                 mapId: "tutorial-scratch-build",

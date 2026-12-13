@@ -983,6 +983,7 @@ function KitPracticeCanvas({
               showZoomControls
               concepts={concepts}
               links={links}
+              learnerPalette
               kitDefinitionName="練習用キット：光合成"
               kitConcepts={photosynthesisKitConcepts.map((item) => ({
                 ...item,
