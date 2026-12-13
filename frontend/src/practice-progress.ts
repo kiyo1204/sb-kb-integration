@@ -116,8 +116,23 @@ const stepKeys = new Set<PracticeStep>(["PRIOR", "KB", "INTEGRATION"]);
 const conceptItems = new Map<string, string>(photosynthesisKitConcepts.map((item) => [item.kitConceptItemId, item.label]));
 const linkItems = new Map<string, string>(photosynthesisKitLinks.map((item) => [item.kitLinkItemId, item.label]));
 
+export const practiceSbSeedId = "practice-sb-seed-photosynthesis";
+
 export function createInitialSbPracticeProgress(): SbPracticeProgress {
-  return { taskSetVersion: 3, concepts: [], links: [], completedTasks: [], linkCreation: null };
+  return {
+    taskSetVersion: 3,
+    concepts: [{
+      id: practiceSbSeedId,
+      label: "光合成",
+      positionX: 80,
+      positionY: 210,
+      createdAt: "",
+      updatedAt: "",
+    }],
+    links: [],
+    completedTasks: [],
+    linkCreation: null,
+  };
 }
 
 export function createInitialKitPracticeProgress(): KitPracticeProgress {
