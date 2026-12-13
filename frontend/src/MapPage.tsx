@@ -4222,6 +4222,7 @@ function MapEditorShell({
             mapId={map.id}
             mapType={map.type}
             fitRef={canvasFitRef}
+            alignIntegrationCanvas={isLearner && map.type === "INTEGRATION" && map.status === "DRAFT"}
             integrationKbReference={isLearner && map.type === "INTEGRATION" &&
               map.sessionId && map.sessionStageId
               ? { sessionId: map.sessionId, available: !readOnly && !deadlineReached }
@@ -4723,6 +4724,7 @@ export function ConceptCanvas({
   kitConcepts,
   kitLinks,
   integrationKbReference,
+  alignIntegrationCanvas = false,
   readOnly,
   snapshotZoom,
   showZoomControls = false,
@@ -4774,6 +4776,7 @@ export function ConceptCanvas({
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
   integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
+  alignIntegrationCanvas?: boolean;
   readOnly: boolean;
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
@@ -4846,6 +4849,7 @@ export function ConceptCanvas({
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
+  const alignIntegration = alignIntegrationCanvas && mapType === "INTEGRATION" && Boolean(integrationKbReference);
   const conceptDisplayLabelsById = displayLabelsByConceptId ??
     (mapType === "INTEGRATION"
       ? buildDuplicateConceptDisplayLabels(concepts)
@@ -4964,6 +4968,7 @@ export function ConceptCanvas({
     endpoint: "source" | "target";
     hoveredConceptId?: string | null;
   } | null>(null);
+  const canvasSectionRef = useRef<HTMLElement>(null);
   const canvasViewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [canvasZoom,setCanvasZoom]=useState(1);
@@ -5128,6 +5133,27 @@ export function ConceptCanvas({
     return () => observer.disconnect();
   }, [links, kitTemporaryConnectors, mapTemporaryConnectorState, linkCreation, reconnectionDraft]);
 
+  useEffect(() => {
+    const section = canvasSectionRef.current;
+    if (!alignIntegration || !section) return;
+
+    // While locked, the reference maps may be replaced by a shorter kit list.
+    // Keep the last unlocked layout without changing which contents are available.
+    const desktop = window.matchMedia("(width > 720px)");
+    const viewport = canvasViewportRef.current;
+    const controls = section.querySelector(":scope > .concept-canvas-view-controls");
+    const observer = new ResizeObserver(() => {
+      if (!desktop.matches || section.dataset.editorLocked === "true") return;
+      const frame = section.getBoundingClientRect();
+      const guidanceHeight = controls ? controls.getBoundingClientRect().top - frame.top : 0;
+      section.style.setProperty("--integration-unlocked-height", frame.height + "px");
+      section.style.setProperty("--integration-unlocked-guidance-height", guidanceHeight + "px");
+    });
+    observer.observe(section, { box: "border-box" });
+    if (viewport) observer.observe(viewport, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [alignIntegration]);
+
   const canvasWidth = Math.max(
     960,
     canvasViewportSize.width,
@@ -5163,13 +5189,13 @@ export function ConceptCanvas({
     ),
   );
 
-  // The scrollport is in screen pixels. Keep the editable Kit-Build surface
-  // available across that space without changing node scale or the fit bounds.
-  const fillKitViewport = mapType === "KB" && !readOnly;
-  const surfaceWidth = fillKitViewport
+  // Convert the scrollport from screen pixels without changing the fit bounds.
+  // Integration keeps the same surface policy during temporary editing locks.
+  const fillViewport = alignIntegration || (mapType === "KB" && !readOnly);
+  const surfaceWidth = fillViewport
     ? Math.max(canvasWidth, Math.ceil(canvasViewportSize.width / canvasZoom))
     : canvasWidth;
-  const surfaceHeight = fillKitViewport
+  const surfaceHeight = fillViewport
     ? Math.max(canvasHeight, Math.ceil(canvasViewportSize.height / canvasZoom))
     : canvasHeight;
 
@@ -6491,7 +6517,9 @@ export function ConceptCanvas({
 
   return (
     <section
-      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}`}
+      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}`}
+      ref={canvasSectionRef}
+      data-editor-locked={alignIntegration ? readOnly : undefined}
       aria-label="マップ表示領域"
       style={integrationKbReference ? {
         "--integration-materials-width": `${25 + materialsSize * 8}%`,

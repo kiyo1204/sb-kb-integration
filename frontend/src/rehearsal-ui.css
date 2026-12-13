@@ -331,6 +331,11 @@
 .tutorial-map-editor .has-integration-sources > .concept-canvas-view-controls + .concept-canvas-viewport {
   margin-top: -8px;
 }
+@media (width > 720px) {
+  .tutorial-map-editor .align-integration-canvas > .concept-canvas-view-controls + .concept-canvas-viewport {
+    margin-top: 0;
+  }
+}
 @media (min-width: 721px) {
   .tutorial-map-editor .integration-materials {
     align-self: stretch;
