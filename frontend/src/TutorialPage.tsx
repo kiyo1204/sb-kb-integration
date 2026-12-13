@@ -106,7 +106,8 @@ export default function TutorialPage({
       practiceSteps.findIndex((step) => step.mode === firstIncomplete)
     ? initialProgress.navigation.value.mode
     : firstIncomplete;
-  const [mode, setMode] = useState<PracticeStep>(initialMode);
+  const [practiceView, setPracticeView] = useState({ mode: initialMode });
+  const { mode } = practiceView;
   const [kitVisit, setKitVisit] = useState(0);
   const [visitedSteps, setVisitedSteps] = useState<PracticeStep[]>(() => {
     const currentIndex = practiceSteps.findIndex((step) => step.mode === initialMode);
@@ -123,6 +124,22 @@ export default function TutorialPage({
   const [finishError, setFinishError] = useState<string | null>(null);
   const navigationHeading = useRef<HTMLHeadingElement>(null);
   const selectedMapHeading = useRef<HTMLHeadingElement>(null);
+  const pendingHeadingFocus = useRef<{ from: Element | null } | null>(null);
+
+  useLayoutEffect(() => {
+    const request = pendingHeadingFocus.current;
+    pendingHeadingFocus.current = null;
+    const heading = selectedMapHeading.current;
+    if (!request || !heading || heading.closest("[hidden], [inert]")) return;
+
+    const active = document.activeElement;
+    // The previous panel can lose focus when it becomes hidden.
+    const previousFocusWasHidden = request.from &&
+      (!request.from.isConnected || request.from.closest("[hidden], [inert]"));
+    if (active === request.from || (active === document.body && previousFocusWasHidden)) {
+      heading.focus();
+    }
+  }, [practiceView]);
   const completeStep = useCallback((step: PracticeStep) => {
     setCompletedSteps((current) =>
       current.includes(step) ? current : [...current, step],
@@ -148,8 +165,9 @@ export default function TutorialPage({
     }
     setVisitedSteps((current) => current.includes(step) ? current : [...current, step]);
     if (mode !== step && step === "KB") setKitVisit((visit) => visit + 1);
-    setMode(step);
-    requestAnimationFrame(() => selectedMapHeading.current?.focus());
+    pendingHeadingFocus.current = { from: document.activeElement };
+    // A new view request also handles reselecting the current practice.
+    setPracticeView({ mode: step });
   }
 
   function finishPractice() {
