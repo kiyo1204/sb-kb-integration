@@ -1,6 +1,7 @@
 // TEST ONLY fixtures. Real disposable DB/API, except stated UI failure/gate cases.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -182,8 +183,35 @@ try {
       url.searchParams.get("created") === storedId,
   );
   await page.getByRole("status").filter({ hasText: name }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "通常実施", exact: true }).getAttribute("aria-current"), "page");
+  assert.equal(new URL(page.url()).searchParams.has("kind"), false);
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
+  const auditPool = new (createRequire(new URL("../../backend/package.json", import.meta.url))("pg").Pool)({
+    connectionString: process.env.DATABASE_URL,
+  });
+  try {
+    const sentinel = "TEST-ONLY-RUN-SEARCH-" + randomUUID();
+    const { rows: [start] } = await auditPool.query("SELECT clock_timestamp() AS time");
+    await page.getByRole("searchbox").fill(sentinel + " 日本語 & #");
+    const refreshed = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/research/experiment-runs" && res.ok());
+    await page.getByRole("button", { name: "一覧を更新" }).click();
+    const response = await refreshed;
+    assert.ok(!new URL(response.url()).search.includes(sentinel));
+    await page.getByText("条件に一致する実施はありません。検索・絞り込みを解除できます。", { exact: true }).waitFor();
+    const { rows: [observed] } = await auditPool.query(
+      "SELECT EXISTS(SELECT 1 FROM experiment_run_audit WHERE action='LIST' AND http_status=200 AND server_timestamp >= $2) AS listed, " +
+      "EXISTS(SELECT 1 FROM experiment_run_audit a WHERE strpos(to_jsonb(a)::text,$1)>0) AS audit, " +
+      "EXISTS(SELECT 1 FROM research_events e WHERE strpos(to_jsonb(e)::text,$1)>0) AS research, " +
+      "EXISTS(SELECT 1 FROM map_operation_logs l WHERE strpos(to_jsonb(l)::text,$1)>0) AS legacy",
+      [sentinel, start.time],
+    );
+    assert.deepEqual(observed, { listed: true, audit: false, research: false, legacy: false });
+    await page.getByRole("button", { name: "検索・絞り込みを解除" }).click();
+    console.log("Run list search privacy: real request and persisted management/research/operation records PASS");
+  } finally {
+    await auditPool.end();
+  }
   let row = page.getByRole("row").filter({ hasText: name });
   await row.waitFor();
   assert.equal(await row.locator("td").nth(2).innerText(), "2");
@@ -249,11 +277,25 @@ try {
   const listUrl = origin + "research/experiment-runs";
   for (const runKind of ["normal", "rehearsal"]) {
     const runName = "TEST ONLY browser visibility " + runKind + " " + randomUUID().slice(0, 8);
-    const run = await api("/research/experiment-runs", "POST", {
-      name: runName, catalogVersionId: material.id, plannedParticipants: 2, runKind,
-    });
-    await page.goto(listUrl);
+    await page.goto(origin + "research/experiment-runs/new");
+    await page.locator("#run-name").fill(runName);
+    await page.locator("#run-material").selectOption(material.id);
+    await page.locator("#run-planned").fill("2");
+    await page.locator("#run-kind").selectOption(runKind);
+    await page.getByRole("button", { name: "準備中の実施を作成", exact: true }).click();
+    await page.waitForURL((url) => url.pathname === "/research/experiment-runs" &&
+      url.searchParams.get("kind") === (runKind === "rehearsal" ? "rehearsal" : null) &&
+      url.searchParams.has("created"));
+    const createdId = new URL(page.url()).searchParams.get("created");
+    assert.ok(createdId);
+    const run = await api("/research/experiment-runs/" + createdId);
+    assert.equal(run.runKind, runKind);
+    assert.equal(run.integrationDeadlineMode, "manual_only");
+    assert.equal(run.integrationSeconds, body.integrationSeconds);
+    const kindListUrl = listUrl + (runKind === "rehearsal" ? "?kind=rehearsal" : "");
+    const kindLabel = runKind === "normal" ? "通常実施" : "リハーサル実施";
     const visibleRow = page.getByRole("row").filter({ hasText: runName });
+    await visibleRow.getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
     const hide = visibleRow.getByRole("button", { name: "非表示にする", exact: true });
     await hide.waitFor();
     if (runKind === "normal") {
@@ -267,12 +309,12 @@ try {
       return copy;
     });
     await hide.click();
-    assert.match(await message, /他の研究者の通常一覧からも外れます/);
+    assert.match(await message, /他の研究者の同じ実施区分の一覧からも外れます/);
     await page.getByRole("status").filter({ hasText: "実施を非表示にしました" }).waitFor();
     await visibleRow.waitFor({ state: "hidden" });
 
-    await other.goto(listUrl);
-    await other.getByRole("table").waitFor();
+    await other.goto(kindListUrl);
+    await other.locator(".run-result-count").waitFor();
     const discovered = other.getByRole("row").filter({ hasText: runName });
     assert.equal(await discovered.count(), 0);
     await other.getByRole("link", { name: "非表示の実施", exact: true }).click();
@@ -280,7 +322,7 @@ try {
     const detailUrl = listUrl + "/" + run.id;
     await other.goto(detailUrl);
     await other.getByRole("heading", { name: runName, exact: true }).waitFor();
-    await other.getByText(/先に通常一覧へ復元してください/).waitFor();
+    await other.getByText(/先に元の実施区分へ復元してください/).waitFor();
     assert.ok(await other.getByRole("button", { name: /^実施開始/ }).isDisabled());
     assert.ok(await other.getByRole("button", { name: /参加者Session・.*コードを追加/ }).isDisabled());
     const rawExport = other.getByRole("button", { name: "実施の研究用JSON", exact: true });
@@ -294,16 +336,24 @@ try {
       assert.equal(exported.run.id, run.id);
       assert.deepEqual(exported.sessions, []);
       await other.goto(listUrl + "?visibility=hidden");
-      await discovered.getByRole("button", { name: "通常一覧へ復元", exact: true }).click();
+      await discovered.getByRole("button", { name: "元の実施区分へ復元", exact: true }).click();
     } else {
       assert.equal(await rawExport.count(), 0);
       const downloaded = other.waitForEvent("download");
       await other.getByRole("button", { name: "操作ログ（閲覧用）", exact: true }).click();
       assert.match((await downloaded).suggestedFilename(), /リハーサル-operation-log\.xlsx$/);
-      await other.getByRole("button", { name: "通常一覧へ復元", exact: true }).click();
+      await other.getByRole("button", { name: "元の実施区分へ復元", exact: true }).click();
     }
-    await other.getByRole("status").filter({ hasText: "実施を通常一覧へ復元しました" }).waitFor();
-    await other.goto(listUrl);
+    await other.getByRole("status").filter({ hasText: "「" + kindLabel + "」へ実施を復元しました" }).waitFor();
+    const restored = await api("/research/experiment-runs/" + run.id);
+    assert.equal(restored.id, run.id);
+    assert.equal(restored.runKind, runKind);
+    assert.equal(restored.materialVersionId, run.materialVersionId);
+    assert.equal(restored.state, run.state);
+    assert.equal(restored.endedAt, run.endedAt);
+    assert.equal(restored.registeredSessions, run.registeredSessions);
+    assert.equal(restored.hidden, false);
+    await other.goto(kindListUrl);
     await discovered.waitFor();
     await other.goto(detailUrl);
     await other.locator("#participant-label").fill("TEST ONLY restored participant");

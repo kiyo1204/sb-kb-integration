@@ -2,6 +2,15 @@ import { newClientId } from "./client-identity";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, uiText } from "./auth-client";
 import { loadingMessage } from "./common-ui-copy";
+import {
+  defaultRunList,
+  readRunListLocation,
+  runDetailsHref,
+  runListHref,
+  runListLabels,
+  type RunKind,
+  type RunListLocation,
+} from "./experiment-run-list-location";
 import "./materials.css";
 import "./experiment-runs.css";
 type Completed = {
@@ -11,7 +20,6 @@ type Completed = {
   materialVersionId: string;
   integrationSeconds: number;
 };
-type RunKind = "normal" | "rehearsal";
 type Run = {
   runKind: RunKind;
   integrationDeadlineMode?: "timed" | "manual_only";
@@ -21,7 +29,7 @@ type Run = {
   materialVersionId: string;
   materialTitle: string;
   materialVersion: number;
-  integrationSeconds: number;
+  integrationSeconds: number | null;
   plannedParticipants: number;
   registeredSessions: number;
   state: string;
@@ -141,9 +149,7 @@ function CreateRun() {
         body: signature,
       });
       submitted.current = true;
-      window.location.assign(
-        `/research/experiment-runs?created=${encodeURIComponent(run.id)}`,
-      );
+      window.location.assign(runListHref(defaultRunList(run.runKind), run.id));
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "実施を作成できませんでした。",
@@ -298,8 +304,38 @@ function CreateRun() {
     </main>
   );
 }
+const runsPerPage = 20;
+const normalizeRunSearch = (text: string) => text.normalize("NFKC").toLowerCase();
+
+function matchingRuns(runs: Run[], location: RunListLocation) {
+  const query = normalizeRunSearch(location.query.trim());
+  return runs.filter((run) => {
+    if (location.view !== "hidden" && run.runKind !== location.view) return false;
+    if (location.state === "active") {
+      if (run.state !== "PREPARING" && run.state !== "RUNNING") return false;
+    } else if (location.state !== "all" && run.state.toLowerCase() !== location.state) {
+      return false;
+    }
+    return !query || [run.name, run.materialTitle, run.id].some((value) => normalizeRunSearch(value).includes(query));
+  });
+}
+
+function writeListLocation(location: RunListLocation, mode: "push" | "replace") {
+  const created = new URLSearchParams(window.location.search).get("created") ?? undefined;
+  const url = runListHref(location, created);
+  if (url === window.location.pathname + window.location.search + window.location.hash) return;
+  if (mode === "replace") window.history.replaceState(null, "", url);
+  else window.history.pushState(null, "", url);
+}
+
+function listLocationAfterLoad(runs: Run[], current: RunListLocation): RunListLocation {
+  const lastPage = Math.max(1, Math.ceil(matchingRuns(runs, current).length / runsPerPage));
+  return current.page > lastPage ? { ...current, page: lastPage } : current;
+}
+
 function RunList() {
-  const showHidden = new URLSearchParams(window.location.search).get("visibility") === "hidden";
+  const [location, setLocation] = useState(() => readRunListLocation(window.location.search, window.location.hash));
+  const showHidden = location.view === "hidden";
   const [runs, setRuns] = useState<Run[] | null>(null),
     [error, setError] = useState<string | null>(null),
     [reload, setReload] = useState(0),
@@ -307,11 +343,40 @@ function RunList() {
   const [changing, setChanging] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
+    const back = () => {
+      const current = readRunListLocation(window.location.search, window.location.hash);
+      // Only clamp against a loaded list for the same API visibility bucket.
+      const next = runs && (current.view === "hidden") === showHidden ? listLocationAfterLoad(runs, current) : current;
+      if (next.page !== current.page) writeListLocation(next, "replace");
+      setLocation(next);
+    };
+    const refreshRestoredPage = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setError(null);
+        setLoading(true);
+        setReload((previous) => previous + 1);
+      }
+    };
+    window.addEventListener("popstate", back);
+    window.addEventListener("hashchange", back);
+    window.addEventListener("pageshow", refreshRestoredPage);
+    return () => {
+      window.removeEventListener("popstate", back);
+      window.removeEventListener("hashchange", back);
+      window.removeEventListener("pageshow", refreshRestoredPage);
+    };
+  }, [runs, showHidden]);
+
+  useEffect(() => {
     let mounted = true;
     request<{ runs: Run[] }>(showHidden ? "?visibility=hidden" : "")
       .then((d) => {
         if (mounted) {
           setRuns(d.runs);
+          const current = readRunListLocation(window.location.search, window.location.hash);
+          const next = listLocationAfterLoad(d.runs, current);
+          if (next.page !== current.page) writeListLocation(next, "replace");
+          setLocation(next);
           setLoading(false);
         }
       })
@@ -328,10 +393,15 @@ function RunList() {
     };
   }, [reload, showHidden]);
 
+  function moveList(next: RunListLocation, mode: "push" | "replace" = "push") {
+    writeListLocation(next, mode);
+    setLocation(next);
+  }
+
   async function changeVisibility(run: Run) {
     if (changing || loading) return;
     if (!showHidden && !window.confirm(
-      `「${run.name}」（${run.id}）を非表示にします。他の研究者の通常一覧からも外れます。「非表示の実施」から復元できます。`,
+      `「${run.name}」（${run.id}）を非表示にします。他の研究者の同じ実施区分の一覧からも外れます。「非表示の実施」から元の区分へ復元できます。`,
     )) return;
     setChanging(true);
     setError(null);
@@ -342,8 +412,10 @@ function RunList() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ hidden: !showHidden, expectedRevision: run.visibilityRevision }),
       });
-      setRuns((current) => current?.filter(({ id }) => id !== run.id) ?? null);
-      setNotice(showHidden ? "実施を通常一覧へ復元しました。" : "実施を非表示にしました。");
+      const remaining = runs?.filter(({ id }) => id !== run.id) ?? [];
+      setRuns(remaining);
+      moveList(listLocationAfterLoad(remaining, readRunListLocation(window.location.search, window.location.hash)), "replace");
+      setNotice(showHidden ? "「" + runListLabels[run.runKind] + "」へ実施を復元しました。" : "実施を非表示にしました。");
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "実施一覧を更新して表示状態を確認してください。");
     } finally {
@@ -351,8 +423,14 @@ function RunList() {
     }
   }
 
-  const created = new URLSearchParams(window.location.search).get("created"),
-    saved = runs?.find((r) => r.id === created);
+  const created = new URLSearchParams(window.location.search).get("created");
+  const saved = runs?.find((run) => run.id === created && (showHidden || run.runKind === location.view));
+  const filtered = matchingRuns(runs ?? [], location);
+  const lastPage = Math.max(1, Math.ceil(filtered.length / runsPerPage));
+  const page = Math.min(location.page, lastPage);
+  const first = (page - 1) * runsPerPage;
+  const rows = filtered.slice(first, first + runsPerPage);
+  const canClear = location.query !== "" || location.state !== "all";
   return (
     <main className="materials-page researcher-non-map">
       <Header create={false} />
@@ -382,11 +460,11 @@ function RunList() {
             </a>
           </div>
         </div>
-        <nav className="material-actions" aria-label="実施一覧の表示">
-          <a className="session-secondary-button" href="/research/experiment-runs"
-            aria-current={showHidden ? undefined : "page"}>通常一覧</a>
-          <a className="session-secondary-button" href="/research/experiment-runs?visibility=hidden"
-            aria-current={showHidden ? "page" : undefined}>非表示の実施</a>
+        <nav className="material-actions run-list-tabs" aria-label="実施一覧の表示">
+          {(["normal", "rehearsal", "hidden"] as const).map((view) => (
+            <a key={view} className="session-secondary-button" href={runListHref(defaultRunList(view))}
+              aria-current={location.view === view ? "page" : undefined}>{runListLabels[view]}</a>
+          ))}
         </nav>
         {notice && <p role="status">{notice}</p>}
         {saved && (
@@ -402,16 +480,46 @@ function RunList() {
         )}
         {loading && <p role="status">{loadingMessage("実施一覧")}</p>}
         <section className="material-panel material-series">
-          <h2>{showHidden ? "非表示の実施" : "登録された実施"}</h2>
+          <h2>{runListLabels[location.view]}</h2>
           <p className="material-muted">
             {showHidden
-              ? "復元すると、すべての研究者の通常一覧に戻ります。"
+              ? "復元すると、すべての研究者の元の実施区分に表示されます。実施区分と状態は変わりません。"
               : "登録済み数は現在有効なSessionの数です。参加者登録や実施開始は実施詳細から行います。"}
           </p>
-          {runs?.length === 0 && !loading ? (
-            <p>
-              {showHidden ? "非表示の実施はありません。" : "実施はまだありません。完成教材版を選んで実施を作成してください。"}
-            </p>
+          {location.view === "rehearsal" && location.state === "active" && (
+            <p className="material-muted">終了済みの実施は、実施状態を「終了済み」に切り替えると確認できます。</p>
+          )}
+          <div className="run-list-controls" aria-label="検索・絞り込み" role="group">
+            <div className="run-list-search">
+              <label htmlFor="run-search">実施名・教材名・実施IDを検索</label>
+              <input id="run-search" type="search" maxLength={120} autoComplete="off"
+                value={location.query}
+                onChange={(event) => moveList({ ...location, query: event.currentTarget.value, page: 1 }, "replace")} />
+            </div>
+            <div>
+              <label htmlFor="run-state-filter">実施状態</label>
+              <select id="run-state-filter" value={location.state}
+                onChange={(event) => {
+                  const state = event.currentTarget.value;
+                  if (state === "all" || state === "active" || state === "preparing" || state === "running" || state === "ended") {
+                    moveList({ ...location, state, page: 1 });
+                  }
+                }}>
+                <option value="all">すべて</option>
+                <option value="active">準備中・実施中</option>
+                <option value="preparing">準備中</option>
+                <option value="running">実施中</option>
+                <option value="ended">終了済み</option>
+              </select>
+            </div>
+            <button type="button" className="session-secondary-button" disabled={!canClear}
+              onClick={() => moveList({ ...location, query: "", state: "all", page: 1 })}>検索・絞り込みを解除</button>
+            {runs && <p role="status" className="run-result-count">{filtered.length}件</p>}
+          </div>
+          {runs && filtered.length === 0 && !loading ? (
+            <p>{canClear
+              ? "条件に一致する実施はありません。検索・絞り込みを解除できます。"
+              : showHidden ? "非表示の実施はありません。" : "この区分に表示できる実施はありません。"}</p>
           ) : (
             runs && (
               <div
@@ -436,19 +544,20 @@ function RunList() {
                     </tr>
                   </thead>
                   <tbody role="rowgroup">
-                    {runs.map((r) => (
+                    {rows.map((r) => (
                       <tr
                         role="row"
+                        data-run-id={r.id}
                         key={r.id}
                         className={r.id === created ? "is-new-run" : ""}
                       >
-                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">実施名</span><div>{r.name}<br /><span className="material-muted">{r.runKind === "rehearsal" ? "リハーサル実施" : "通常実施"}</span>{showHidden && <><br /><code>{r.id}</code></>}</div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">実施名</span><div>{r.name}<br /><span className="material-muted">{runListLabels[r.runKind]}</span>{showHidden && <><br /><code>{r.id}</code></>}</div></td>
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">使用教材版</span><div>
                           <a href={`/research/materials/${r.catalogVersionId}`}>
                             {r.materialTitle} / バージョン {r.materialVersion}
                           </a>
                           <small className="run-duration">
-                            統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : `${r.integrationSeconds}秒`}
+                            統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : r.integrationSeconds === null ? "設定なし" : `${r.integrationSeconds}秒`}
                           </small>
                         </div></td>
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">予定人数</span><div>{r.plannedParticipants}</div></td>
@@ -459,17 +568,17 @@ function RunList() {
                           >
                             {r.state === "PREPARING"
                               ? "準備中"
-                              : r.state === "RUNNING" ? "実施中" : r.state === "ENDED" ? "終了" : "未対応の状態"}
+                              : r.state === "RUNNING" ? "実施中" : r.state === "ENDED" ? "終了済み" : "未対応の状態"}
                           </span>
                         </div></td>
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">{showHidden ? "非表示日時（JST）" : "作成日時（JST）"}</span><div>{date(r.hiddenAt ?? r.createdAt)}</div></td>
                         <td role="cell">
                           <span className="run-mobile-label" aria-hidden="true">操作</span>
                           <div className="run-action-buttons">
-                            <a className="session-secondary-button" href={`/research/experiment-runs/${r.id}`}>実施詳細</a>
+                            <a className="session-secondary-button" href={runDetailsHref(r.id, { ...location, page })}>実施詳細</a>
                             {(showHidden || r.canHide) && (
                               <button type="button" className="session-secondary-button" disabled={loading || changing}
-                                onClick={() => void changeVisibility(r)}>{showHidden ? "通常一覧へ復元" : "非表示にする"}</button>
+                                onClick={() => void changeVisibility(r)}>{showHidden ? "元の実施区分へ復元" : "非表示にする"}</button>
                             )}
                           </div>
                         </td>
@@ -479,6 +588,15 @@ function RunList() {
                 </table>
               </div>
             )
+          )}
+          {lastPage > 1 && (
+            <nav className="material-actions run-list-pages" aria-label="実施一覧のページ">
+              <p>{first + 1}–{first + rows.length}件を表示</p>
+              <button type="button" className="session-secondary-button" disabled={page <= 1}
+                onClick={() => moveList({ ...location, page: page - 1 })}>前のページ</button>
+              <button type="button" className="session-secondary-button" disabled={page >= lastPage}
+                onClick={() => moveList({ ...location, page: page + 1 })}>次のページ</button>
+            </nav>
           )}
         </section>
         <p className="material-footer">

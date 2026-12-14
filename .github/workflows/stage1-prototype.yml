@@ -100,6 +100,11 @@ jobs:
         run: npm run test:rehearsal-ui-browser --prefix frontend
       - name: Learner layout (synthetic API)
         run: npm run test:learner-layout-browser --prefix frontend
+      - name: Researcher experiment run list (synthetic API)
+        working-directory: frontend
+        run: |
+          export RUN_LIST_SCREENSHOT_DIR="$RUNNER_TEMP/run-list-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          npm run test:experiment-run-list-browser
       - name: Map submission results (synthetic API, 150 cases)
         working-directory: frontend
         env:
