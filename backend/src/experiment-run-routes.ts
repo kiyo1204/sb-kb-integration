@@ -24,6 +24,8 @@ const messages: Record<string, string> = {
     "実施名に認証情報を含めることはできません。入力を確認してください。",
   run_request_conflict:
     "同じ要求キーで異なる内容が送信されたか、処理が競合しました。一覧で保存状態を確認してください。",
+  run_creation_key_retired:
+    "この作成要求の実施は削除済みです。新しい実施が必要なら作成画面からやり直してください。",
   run_storage_unavailable:
     "実施の保存状態を確認できません。入力を保持して再試行するか、一覧を確認してください。",
   safety_budget_exceeded:

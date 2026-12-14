@@ -11,6 +11,10 @@ import {
 import { dirname, resolve, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient } from "pg";
+import {
+  requireDisposableRunDeletionState,
+  verifyRunDeletionMockContract,
+} from "./run-deletion-mock-contract.js";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const home = join(root, ".local", "mock-reset");
 export const quote = (v: string) => '"' + v.replaceAll('"', '""') + '"';
@@ -237,7 +241,9 @@ async function guard(c: PoolClient, m: Manifest) {
       "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN('information_schema','public','research_identity','stage1_mock_guard')",
     )
   ).rows;
-  if (schemas.length) throw new Error("unexpected_database_schema");
+  if (schemas.some(({ nspname }) => nspname !== "run_deletion"))
+    throw new Error("unexpected_database_schema");
+  if (schemas.length) await verifyRunDeletionMockContract(c);
 }
 async function tables(c: PoolClient) {
   const rows = (
@@ -374,6 +380,7 @@ export async function main(args: string[]) {
       if (plan.planHash !== flags.get("--confirm-plan"))
         throw new Error("plan_changed_run_dry_run_again");
       await guard(c, manifest);
+      await requireDisposableRunDeletionState(c);
       await connect(manifest).pool.end();
       await c.query("TRUNCATE TABLE " + ts.join(",") + " RESTART IDENTITY");
       if (ts.includes('"public"."research_studies"'))
@@ -457,6 +464,8 @@ if (
       "not_dedicated_loopback_mock_container",
       "container_database_mismatch",
       "unexpected_mock_credentials",
+      "unexpected_run_deletion_mock_contract",
+      "mock_reset_run_deletion_evidence",
       "database_guard_mismatch",
       "unexpected_database_schema",
       "mock_child_failed",
