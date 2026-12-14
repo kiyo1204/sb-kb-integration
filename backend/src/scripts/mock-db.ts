@@ -62,6 +62,7 @@ export function parse(args: string[]) {
       "safety",
       "suite",
       "duration-modes",
+      "run-deletion",
       "scale",
       "serve",
     ].includes(action)
@@ -92,6 +93,8 @@ export function parse(args: string[]) {
   const name = flags.get("--name");
   if (!name || !/^stage1_mock_[a-z0-9_]{1,32}$/.test(name))
     throw new Error("require_stage1_mock_database_name");
+  if (action === "run-deletion" && !/^stage1_mock_run_delete_[a-f0-9]{8}$/.test(name))
+    throw new Error("require_run_deletion_mock_database_name");
   if (action !== "reset" && flags.has("--execute"))
     throw new Error("execute_only_for_reset");
   return { action, flags, name };
@@ -294,6 +297,7 @@ function child(script: string, url: string, password: string) {
     safety: "test:mock-reset-safety",
     suite: "test:research-event-suite",
     "duration-modes": "test:integration-duration-modes",
+    "run-deletion": "test:run-deletion",
     scale: "test:event-scale",
     serve: "dev",
   };
@@ -312,6 +316,11 @@ function child(script: string, url: string, password: string) {
       cwd: join(root, "backend"),
       env: {
         ...process.env,
+        ...(script === "run-deletion" && {
+          RUN_DELETION_CATALOG_VERSION: "",
+          RUN_DELETION_LEGACY_VERSION: "",
+          RUN_DELETION_PREEXISTING: "",
+        }),
         DATABASE_URL: url,
         RESEARCHER_API_TOKEN: token,
         API_BIND_ADDRESS: "127.0.0.1",
@@ -344,7 +353,7 @@ export async function main(args: string[]) {
   let released = false;
   try {
     await guard(c, manifest);
-    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "scale", "serve"].includes(action)) {
+    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "scale", "serve"].includes(action)) {
       c.release();
       released = true;
       await pool.end();
@@ -456,6 +465,7 @@ if (
       "unknown_or_duplicate_option",
       "missing_option",
       "require_stage1_mock_database_name",
+      "require_run_deletion_mock_database_name",
       "execute_only_for_reset",
       "synthetic_attestation_required",
       "manifest_already_exists",

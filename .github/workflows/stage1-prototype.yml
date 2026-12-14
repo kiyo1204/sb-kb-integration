@@ -119,18 +119,50 @@ jobs:
           export SUBMISSION_VERIFICATION_OUTPUT="$RUNNER_TEMP/submission-result-browser-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           node --import tsx scripts/verify-map-submission-result-browser.ts
 
+  run-deletion-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_ENV: development
+      STAGE1_MOCK_DATA: ONLY_SYNTHETIC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm run build --prefix backend
+      - name: Prepare a dedicated deletion test target
+        run: |
+          name="stage1_mock_run_delete_$(node -p 'require("node:crypto").randomBytes(4).toString("hex")')"
+          output="$RUNNER_TEMP/run-deletion-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -- "$output"
+          printf 'RUN_DELETION_MOCK_NAME=%s\nRUN_DELETION_OUTPUT=%s\n' "$name" "$output" >> "$GITHUB_ENV"
+      - name: Create a fresh synthetic PostgreSQL cluster
+        run: npm run db:mock --prefix backend -- create --name "$RUN_DELETION_MOCK_NAME" --mock-data-only
+      - name: Run deletion protection and recovery regression
+        run: npm run db:mock --prefix backend -- run-deletion --name "$RUN_DELETION_MOCK_NAME"
+      - name: Verify and remove the dedicated deletion test container and volume
+        if: ${{ always() }}
+        run: node scripts/cleanup-run-deletion-mock.mjs
+
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,
     # cancelled or failed dependency cannot be reported as a successful check.
-    needs: [mock-db-regressions, synthetic-browser-regressions]
+    needs: [mock-db-regressions, synthetic-browser-regressions, run-deletion-regressions]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require success from both regression jobs
+      - name: Require success from all regression jobs
         env:
           MOCK_DB_RESULT: ${{ needs.mock-db-regressions.result }}
           SYNTHETIC_BROWSER_RESULT: ${{ needs.synthetic-browser-regressions.result }}
+          RUN_DELETION_RESULT: ${{ needs.run-deletion-regressions.result }}
         run: |
-          printf 'Mock DB: %s\nSynthetic browser: %s\n' "$MOCK_DB_RESULT" "$SYNTHETIC_BROWSER_RESULT"
-          test "$MOCK_DB_RESULT" = success && test "$SYNTHETIC_BROWSER_RESULT" = success
+          printf 'Mock DB: %s\nSynthetic browser: %s\nRun deletion: %s\n' "$MOCK_DB_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$RUN_DELETION_RESULT"
+          test "$MOCK_DB_RESULT" = success &&
+          test "$SYNTHETIC_BROWSER_RESULT" = success &&
+          test "$RUN_DELETION_RESULT" = success

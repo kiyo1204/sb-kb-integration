@@ -1,4 +1,4 @@
-// Runs only against a guarded, newly created synthetic DB after the migration.
+// Runs only against a guarded, dedicated synthetic database.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -15,6 +15,12 @@ import {
 } from "../experiment-run-deletion.js";
 import { verifyMockTestUrl } from "./mock-db.js";
 import { requireDisposableRunDeletionState } from "./run-deletion-mock-contract.js";
+import {
+  prepareRunDeletionFixtures,
+  publishRunDeletionMaterials,
+  snapshotRunDeletionData,
+  type Run,
+} from "./run-deletion-fixtures.js";
 
 const url = process.env.DATABASE_URL!;
 const database = new URL(url).pathname.slice(1);
@@ -22,10 +28,10 @@ assert.match(database, /^stage1_mock_run_delete_[a-f0-9]{8}$/);
 assert.equal(process.env.STAGE1_MOCK_DATA, "ONLY_SYNTHETIC");
 assert.equal(process.env.NODE_ENV, "development");
 await verifyMockTestUrl(url);
-const material = process.env.RUN_DELETION_CATALOG_VERSION!;
-const legacyMaterial = process.env.RUN_DELETION_LEGACY_VERSION!;
-const out = process.env.RUN_DELETION_OUTPUT!;
-assert.ok(material && legacyMaterial && out);
+let material = process.env.RUN_DELETION_CATALOG_VERSION;
+let legacyMaterial = process.env.RUN_DELETION_LEGACY_VERSION;
+const out = process.env.RUN_DELETION_OUTPUT ?? "";
+assert.ok(out, "A dedicated output directory is required");
 const pool = new Pool({
   connectionString: url,
   max: 10,
@@ -73,7 +79,6 @@ function pass(note: string) {
   console.log(note);
 }
 
-type Run = { id: string; name: string; key?: string; input?: object };
 type ResponseBody = {
   id?: string;
   error?: string;
@@ -181,16 +186,17 @@ const end = (run: Run) =>
 const visible = (run: Run, hidden = true, expectedRevision = 0) =>
   call("/" + run.id + "/visibility", "PUT", { hidden, expectedRevision });
 
-async function credential(run: Run, purpose: RunDeletionPurpose = "DELETE") {
+async function credential(
+  run: Run,
+  purpose: RunDeletionPurpose = "DELETE",
+  service = store[purpose],
+  authorizer = issuer,
+) {
   const tabProof = privateValue();
-  const requested = await store[purpose].requestApproval(
-    run.id,
-    purpose,
-    tabProof,
-  );
-  await issuer.approve(requested, issuerId);
+  const requested = await service.requestApproval(run.id, purpose, tabProof);
+  await authorizer.approve(requested, issuerId);
   return {
-    ...(await store[purpose].exchange(requested, tabProof)),
+    ...(await service.exchange(requested, tabProof)),
     tabProof,
     requested,
   };
@@ -384,7 +390,61 @@ async function verifyPrivileges() {
   );
 }
 
+async function checkProductRoutes(run: Run) {
+  assert.equal((await call("/" + run.id, "DELETE")).status, 404);
+  assert.equal((await call("/" + run.id + "/deletion-preview")).status, 404);
+  assert.equal(
+    (await call("/" + run.id + "/deletion-exchange", "POST", {})).status,
+    404,
+  );
+}
+
 try {
+  let prior = process.env.RUN_DELETION_PREEXISTING
+    ? (JSON.parse(process.env.RUN_DELETION_PREEXISTING) as {
+        manual: Run;
+        rehearsal: Run;
+      })
+    : undefined;
+  if (!material && !legacyMaterial && !prior) {
+    const fixture = await prepareRunDeletionFixtures(url, pool, async () => {
+      await startApi();
+      try {
+        const materials = await publishRunDeletionMaterials(
+          base,
+          researcher,
+          pool,
+        );
+        const manual = await create(
+          "before migration normal",
+          "normal",
+          materials.material,
+        );
+        const rehearsal = await create(
+          "before migration rehearsal",
+          "rehearsal",
+          materials.material,
+        );
+        const protectedRun = await create(
+          "before migration protected",
+          "normal",
+          materials.material,
+        );
+        assert.equal((await register(protectedRun)).status, 201);
+        assert.equal((await start(protectedRun)).status, 200);
+        return { ...materials, manual, rehearsal };
+      } finally {
+        await stopApi();
+      }
+    });
+    ({ material, legacyMaterial } = fixture);
+    prior = fixture;
+    pass(
+      `Populated forward migration preserved ${Object.keys(fixture.baseline.data).length} existing tables and ${fixture.baseline.foreignKeys.length} foreign keys`,
+    );
+  }
+  assert.ok(material && legacyMaterial, "Both synthetic editions are required");
+  await verifyMockTestUrl(url);
   await verifyPrivileges();
   const requestTarget = { id: randomUUID(), name: "unavailable" };
   await blocked(
@@ -427,7 +487,14 @@ try {
     "GRANT sbkb_run_deletion_owner TO sbkb_run_deletion_operator",
     "REVOKE sbkb_run_deletion_owner FROM sbkb_run_deletion_operator",
   );
-  pass("Default off, least privilege and structural/ownership/ACL rejection");
+  await startApi();
+  const normal = prior?.manual ?? (await create("unused normal"));
+  const rehearsal =
+    prior?.rehearsal ?? (await create("unused rehearsal", "rehearsal"));
+  await checkProductRoutes(normal);
+  pass(
+    "Default off, no product deletion routes, least privilege and structural/ownership/ACL rejection",
+  );
 
   await pool.query(
     "UPDATE run_deletion.control SET generation=$1, enabled=true",
@@ -442,16 +509,6 @@ try {
   } finally {
     resetGuard.release();
   }
-  await startApi();
-  const prior = process.env.RUN_DELETION_PREEXISTING
-    ? (JSON.parse(process.env.RUN_DELETION_PREEXISTING) as {
-        manual: Run;
-        rehearsal: Run;
-      })
-    : undefined;
-  const normal = prior?.manual ?? (await create("unused normal"));
-  const rehearsal =
-    prior?.rehearsal ?? (await create("unused rehearsal", "rehearsal"));
   for (const run of [normal, rehearsal]) {
     assert.ok(
       run.key && run.input,
@@ -482,12 +539,7 @@ try {
   assert.ok(legacy.id);
   const timed: Run = { ...legacy, name: historical };
 
-  assert.equal((await call("/" + normal.id, "DELETE")).status, 404);
-  assert.equal((await call("/" + normal.id + "/deletion-preview")).status, 404);
-  assert.equal(
-    (await call("/" + normal.id + "/deletion-exchange", "POST", {})).status,
-    404,
-  );
+  await checkProductRoutes(normal);
   await assert.rejects(
     pool.query("DELETE FROM experiment_runs WHERE id=$1", [normal.id]),
     { message: "experiment_record_immutable" },
@@ -723,8 +775,10 @@ try {
     assert.equal(preview.target.deadlineMode, deadline);
     if (deadline === "timed") assert.ok(preview.target.integrationSeconds! > 0);
     else assert.equal(preview.target.integrationSeconds, null);
+    const unchanged = await snapshotRunDeletionData(pool, run.id);
     await confirm(context);
     await committed(run);
+    assert.deepEqual(await snapshotRunDeletionData(pool, run.id), unchanged);
     if (run.key) {
       const replay = await call("", "POST", run.input, run.key);
       assert.deepEqual(
@@ -736,7 +790,7 @@ try {
   }
   assert.deepEqual(await preserve(), protectedBefore);
   pass(
-    "Exact name and issuance. Three confirmed deletions, permanent creation-key rejection and unchanged shared records",
+    "Three confirmed deletions changed only the two target rows and added a success audit in application tables. Creation keys retired",
   );
 
   const sameNameSource = await create("same name, different target");
@@ -1178,10 +1232,62 @@ try {
     "Conflicting evidence, no evidence, and stale restore generation cannot report deletion",
   );
 
+  const oldLookup = await credential(normal, "LOOKUP");
+  const retained = await reader.lookup(normal.id, oldLookup);
+  assert.equal(retained.state, "CONFIRMED");
+  const recoveredGeneration = randomUUID();
+  await pool.query(
+    "UPDATE run_deletion.control SET enabled=false, generation=$1",
+    [recoveredGeneration],
+  );
+  await blocked(
+    () => reader.lookup(normal.id, oldLookup),
+    "run_delete_unavailable",
+  );
+  const recoveredReader = createRunDeletionStore(
+    scoped("LOOKUP"),
+    recoveredGeneration,
+  );
+  const recoveredIssuer = createRunDeletionIssuer(
+    scoped("ISSUE"),
+    recoveredGeneration,
+  );
+  await blocked(
+    () => recoveredReader.lookup(normal.id, oldLookup),
+    "run_delete_permission_required",
+  );
+  const freshLookup = await credential(
+    normal,
+    "LOOKUP",
+    recoveredReader,
+    recoveredIssuer,
+  );
+  assert.deepEqual(
+    await recoveredReader.lookup(normal.id, freshLookup),
+    retained,
+  );
+  const recoveredOperator = createRunDeletionStore(
+    scoped("DELETE"),
+    recoveredGeneration,
+  );
+  await blocked(
+    () => recoveredOperator.requestApproval(risk.id, "DELETE", privateValue()),
+    "run_delete_disabled",
+  );
+  pass(
+    "Recovery generation switched. Old grants rejected, confirmed receipt intact, deletion disabled",
+  );
+
   await writeFile(
     join(out, "result.json"),
     JSON.stringify(
-      { status: "PASS", report, replayTargets, generation },
+      {
+        status: "PASS",
+        report,
+        replayTargets,
+        generation,
+        recoveredGeneration,
+      },
       null,
       2,
     ) + "\n",
