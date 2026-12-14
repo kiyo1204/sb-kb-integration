@@ -752,6 +752,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                       </button>
                     )}
                     <label>
+                      <span>始点</span>
                       <select
                         aria-label="始点"
                         value={source}
@@ -762,6 +763,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                       </select>
                     </label>
                     <label>
+                      <span>終点</span>
                       <select
                         aria-label="終点"
                         value={target}

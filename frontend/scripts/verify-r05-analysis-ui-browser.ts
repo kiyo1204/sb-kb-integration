@@ -12,6 +12,7 @@ const ids = {
   session: "91000000-0000-4000-8000-000000000003",
   priorMap: "91000000-0000-4000-8000-000000000004",
   integrationMap: "91000000-0000-4000-8000-000000000005",
+  kbMap: "91000000-0000-4000-8000-000000000012",
   conceptA: "91000000-0000-4000-8000-000000000006",
   conceptB: "91000000-0000-4000-8000-000000000007",
   link: "91000000-0000-4000-8000-000000000008",
@@ -57,25 +58,60 @@ const prior = snapshot(ids.priorMap, "PRIOR");
 const integration = snapshot(ids.integrationMap, "INTEGRATION");
 const material = {
   body: {
-    title: "合成教材 R05",
-    videoRef: "",
+    title:
+      "【人工教材】光合成と炭素循環の仕組みを Scratch-Build・Kit-Build で整理し、根拠の異なる知識を統合するための比較学習教材（研究者テスト用）",
+    videoRef: undefined,
     sbInstructions: "合成SB案内",
     kbInstructions: "合成KB案内",
     integrationInstructions: "合成統合案内",
     integrationSeconds: 600,
     seedConceptItemIds: [],
   },
-  concepts: [],
-  links: [],
+  concepts: Array.from({ length: 24 }, (_, index) => ({
+    id: `92000000-0000-4000-8000-${String(index + 20).padStart(12, "0")}`,
+    sourceId: `93000000-0000-4000-8000-${String(index + 20).padStart(12, "0")}`,
+    label: `人工概念 ${index + 1} 生態系における大気中二酸化炭素と光エネルギーの循環`,
+  })),
+  links: Array.from({ length: 24 }, (_, index) => ({
+    id: `94000000-0000-4000-8000-${String(index + 20).padStart(12, "0")}`,
+    sourceId: `95000000-0000-4000-8000-${String(index + 20).padStart(12, "0")}`,
+    label: `人工の関係語 ${index + 1} 相互に影響を受けながら物質が循環する`,
+  })),
+};
+const testSeconds = 180;
+// Saved maps and replay history intentionally use the same long labels as the
+// kit so the responsive check covers persisted previews, not only the picker.
+const longPrior = {
+  ...prior,
+  concepts: prior.concepts.map((concept, index) => ({
+    ...concept,
+    label: material.concepts[index]?.label ?? concept.label,
+  })),
+  links: prior.links.map((link, index) => ({
+    ...link,
+    label: material.links[index]?.label ?? link.label,
+  })),
+};
+const longIntegration = {
+  ...integration,
+  concepts: integration.concepts.map((concept, index) => ({
+    ...concept,
+    label: material.concepts[index]?.label ?? concept.label,
+  })),
+  links: integration.links.map((link, index) => ({
+    ...link,
+    label: material.links[index]?.label ?? link.label,
+  })),
 };
 const sbMap = {
   id: ids.priorMap,
   map_kind: "SB",
-  state: prior,
+  state: longPrior,
   submitted_at: null,
 };
 const emptyR05 = () => ({
-  material,
+  material: { ...material, body: { ...material.body, integrationSeconds: null } },
+  independentStartEnabled: true,
   run: null,
   acceptance: null,
   data: null,
@@ -87,6 +123,7 @@ const workingR05 = () => ({
     id: ids.run,
     phase: "SB",
     revision: 2,
+    integrationSeconds: testSeconds,
     integrationStartedAt: null,
     lastCheck: null,
   },
@@ -100,8 +137,8 @@ const workingR05 = () => ({
         recorded_at: recordedAt,
         operation: {
           operationType: "MOVE_CONCEPT",
-          before: prior,
-          after: prior,
+          before: longPrior,
+          after: longPrior,
         },
       },
     ],
@@ -116,6 +153,67 @@ const workingR05 = () => ({
     },
   ],
 });
+const activeKbR05 = () => {
+  const kbMapId = ids.kbMap;
+  const kbState = {
+    ...longPrior,
+    mapId: kbMapId,
+    mapType: "KB",
+    concepts: longPrior.concepts.map((concept) => ({ ...concept, mapId: kbMapId })),
+    links: longPrior.links.map((link) => ({ ...link, mapId: kbMapId })),
+  };
+  return {
+    ...workingR05(),
+    run: {
+      id: ids.run,
+      phase: "KB",
+      revision: 3,
+      integrationSeconds: testSeconds,
+      integrationStartedAt: null,
+      lastCheck: null,
+    },
+    data: {
+      maps: [
+        { ...sbMap, submitted_at: recordedAt },
+        { id: kbMapId, map_kind: "KB", state: kbState, submitted_at: null },
+      ],
+      history: [],
+    },
+  };
+};
+const activeIntegrationR05 = () => {
+  const value = activeKbR05();
+  return {
+    ...value,
+    run: {
+      ...value.run,
+      phase: "INTEGRATION",
+      revision: 4,
+      integrationStartedAt: new Date().toISOString(),
+    },
+    data: {
+      maps: [
+        ...value.data.maps.map((map) => ({ ...map, submitted_at: recordedAt })),
+        { id: ids.integrationMap, map_kind: "INTEGRATION", state: longIntegration, submitted_at: null },
+      ],
+      history: workingR05().data.history,
+    },
+  };
+};
+const completedR05 = () => {
+  const value = activeIntegrationR05();
+  return {
+    ...value,
+    run: { ...value.run, phase: "COMPLETE", revision: 5 },
+    acceptance: { submission_kind: "MANUAL", accepted_at: recordedAt },
+    data: value.data
+      ? {
+          ...value.data,
+          maps: value.data.maps.map((map) => ({ ...map, submitted_at: recordedAt })),
+        }
+      : null,
+  };
+};
 const submittedR05 = () => {
   const value = workingR05();
   return {
@@ -135,7 +233,7 @@ const submittedR05 = () => {
 const availableState = {
   status: "AVAILABLE",
   reason: null,
-  state: integration,
+  state: longIntegration,
   capturedAt: recordedAt,
   submittedAt: null,
   eventId: null,
@@ -192,8 +290,8 @@ const analysis = {
       type: "PRIOR",
       status: "SUBMITTED",
       researchRole: "PRIOR",
-      concepts: prior.concepts,
-      links: prior.links,
+      concepts: longPrior.concepts,
+      links: longPrior.links,
       historyReplayStatus: "AVAILABLE",
       basedOnMapId: null,
       kitDefinitionId: null,
@@ -206,7 +304,7 @@ const analysis = {
       status: "DRAFT",
       researchRole: "INTEGRATION",
       concepts: [
-        ...integration.concepts,
+        ...longIntegration.concepts,
         // Synthetic Merge ancestry remains in research JSON but is not an active node.
         {
           id: "91000000-0000-4000-8000-000000000022",
@@ -218,7 +316,7 @@ const analysis = {
           provenance: [],
         },
       ],
-      links: integration.links,
+      links: longIntegration.links,
       historyReplayStatus: "UNAVAILABLE",
       basedOnMapId: ids.priorMap,
       kitDefinitionId: null,
@@ -242,14 +340,14 @@ const analysis = {
       eventId: ids.operation,
       serverTimestamp: recordedAt,
       elapsedMs: 4200,
-      before: prior,
-      after: prior,
+      before: longPrior,
+      after: longPrior,
       outcome: "SUCCESS",
       reasonCode: "accepted",
       eventType: "MAP_OPERATION",
       relatedEventId: null,
       actorType: "PARTICIPANT",
-      targetLabel: "合成概念 A",
+      targetLabel: longPrior.concepts[0]?.label,
     },
   ],
   operationCounts: { MOVE_CONCEPT: 1 },
@@ -288,6 +386,15 @@ async function readLayout(page: Page) {
   }));
 }
 
+async function readReturnAuthOverlap(page: Page) {
+  return page.evaluate(() => {
+    const back = document.querySelector(".r05-page .materials-header a")!.getBoundingClientRect();
+    const auth = document.querySelector(".auth-toolbar button")!.getBoundingClientRect();
+    return Math.max(0, Math.min(back.right, auth.right) - Math.max(back.left, auth.left)) *
+      Math.max(0, Math.min(back.bottom, auth.bottom) - Math.max(back.top, auth.top));
+  });
+}
+
 async function installSyntheticApi(
   page: Page,
   mode:
@@ -296,6 +403,7 @@ async function installSyntheticApi(
     | "r05-submitted"
     | "r05-loading"
     | "r05-error"
+    | "r05-active"
     | "analysis"
     | "analysis-manual"
     | "analysis-empty"
@@ -304,10 +412,13 @@ async function installSyntheticApi(
 ) {
   let currentR05: Record<string, unknown> =
     mode === "r05-working"
-      ? workingR05()
+      ? { ...workingR05(), material, independentStartEnabled: false }
       : mode === "r05-submitted"
         ? submittedR05()
         : emptyR05();
+  let startAttempt: { key: string | undefined; body: { executionId: string; integrationSeconds: number } } | undefined;
+  let startDisabled = mode === "r05-active";
+  let unavailable = mode === "r05-error";
   await page.addInitScript(() =>
     sessionStorage.setItem("stage1-access-token", "SYNTHETIC_ONLY"),
   );
@@ -320,9 +431,26 @@ async function installSyntheticApi(
     if (path === `/api/research/materials/${ids.version}/r05`) {
       if (request.method() === "GET") {
         if (mode === "r05-loading") return new Promise<void>(() => {});
-        if (mode === "r05-error")
+        if (unavailable) {
           return fulfillJson(route, { error: "synthetic_unavailable" }, 503);
+        }
+        if (startDisabled) {
+          return fulfillJson(route, { ...currentR05, independentStartEnabled: false });
+        }
         return fulfillJson(route, currentR05);
+      }
+      if (mode === "r05-active") {
+        const headers = request.headers();
+        const body = request.postDataJSON() as { executionId: string; integrationSeconds: number };
+        assert.equal(headers["x-r05-duration-contract"], "1");
+        assert.ok(headers["idempotency-key"]);
+        assert.ok(body.executionId);
+        assert.equal(body.integrationSeconds, testSeconds);
+        if (startAttempt) {
+          assert.deepEqual({ key: headers["idempotency-key"], body }, startAttempt);
+          return fulfillJson(route, { accepted: true });
+        }
+        startAttempt = { key: headers["idempotency-key"], body };
       }
       currentR05 = {
         ...emptyR05(),
@@ -330,16 +458,30 @@ async function installSyntheticApi(
           id: ids.run,
           phase: "LESSON",
           revision: 1,
+          integrationSeconds: testSeconds,
           integrationStartedAt: null,
           lastCheck: null,
         },
       };
+      if (mode === "r05-active") return route.abort("failed");
       return fulfillJson(route, { accepted: true }, 201);
     }
     if (path.endsWith(`/r05/${ids.run}/operations`)) {
       const command = request.postDataJSON() as { action?: string };
       if (command.action === "LESSON_COMPLETE") currentR05 = workingR05();
-      return fulfillJson(route, { outcome: { matched: true } });
+      if (mode === "r05-active" && command.action === "SUBMIT") {
+        const phase = (currentR05 as { run?: { phase?: string } }).run?.phase;
+        currentR05 = phase === "SB" ? activeKbR05()
+          : phase === "KB" ? activeIntegrationR05()
+          : completedR05();
+      }
+      return fulfillJson(route, {
+        outcome: {
+          matched: true,
+          concepts: { matched: 2, total: 2 },
+          relations: { matched: 1, total: 1 },
+        },
+      });
     }
     if (path === `/api/research/stage1/sessions/${ids.session}/analysis`) {
       if (mode === "analysis-loading") return new Promise<void>(() => {});
@@ -390,6 +532,10 @@ async function installSyntheticApi(
       });
     return fulfillJson(route, { error: "not_found" }, 404);
   });
+  return {
+    enableStart: () => { startDisabled = false; },
+    restoreService: () => { unavailable = false; },
+  };
 }
 
 const outputDirectory =
@@ -459,6 +605,12 @@ try {
       expectedText: "テスト状態を読み込めません",
     },
     {
+      name: "r05-active",
+      path: `/research/materials/${ids.version}/test`,
+      mode: "r05-active",
+      expectedText: "テスト未実施",
+    },
+    {
       name: "r05-unsubmitted",
       path: `/research/materials/${ids.version}/test`,
       mode: "r05-working",
@@ -502,8 +654,14 @@ try {
     },
   ];
   for (const viewport of [
+    { width: 1920, height: 1080 },
     { width: 1366, height: 768 },
     { width: 1440, height: 900 },
+    { width: 1280, height: 720 },
+    { width: 1024, height: 768 },
+    { width: 768, height: 900 },
+    { width: 390, height: 844 },
+    { width: 320, height: 760 },
   ]) {
     for (const scenario of scenarios) {
       const context = await browser.newContext({ viewport });
@@ -546,7 +704,7 @@ try {
             `Synthetic browser error in ${scenario.name}: ${message.text().slice(0, 300)}`,
           );
       });
-      await installSyntheticApi(page, scenario.mode);
+      const fixture = await installSyntheticApi(page, scenario.mode);
       observe("navigation-start", {
         ...location,
         urlKind: scenario.path.includes("/materials/")
@@ -597,6 +755,162 @@ try {
         const mapStatus = page.locator(".r05-map-submit-state strong");
         assert.equal(await mapStatus.textContent(), "未提出");
         assert.equal(await mapStatus.isVisible(), true);
+        const back = page.getByRole("link", { name: "教材へ戻る", exact: true });
+        const auth = page.getByRole("button", { name: "アクセスコードを切り替える", exact: true });
+        const overlap = await page.evaluate(() => {
+          const back = document.querySelector(".r05-page .materials-header a")!.getBoundingClientRect();
+          const auth = document.querySelector(".auth-toolbar button")!.getBoundingClientRect();
+          return Math.max(0, Math.min(back.right, auth.right) - Math.max(back.left, auth.left)) *
+            Math.max(0, Math.min(back.bottom, auth.bottom) - Math.max(back.top, auth.top));
+        });
+        assert.equal(overlap, 0, `R05 return and auth links overlap at ${viewport.width}px`);
+        assert.equal(await back.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          return [0.1, 0.5, 0.9].filter((point) => {
+            const target = document.elementFromPoint(rect.left + rect.width * point, rect.top + rect.height / 2);
+            return !!target && node.contains(target);
+          }).length;
+        }), 3, `R05 return link remains clickable at ${viewport.width}px`);
+        assert.ok(await auth.isVisible());
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),
+          viewport.width, `R05 viewport horizontal overflow at ${viewport.width}px`);
+        const header = await page.locator(".materials-header").boundingBox();
+        const toolbar = await page.locator(".auth-toolbar").boundingBox();
+        assert.ok(header && toolbar && header.y >= toolbar.y + toolbar.height,
+          `R05 auth controls occupy a separate row at ${viewport.width}px`);
+        if (viewport.width <= 390) {
+          await back.focus();
+          assert.equal(await back.evaluate((node) => node.matches(":focus-visible")), true);
+          assert.equal(await back.isEnabled(), true);
+          await page.keyboard.press("Shift+Tab");
+          assert.equal(await auth.evaluate((node) => node === document.activeElement), true);
+          await page.keyboard.press("Tab");
+          assert.equal(await back.evaluate((node) => node === document.activeElement), true);
+        }
+      }
+      if (scenario.name === "r05-active") {
+        const duration = page.getByRole("spinbutton", { name: /R05テスト専用の統合制限時間/ });
+        const start = page.getByRole("button", { name: "テストを開始", exact: true });
+        await duration.waitFor();
+        assert.equal(await duration.getAttribute("required"), "");
+        assert.equal(await duration.inputValue(), "");
+        assert.equal(await start.isEnabled(), false);
+        for (const invalid of ["0", "1.5", "2147483648"]) {
+          await duration.fill(invalid);
+          assert.equal(await start.isEnabled(), false);
+          assert.equal(await duration.evaluate((node: HTMLInputElement) => node.validity.valid), false);
+        }
+        await duration.fill(String(testSeconds));
+        await page.getByText("現在、新しいR05テストの開始を停止しています。", { exact: true }).waitFor();
+        assert.equal(await start.isEnabled(), false);
+        fixture.enableStart();
+        await page.getByRole("button", { name: "開始可否を再確認", exact: true }).click();
+        await page.getByText("現在、新しいR05テストの開始を停止しています。", { exact: true }).waitFor({ state: "detached" });
+        assert.equal(await duration.inputValue(), String(testSeconds));
+        await duration.focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await start.evaluate((node) => node === document.activeElement && node.matches(":focus-visible")), true);
+        await page.keyboard.press("Shift+Tab");
+        assert.equal(await duration.evaluate((node) => node === document.activeElement), true);
+        await page.keyboard.press("Tab");
+        for (const control of [duration, start]) {
+          const bounds = await control.boundingBox();
+          assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+        }
+        assert.equal((await readLayout(page)).scrollWidth, viewport.width);
+        await page.screenshot({ path: join(outputDirectory, `r05-independent-start-${viewport.width}x${viewport.height}.png`), fullPage: true });
+        await page.keyboard.press("Enter");
+        const recheck = page.getByRole("button", { name: "開始結果を再確認", exact: true });
+        await page.getByRole("alert").filter({ hasText: "同じ開始ボタンで結果を再確認" }).waitFor();
+        assert.equal(await duration.inputValue(), String(testSeconds));
+        assert.equal(await duration.isEnabled(), false);
+        await recheck.click();
+        await page.getByRole("heading", { name: "授業・動画", exact: true }).waitFor();
+        await page.getByRole("checkbox", { name: "視聴・内容の確認を終えました", exact: true }).check();
+        const continueButton = page.getByRole("button", { name: "Scratch-Buildへ進む", exact: true });
+        await continueButton.focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
+        await setNewUiEnabled(page, true);
+        const relationInput = page.getByRole("textbox", { name: "概念・リンク名", exact: true });
+        await relationInput.fill("人工検証用の非常に長い関係語を折り返して入力欄と操作ボタンが狭い画面からはみ出さないことを確認するための名称");
+        await page.getByRole("combobox", { name: "始点", exact: true }).selectOption(ids.conceptA);
+        await page.getByRole("combobox", { name: "終点", exact: true }).selectOption(ids.conceptB);
+        const formBounds = await page.locator(".r05-map-workspace > .assessment-actions").evaluate((form) => {
+          const parent = form.getBoundingClientRect();
+          const controls = Array.from(form.querySelectorAll("input, select, button"))
+            .filter((element) => (element as HTMLElement).getClientRects().length > 0)
+            .map((element) => {
+              const rect = element.getBoundingClientRect();
+              return { left: rect.left, right: rect.right };
+            });
+          return { left: parent.left, right: parent.right, controls };
+        });
+        assert.ok(formBounds.controls.length >= 6);
+        assert.ok(formBounds.controls.every((rect) => rect.left >= 0 && rect.right <= viewport.width),
+          `active R05 form controls remain visible at ${viewport.width}px: ${JSON.stringify(formBounds)}`);
+        assert.ok(await page.getByText("始点", { exact: true }).isVisible());
+        assert.ok(await page.getByText("終点", { exact: true }).isVisible());
+        await page.getByRole("button", { name: "状態を更新", exact: true }).focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
+        await relationInput.fill("");
+        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
+        const canvasViewport = page.locator(".concept-canvas-viewport");
+        if (viewport.width <= 768) {
+          const canvasScroll = await canvasViewport.evaluate((element) => {
+            const before = element.scrollLeft;
+            const maximum = element.scrollWidth - element.clientWidth;
+            element.scrollLeft = maximum;
+            const reached = element.scrollLeft > before;
+            element.scrollLeft = before;
+            return { maximum, reached };
+          });
+          assert.ok(canvasScroll.maximum > 0 && canvasScroll.reached,
+            `R05 canvas keeps its own horizontal scroll at ${viewport.width}px`);
+        }
+        const palette = page.locator(".r05-map-workspace > .kit-palette");
+        await palette.scrollIntoViewIfNeeded();
+        const paletteMetrics = await palette.evaluate((element) => {
+          const last = element.querySelector("button:last-of-type") as HTMLButtonElement | null;
+          element.scrollTop = element.scrollHeight;
+          const bounds = last?.getBoundingClientRect();
+          const clip = element.getBoundingClientRect();
+          return {
+            itemCount: element.querySelectorAll("button").length,
+            scrollTop: element.scrollTop,
+            scrollHeight: element.scrollHeight,
+            clientHeight: element.clientHeight,
+            lastItemVisible: !!bounds && bounds.bottom <= clip.bottom && bounds.top >= clip.top,
+          };
+        });
+        assert.equal(paletteMetrics.itemCount, 24);
+        assert.ok(paletteMetrics.scrollHeight > paletteMetrics.clientHeight);
+        assert.ok(paletteMetrics.scrollTop > 0);
+        assert.equal(paletteMetrics.lastItemVisible, true,
+          `last KB kit item is reachable inside its scroll area at ${viewport.width}px`);
+        await page.screenshot({
+          path: join(outputDirectory, `r05-active-kb-${viewport.width}x${viewport.height}.png`),
+          fullPage: true,
+        });
+        await page.getByRole("button", { name: "一致を確認", exact: true }).click();
+        await page.getByRole("status").filter({ hasText: "一致：概念" }).waitFor();
+        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+        await page.getByText(/R05の制限時間：180秒/).waitFor();
+        const mapPicker = page.getByRole("combobox", { name: "表示するMap" });
+        await mapPicker.selectOption(ids.priorMap);
+        await page.locator(".r05-history-section summary").click();
+        await page.getByRole("button", { name: "変更前を見る", exact: true }).click();
+        await page.getByText(/履歴の状態を表示中です/).waitFor();
+        assert.equal(await page.getByRole("button", { name: "このMapを提出", exact: true }).count(), 0);
+        assert.equal((await readLayout(page)).scrollWidth, viewport.width);
+        await page.getByRole("button", { name: "現在状態へ戻る", exact: true }).click();
+        await mapPicker.selectOption("CURRENT");
+        await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByText("テスト実施済み（手動提出）", { exact: true }).waitFor();
       }
       if (scenario.name === "r05-submitted") {
         const mapStatus = page.locator(".r05-map-submit-state strong");
@@ -611,6 +925,11 @@ try {
         await page
           .getByText("読み込み中…", { exact: true })
           .waitFor({ state: "detached" });
+        await page.screenshot({ path: join(outputDirectory, `r05-recovery-503-${viewport.width}x${viewport.height}.png`), fullPage: true });
+        fixture.restoreService();
+        await page.getByRole("button", { name: "状態を再取得", exact: true }).click();
+        await page.getByRole("spinbutton", { name: /R05テスト専用の統合制限時間/ }).waitFor();
+        assert.equal(await page.getByRole("alert").count(), 0);
       }
       if (scenario.mode === "analysis-manual") {
         const metadata = page.getByText(/^教材版ID：.* · 統合マップ：手動提出$/);
@@ -731,6 +1050,7 @@ try {
       }
       if (
         scenario.name === "r05-unsubmitted" ||
+        scenario.name === "r05-active" ||
         scenario.name === "analysis-mixed"
       ) {
         const text = await page.locator("body").innerText();
@@ -741,11 +1061,16 @@ try {
         );
         await page.screenshot({ path: beforePath, fullPage: true });
         const beforeLayout = await readLayout(page);
-        assert.equal(
-          beforeLayout.scrollWidth <= beforeLayout.clientWidth,
-          true,
-          `${scenario.name} baseline horizontal overflow at ${viewport.width}`,
-        );
+        const beforeReturnAuthOverlap = scenario.name === "r05-unsubmitted"
+          ? await readReturnAuthOverlap(page)
+          : null;
+        if (scenario.name !== "r05-active") {
+          assert.equal(
+            beforeLayout.scrollWidth <= beforeLayout.clientWidth,
+            true,
+            `${scenario.name} baseline horizontal overflow at ${viewport.width}`,
+          );
+        }
 
         await setNewUiEnabled(page, true);
         const afterPath = join(
@@ -754,13 +1079,18 @@ try {
         );
         await page.screenshot({ path: afterPath, fullPage: true });
         const afterLayout = await readLayout(page);
+        const afterReturnAuthOverlap = scenario.name === "r05-unsubmitted"
+          ? await readReturnAuthOverlap(page)
+          : null;
+        if (scenario.name === "r05-unsubmitted")
+          assert.equal(afterReturnAuthOverlap, 0, `return link and auth control do not overlap at ${viewport.width}px`);
         assert.equal(
           afterLayout.scrollWidth <= afterLayout.clientWidth,
           true,
           `${scenario.name} horizontal overflow at ${viewport.width}`,
         );
         const actionSelector =
-          scenario.name === "r05-unsubmitted"
+          scenario.name === "r05-unsubmitted" || scenario.name === "r05-active"
             ? ".r05-status-card button, .r05-map-workspace button"
             : ".stage1-analysis-exports button";
         const actionBounds = await page
@@ -769,7 +1099,8 @@ try {
             elements
               .filter(
                 (element) =>
-                  (element as HTMLElement).getClientRects().length > 0,
+                  (element as HTMLElement).getClientRects().length > 0 &&
+                  !element.closest(".concept-canvas"),
               )
               .map((element) => {
                 const rect = element.getBoundingClientRect();
@@ -780,13 +1111,13 @@ try {
           actionBounds.every(
             (rect) => rect.left >= 0 && rect.right <= viewport.width,
           ),
-          `${scenario.name} action controls remain within the ${viewport.width}px viewport`,
+          `${scenario.name} action controls remain within the ${viewport.width}px viewport: ${JSON.stringify(actionBounds)}`,
         );
         metrics.push({
           name: scenario.name,
           viewport,
-          before: { screenshot: beforePath, ...beforeLayout },
-          after: { screenshot: afterPath, ...afterLayout },
+          before: { screenshot: beforePath, ...beforeLayout, returnAuthOverlapArea: beforeReturnAuthOverlap },
+          after: { screenshot: afterPath, ...afterLayout, returnAuthOverlapArea: afterReturnAuthOverlap },
           textLength: text.length,
         });
       }
@@ -846,5 +1177,5 @@ try {
 }
 if (cleanupError) throw cleanupError;
 console.log(
-  `R05/research analysis UI comparison: PASS (synthetic API fixtures; Edge; 1366x768 and 1440x900). Screenshots: ${outputDirectory}`,
+  `R05/research analysis UI comparison: PASS (synthetic API fixtures; ${process.env.BROWSER_CHANNEL ?? "msedge"}; 8 viewport widths). Screenshots: ${outputDirectory}`,
 );
