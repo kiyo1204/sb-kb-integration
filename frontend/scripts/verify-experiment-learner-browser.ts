@@ -1,5 +1,6 @@
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
+import { checkFeedbackHeading } from "./map-readability-check";
 import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { checkIntegrationCanvas, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
@@ -1346,6 +1347,7 @@ learnerFlow: try {
   const inlineFeedback = page.getByRole("region", { name: "Kit-Buildの判定結果" });
   const clearFeedback = inlineFeedback.getByRole("button", { name: "フィードバックを消す", exact: true });
   await inlineFeedback.getByText("不一致", { exact: true }).waitFor();
+  await checkFeedbackHeading(inlineFeedback, false);
   assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 0/1");
   assert.doesNotMatch(await inlineFeedback.innerText(), /概念 \d+\/\d+/);
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -1737,6 +1739,7 @@ learnerFlow: try {
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
   await inlineFeedback.getByText("一致", { exact: true }).waitFor();
+  await checkFeedbackHeading(inlineFeedback, true);
   assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 1/1");
   const coloredLinks = page.locator(".link-connector-label[aria-description^=判定]");
   await coloredLinks.first().waitFor();

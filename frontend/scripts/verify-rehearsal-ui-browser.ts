@@ -1,5 +1,6 @@
 // Synthetic display fixtures only. No database, credentials or real participant data.
 import assert from "node:assert/strict";
+import { checkFeedbackHeading } from "./map-readability-check";
 import { checkKitPalette } from "./kit-palette-check";
 import { verifyKitDrawerDrop } from "./kit-drawer-drop-check";
 import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
@@ -1933,6 +1934,7 @@ try {
       );
       const feedback = activeTutorialPanel.getByRole("region", { name: "キットのフィードバック" });
       assert.equal(await feedback.locator(".kit-feedback-counts").innerText(), "関係 1/2");
+      await checkFeedbackHeading(feedback, false);
       const [paletteBox, feedbackBox, canvasBox] = await Promise.all([
         kbPalette.boundingBox(),
         feedback.boundingBox(),
@@ -2080,6 +2082,7 @@ try {
     );
     assert.equal(await checkButton.isEnabled(), true);
     assert.equal(await activeTutorialPanel.locator(".kit-feedback-counts").innerText(), "関係 2/2");
+    await checkFeedbackHeading(activeTutorialPanel, true);
     assert.equal(await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).isDisabled(), true);
 
     const requiredEdge = activeTutorialPanel

@@ -4615,7 +4615,7 @@ function MapEditorShell({
       {visibleKitFeedback && (
         <section className="kit-feedback-inline" aria-label="Kit-Buildの判定結果">
           <div role="status">
-            <KitBuildFeedbackResultDisplay result={visibleKitFeedback.result} relationsOnly />
+            <KitBuildFeedbackResultDisplay result={visibleKitFeedback.result} relationsOnly showSymbol={experimentKB} />
             {!visibleKitFeedback.result.configurationComplete && <p>{uiText(visibleKitFeedback.result.message)}</p>}
             {draftKey !== null && <p>接続編集中のヒントです。最終提出の判定には反映されません。</p>}
           </div>
@@ -5392,14 +5392,17 @@ export function KitBuildFeedbackResultDisplay({
   result,
   freshness,
   relationsOnly = false,
+  showSymbol = false,
 }: {
   result: KitBuildFeedbackDisplayResult;
   freshness?: KitFeedbackFreshness;
   relationsOnly?: boolean;
+  showSymbol?: boolean;
 }) {
   return (
     <>
       <p className={`kit-feedback-result-heading ${result.matched ? "is-matched" : "is-unmatched"}`}>
+        {showSymbol && <span className="kit-feedback-symbol" aria-hidden="true" />}
         {result.matched ? "一致" : "不一致"}
       </p>
       {result.message && !relationsOnly && <p>{uiText(result.message)}</p>}
