@@ -27,6 +27,7 @@ async function call(
       Authorization: "Bearer " + auth,
       "Content-Type": "application/json",
       "Idempotency-Key": key,
+      "X-R05-Duration-Contract": "1",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -34,7 +35,7 @@ async function call(
   assert.equal(r.status, status, method + " " + path + " " + (d.error ?? ""));
   return d;
 }
-async function fixture(seconds: number) {
+async function fixture() {
   const g = await call(
     "/research/goal-maps/import",
     "POST",
@@ -75,7 +76,7 @@ async function fixture(seconds: number) {
       integrationInstructions: "TEST ONLY integration",
       kitId: g.kitDefinitionId,
       seedConceptItemIds: [asset.concepts[0].id],
-      integrationSeconds: seconds,
+      integrationSeconds: null,
     },
   });
   return call("/research/materials/" + d.id + "/publish", "POST", {
@@ -167,7 +168,7 @@ async function throughKB(v: string, id: string, e: string) {
   await operation(v, id, e, "SUBMIT");
 }
 try {
-  const version = await fixture(180),
+  const version = await fixture(),
     v = version.id,
     e = randomUUID(),
     startKey = randomUUID();
@@ -191,7 +192,7 @@ try {
   await call(root(v), "GET", undefined, 401, randomUUID(), "");
   if (s)
     for (const [path, method, body] of [
-      [root(v), "POST", { executionId: e }],
+      [root(v), "POST", { executionId: e, integrationSeconds: 180 }],
       [root(v), "GET", undefined],
       [
         root(v) + "/" + randomUUID(),
@@ -220,12 +221,17 @@ try {
     return { snapshot, eventJson: JSON.stringify(rows) };
   };
   const before = await baseline();
-  const a = await call(root(v), "POST", { executionId: e }, 200, startKey);
+  const a = await call(root(v), "POST", { executionId: e, integrationSeconds: 180 }, 200, startKey);
   assert.deepEqual(
-    await call(root(v), "POST", { executionId: e }, 200, startKey),
+    await call(root(v), "POST", { executionId: e, integrationSeconds: 180 }, 200, startKey),
     a,
   );
-  await call(root(v), "POST", { executionId: randomUUID() }, 409);
+  await call(root(v), "POST", { executionId: randomUUID(), integrationSeconds: 180 }, 409);
+  await call(root(v), "POST", { executionId: e, integrationSeconds: 179 }, 409, startKey);
+  const independent = await call(root(v));
+  assert.equal(independent.material.body.integrationSeconds, null);
+  assert.equal(independent.run.integrationSeconds, 180);
+  assert.equal(independent.run.independentDuration, true);
   await throughKB(v, a.id, e);
   let view = await call(root(v));
   let map = view.data.maps.find(
@@ -379,7 +385,7 @@ try {
   });
   assert.ok((await call(root(v))).acceptance);
   assert.equal((await call(root(v))).run, null);
-  await call(root(v), "POST", { executionId: randomUUID() }, 409);
+  await call(root(v), "POST", { executionId: randomUUID(), integrationSeconds: 180 }, 409);
   assert.deepEqual(
     await baseline(),
     afterExport,
@@ -415,9 +421,9 @@ try {
       .rows[0].label,
     pinned.label,
   );
-  const auto = await fixture(1),
+  const auto = await fixture(),
     ae = randomUUID(),
-    ar = await call(root(auto.id), "POST", { executionId: ae });
+    ar = await call(root(auto.id), "POST", { executionId: ae, integrationSeconds: 1 });
   await throughKB(auto.id, ar.id, ae);
   let finished = false;
   for (let i = 0; i < 50; i++) {
@@ -433,9 +439,9 @@ try {
     (await call(root(auto.id))).acceptance.submission_kind,
     "AUTOMATIC",
   );
-  const interrupted = await fixture(180),
+  const interrupted = await fixture(),
     ie = randomUUID(),
-    ir = await call(root(interrupted.id), "POST", { executionId: ie });
+    ir = await call(root(interrupted.id), "POST", { executionId: ie, integrationSeconds: 180 });
   await operation(
     interrupted.id,
     ir.id,
@@ -473,7 +479,7 @@ try {
     await call(
       root(interrupted.id),
       "POST",
-      { executionId: randomUUID() },
+      { executionId: randomUUID(), integrationSeconds: 180 },
       409,
     );
   } finally {
@@ -488,9 +494,9 @@ try {
     200,
     deleteKey,
   );
-  await call(root(interrupted.id), "POST", { executionId: randomUUID() });
+  await call(root(interrupted.id), "POST", { executionId: randomUUID(), integrationSeconds: 180 });
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") {
-    const browserMaterial = await fixture(180);
+    const browserMaterial = await fixture();
     const child = spawn(
       process.execPath,
       [process.env.npm_execpath!, "run", "test:r05-browser"],

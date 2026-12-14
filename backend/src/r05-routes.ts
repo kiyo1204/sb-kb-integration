@@ -14,6 +14,8 @@ import {
   deleteR05,
   deletionR05,
 } from "./r05-execution.js";
+const supportsDuration = (request: Request) => request.header("X-R05-Duration-Contract") === "1";
+
 export function registerR05Routes(app: Express, pool: Pool) {
   const base = "/api/research/materials/:version/r05";
   const handle =
@@ -65,14 +67,14 @@ export function registerR05Routes(app: Express, pool: Pool) {
     };
   app.get(
     base,
-    handle((q, r) => viewR05(pool, principalOf(r), q.params.version as string)),
+    handle((q, r) => viewR05(pool, principalOf(r), q.params.version as string, supportsDuration(q))),
   );
   app.post(
     base,
     handle((q, r) => {
       if (
-        !q.body ||
-        Object.keys(q.body).length !== 1 ||
+        !q.body || typeof q.body !== "object" || Array.isArray(q.body) ||
+        Object.keys(q.body).some((field) => !["executionId", "integrationSeconds"].includes(field)) ||
         !isUuid(q.body.executionId)
       )
         throw new R05StorageError("invalid_request", 400);
@@ -81,7 +83,11 @@ export function registerR05Routes(app: Express, pool: Pool) {
         principalOf(r),
         q.params.version as string,
         q.header("Idempotency-Key") ?? "",
-        q.body.executionId,
+        {
+          executionId: q.body.executionId,
+          integrationSeconds: q.body.integrationSeconds,
+          independentDuration: supportsDuration(q),
+        },
       );
     }),
   );
@@ -95,6 +101,7 @@ export function registerR05Routes(app: Express, pool: Pool) {
         q.params.id as string,
         q.header("Idempotency-Key") ?? "",
         q.body ?? {},
+        supportsDuration(q),
       ),
     ),
   );

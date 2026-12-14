@@ -52,7 +52,7 @@ const body = {
   integrationInstructions: "TEST ONLY integration",
   kitId: goal.kitDefinitionId,
   seedConceptItemIds: [asset.concepts[0].id],
-  integrationSeconds: 601,
+  integrationSeconds: null,
 };
 const saved = await api(`/research/materials/${draft.id}`, "PUT", {
     expectedRevision: draft.editRevision,

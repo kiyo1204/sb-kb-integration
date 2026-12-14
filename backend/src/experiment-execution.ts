@@ -1,3 +1,4 @@
+import { markIntegrationDurationWriter } from "./integration-duration-config.js";
 import {loadResearchTextSafety,ResearchSafetyError} from "./research-output-safety.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Express, Request, Response, NextFunction } from "express";
@@ -275,6 +276,7 @@ export function registerExperimentExecutionRoutes(app: Express, pool: Pool) {
             message: "実施状態と参加者登録を確認してください。",
           });
       }
+      await markIntegrationDurationWriter(c);
       const result = (
         await c.query(
           "UPDATE experiment_runs SET state='RUNNING',started_at=clock_timestamp() WHERE id=$1 RETURNING id,state,started_at AS \"startedAt\"",

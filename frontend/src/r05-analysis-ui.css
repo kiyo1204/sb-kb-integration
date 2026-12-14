@@ -388,6 +388,20 @@
   }
 }
 
+[data-r05-analysis-ui] .r05-page .r05-duration-setting {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-duration-setting input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* R05 responsive layout. Keep map-canvas geometry and zoom in the shared editor. */
 @media (min-width: 601px) {
   [data-r05-analysis-ui] #root:has(> .r05-page) {

@@ -123,7 +123,7 @@ try {
     integrationInstructions: "TEST ONLY integration",
     kitId: goal.kitDefinitionId,
     seedConceptItemIds: [part],
-    integrationSeconds: 601,
+    integrationSeconds: null,
   };
   const s = (
     await call(`/research/materials/${d.id}`, "PUT", {
@@ -255,7 +255,7 @@ try {
     )
   ).rows[0];
   assert.equal(stored.protocol_key, "SBKB_INTEGRATION_V1");
-  assert.equal(stored.group_activity_seconds, 601);
+  assert.equal(stored.group_activity_seconds, null);
   assert.equal(stored.research_kit_definition_id, goal.kitDefinitionId);
   assert.ok(stored.code_hash === tokenHash(code1));
   const snapshot = await state(sid);

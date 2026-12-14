@@ -57,6 +57,7 @@ export function parse(args: string[]) {
       "report-kb-skips",
       "safety",
       "suite",
+      "duration-modes",
       "scale",
       "serve",
     ].includes(action)
@@ -286,6 +287,7 @@ function child(script: string, url: string, password: string) {
     "verify-receipt-lookup": "test:observation-receipt-lookup",
     safety: "test:mock-reset-safety",
     suite: "test:research-event-suite",
+    "duration-modes": "test:integration-duration-modes",
     scale: "test:event-scale",
     serve: "dev",
   };
@@ -336,7 +338,7 @@ export async function main(args: string[]) {
   let released = false;
   try {
     await guard(c, manifest);
-    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "scale", "serve"].includes(action)) {
+    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "scale", "serve"].includes(action)) {
       c.release();
       released = true;
       await pool.end();

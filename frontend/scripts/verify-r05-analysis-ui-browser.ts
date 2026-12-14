@@ -78,6 +78,7 @@ const material = {
     label: `人工の関係語 ${index + 1} 相互に影響を受けながら物質が循環する`,
   })),
 };
+const testSeconds = 180;
 // Saved maps and replay history intentionally use the same long labels as the
 // kit so the responsive check covers persisted previews, not only the picker.
 const longPrior = {
@@ -109,7 +110,8 @@ const sbMap = {
   submitted_at: null,
 };
 const emptyR05 = () => ({
-  material,
+  material: { ...material, body: { ...material.body, integrationSeconds: null } },
+  independentStartEnabled: true,
   run: null,
   acceptance: null,
   data: null,
@@ -121,6 +123,7 @@ const workingR05 = () => ({
     id: ids.run,
     phase: "SB",
     revision: 2,
+    integrationSeconds: testSeconds,
     integrationStartedAt: null,
     lastCheck: null,
   },
@@ -165,6 +168,7 @@ const activeKbR05 = () => {
       id: ids.run,
       phase: "KB",
       revision: 3,
+      integrationSeconds: testSeconds,
       integrationStartedAt: null,
       lastCheck: null,
     },
@@ -177,11 +181,30 @@ const activeKbR05 = () => {
     },
   };
 };
-const completedR05 = () => {
+const activeIntegrationR05 = () => {
   const value = activeKbR05();
   return {
     ...value,
-    run: { ...value.run, phase: "COMPLETE", revision: 4 },
+    run: {
+      ...value.run,
+      phase: "INTEGRATION",
+      revision: 4,
+      integrationStartedAt: new Date().toISOString(),
+    },
+    data: {
+      maps: [
+        ...value.data.maps.map((map) => ({ ...map, submitted_at: recordedAt })),
+        { id: ids.integrationMap, map_kind: "INTEGRATION", state: longIntegration, submitted_at: null },
+      ],
+      history: workingR05().data.history,
+    },
+  };
+};
+const completedR05 = () => {
+  const value = activeIntegrationR05();
+  return {
+    ...value,
+    run: { ...value.run, phase: "COMPLETE", revision: 5 },
     acceptance: { submission_kind: "MANUAL", accepted_at: recordedAt },
     data: value.data
       ? {
@@ -230,6 +253,7 @@ const analysis = {
     materialTitle: "合成教材 R05",
     materialVersion: 2,
     integrationSeconds: 600,
+    integrationDeadlineMode: "timed",
   },
   integrationStates: {
     mapId: ids.integrationMap,
@@ -381,16 +405,20 @@ async function installSyntheticApi(
     | "r05-error"
     | "r05-active"
     | "analysis"
+    | "analysis-manual"
     | "analysis-empty"
     | "analysis-loading"
     | "analysis-error",
 ) {
   let currentR05: Record<string, unknown> =
     mode === "r05-working"
-      ? workingR05()
+      ? { ...workingR05(), material, independentStartEnabled: false }
       : mode === "r05-submitted"
         ? submittedR05()
         : emptyR05();
+  let startAttempt: { key: string | undefined; body: { executionId: string; integrationSeconds: number } } | undefined;
+  let startDisabled = mode === "r05-active";
+  let unavailable = mode === "r05-error";
   await page.addInitScript(() =>
     sessionStorage.setItem("stage1-access-token", "SYNTHETIC_ONLY"),
   );
@@ -403,9 +431,26 @@ async function installSyntheticApi(
     if (path === `/api/research/materials/${ids.version}/r05`) {
       if (request.method() === "GET") {
         if (mode === "r05-loading") return new Promise<void>(() => {});
-        if (mode === "r05-error")
+        if (unavailable) {
           return fulfillJson(route, { error: "synthetic_unavailable" }, 503);
+        }
+        if (startDisabled) {
+          return fulfillJson(route, { ...currentR05, independentStartEnabled: false });
+        }
         return fulfillJson(route, currentR05);
+      }
+      if (mode === "r05-active") {
+        const headers = request.headers();
+        const body = request.postDataJSON() as { executionId: string; integrationSeconds: number };
+        assert.equal(headers["x-r05-duration-contract"], "1");
+        assert.ok(headers["idempotency-key"]);
+        assert.ok(body.executionId);
+        assert.equal(body.integrationSeconds, testSeconds);
+        if (startAttempt) {
+          assert.deepEqual({ key: headers["idempotency-key"], body }, startAttempt);
+          return fulfillJson(route, { accepted: true });
+        }
+        startAttempt = { key: headers["idempotency-key"], body };
       }
       currentR05 = {
         ...emptyR05(),
@@ -413,10 +458,12 @@ async function installSyntheticApi(
           id: ids.run,
           phase: "LESSON",
           revision: 1,
+          integrationSeconds: testSeconds,
           integrationStartedAt: null,
           lastCheck: null,
         },
       };
+      if (mode === "r05-active") return route.abort("failed");
       return fulfillJson(route, { accepted: true }, 201);
     }
     if (path.endsWith(`/r05/${ids.run}/operations`)) {
@@ -424,7 +471,9 @@ async function installSyntheticApi(
       if (command.action === "LESSON_COMPLETE") currentR05 = workingR05();
       if (mode === "r05-active" && command.action === "SUBMIT") {
         const phase = (currentR05 as { run?: { phase?: string } }).run?.phase;
-        currentR05 = phase === "SB" ? activeKbR05() : completedR05();
+        currentR05 = phase === "SB" ? activeKbR05()
+          : phase === "KB" ? activeIntegrationR05()
+          : completedR05();
       }
       return fulfillJson(route, {
         outcome: {
@@ -456,6 +505,12 @@ async function installSyntheticApi(
               },
             }
           : analysis;
+      if (mode === "analysis-manual") {
+        return fulfillJson(route, {
+          ...value,
+          experiment: { ...value.experiment, integrationSeconds: null, integrationDeadlineMode: "manual_only" },
+        });
+      }
       return fulfillJson(route, value);
     }
     if (path.startsWith(`/api/research/stage1/sessions/${ids.session}/maps/`))
@@ -477,6 +532,10 @@ async function installSyntheticApi(
       });
     return fulfillJson(route, { error: "not_found" }, 404);
   });
+  return {
+    enableStart: () => { startDisabled = false; },
+    restoreService: () => { unavailable = false; },
+  };
 }
 
 const outputDirectory =
@@ -570,6 +629,12 @@ try {
       expectedText: "状態記録なし／算出不可：未提出",
     },
     {
+      name: "analysis-manual-only-null",
+      path: `/research/stage1/${ids.session}/analysis`,
+      mode: "analysis-manual",
+      expectedText: "統合マップ：手動提出",
+    },
+    {
       name: "analysis-empty-missing",
       path: `/research/stage1/${ids.session}/analysis`,
       mode: "analysis-empty",
@@ -639,7 +704,7 @@ try {
             `Synthetic browser error in ${scenario.name}: ${message.text().slice(0, 300)}`,
           );
       });
-      await installSyntheticApi(page, scenario.mode);
+      const fixture = await installSyntheticApi(page, scenario.mode);
       observe("navigation-start", {
         ...location,
         urlKind: scenario.path.includes("/materials/")
@@ -724,8 +789,42 @@ try {
         }
       }
       if (scenario.name === "r05-active") {
-        await page.getByRole("button", { name: "テストを開始", exact: true }).focus();
+        const duration = page.getByRole("spinbutton", { name: /R05テスト専用の統合制限時間/ });
+        const start = page.getByRole("button", { name: "テストを開始", exact: true });
+        await duration.waitFor();
+        assert.equal(await duration.getAttribute("required"), "");
+        assert.equal(await duration.inputValue(), "");
+        assert.equal(await start.isEnabled(), false);
+        for (const invalid of ["0", "1.5", "2147483648"]) {
+          await duration.fill(invalid);
+          assert.equal(await start.isEnabled(), false);
+          assert.equal(await duration.evaluate((node: HTMLInputElement) => node.validity.valid), false);
+        }
+        await duration.fill(String(testSeconds));
+        await page.getByText("現在、新しいR05テストの開始を停止しています。", { exact: true }).waitFor();
+        assert.equal(await start.isEnabled(), false);
+        fixture.enableStart();
+        await page.getByRole("button", { name: "開始可否を再確認", exact: true }).click();
+        await page.getByText("現在、新しいR05テストの開始を停止しています。", { exact: true }).waitFor({ state: "detached" });
+        assert.equal(await duration.inputValue(), String(testSeconds));
+        await duration.focus();
+        await page.keyboard.press("Tab");
+        assert.equal(await start.evaluate((node) => node === document.activeElement && node.matches(":focus-visible")), true);
+        await page.keyboard.press("Shift+Tab");
+        assert.equal(await duration.evaluate((node) => node === document.activeElement), true);
+        await page.keyboard.press("Tab");
+        for (const control of [duration, start]) {
+          const bounds = await control.boundingBox();
+          assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+        }
+        assert.equal((await readLayout(page)).scrollWidth, viewport.width);
+        await page.screenshot({ path: join(outputDirectory, `r05-independent-start-${viewport.width}x${viewport.height}.png`), fullPage: true });
         await page.keyboard.press("Enter");
+        const recheck = page.getByRole("button", { name: "開始結果を再確認", exact: true });
+        await page.getByRole("alert").filter({ hasText: "同じ開始ボタンで結果を再確認" }).waitFor();
+        assert.equal(await duration.inputValue(), String(testSeconds));
+        assert.equal(await duration.isEnabled(), false);
+        await recheck.click();
         await page.getByRole("heading", { name: "授業・動画", exact: true }).waitFor();
         await page.getByRole("checkbox", { name: "視聴・内容の確認を終えました", exact: true }).check();
         const continueButton = page.getByRole("button", { name: "Scratch-Buildへ進む", exact: true });
@@ -798,6 +897,19 @@ try {
         await page.getByRole("button", { name: "一致を確認", exact: true }).click();
         await page.getByRole("status").filter({ hasText: "一致：概念" }).waitFor();
         await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+        await page.getByText(/R05の制限時間：180秒/).waitFor();
+        const mapPicker = page.getByRole("combobox", { name: "表示するMap" });
+        await mapPicker.selectOption(ids.priorMap);
+        await page.locator(".r05-history-section summary").click();
+        await page.getByRole("button", { name: "変更前を見る", exact: true }).click();
+        await page.getByText(/履歴の状態を表示中です/).waitFor();
+        assert.equal(await page.getByRole("button", { name: "このMapを提出", exact: true }).count(), 0);
+        assert.equal((await readLayout(page)).scrollWidth, viewport.width);
+        await page.getByRole("button", { name: "現在状態へ戻る", exact: true }).click();
+        await mapPicker.selectOption("CURRENT");
+        await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
         await page.getByText("テスト実施済み（手動提出）", { exact: true }).waitFor();
       }
       if (scenario.name === "r05-submitted") {
@@ -813,8 +925,20 @@ try {
         await page
           .getByText("読み込み中…", { exact: true })
           .waitFor({ state: "detached" });
+        await page.screenshot({ path: join(outputDirectory, `r05-recovery-503-${viewport.width}x${viewport.height}.png`), fullPage: true });
+        fixture.restoreService();
+        await page.getByRole("button", { name: "状態を再取得", exact: true }).click();
+        await page.getByRole("spinbutton", { name: /R05テスト専用の統合制限時間/ }).waitFor();
+        assert.equal(await page.getByRole("alert").count(), 0);
+      }
+      if (scenario.mode === "analysis-manual") {
+        const metadata = page.getByText(/^教材版ID：.* · 統合マップ：手動提出$/);
+        await metadata.waitFor();
+        assert.equal(await page.getByText("統合マップ：0秒", { exact: false }).count(), 0);
+        assert.equal(await page.getByText("時間設定を確認できません", { exact: false }).count(), 0);
       }
       if (scenario.name === "analysis-mixed") {
+        await page.getByText("統合マップ：600秒（期限付き）", { exact: false }).waitFor();
         await page
           .getByRole("heading", {
             name: "統合開始時・提出状態",
@@ -911,6 +1035,7 @@ try {
         scenario.name.includes("error") ||
         scenario.name.endsWith("-empty") ||
         scenario.name === "analysis-empty-missing" ||
+        scenario.mode === "analysis-manual" ||
         scenario.name === "r05-empty" ||
         scenario.name === "r05-submitted"
       ) {
