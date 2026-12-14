@@ -141,6 +141,8 @@ try {
     return route.fulfill({ response });
   });
   await researcherPage.goto(origin + "research/experiment-runs");
+  await researcherPage.getByRole("link", { name: "リハーサル実施", exact: true }).click();
+  await researcherPage.getByRole("searchbox", { name: "実施名・教材名・実施IDを検索" }).fill(run.id);
   await researcherPage
     .getByRole("row")
     .filter({ hasText: run.name })

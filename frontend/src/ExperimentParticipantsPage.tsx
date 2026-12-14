@@ -9,6 +9,7 @@ import {
 } from "react";
 import { apiFetch, uiText, downloadApiFile } from "./auth-client";
 import { loadingMessage } from "./common-ui-copy";
+import { runListLabels, runListReturnHref, type RunKind } from "./experiment-run-list-location";
 import "./materials.css";
 import "./experiment-participants.css";
 type Participant = {
@@ -172,7 +173,7 @@ export default function ExperimentParticipantsPage({
       active = false;
     };
   }, [runId]);
-  async function restoreRun(revision: number) {
+  async function restoreRun(revision: number, runKind: RunKind) {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -184,7 +185,7 @@ export default function ExperimentParticipantsPage({
         body: JSON.stringify({ hidden: false, expectedRevision: revision }),
       });
       await load();
-      setNotice("実施を通常一覧へ復元しました。");
+      setNotice("「" + runListLabels[runKind] + "」へ実施を復元しました。");
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "実施の表示状態を更新して確認してください。");
     } finally {
@@ -295,7 +296,7 @@ export default function ExperimentParticipantsPage({
                   <a href={`/research/materials/${r.catalogVersionId}`}>
                     {r.materialTitle} v{r.materialVersion}
                   </a>{" "}
-                  / 状態：
+                  / 実施区分：{runListLabels[r.runKind]} / 状態：
                   {r.state === "ENDED"
                     ? "終了"
                     : r.state === "RUNNING"
@@ -342,10 +343,10 @@ export default function ExperimentParticipantsPage({
             </section>
             {r.hidden && (
               <section className="material-panel" aria-label="非表示の実施">
-                <p>この実施は非表示です。参加者を登録・実施を開始するには、先に通常一覧へ復元してください。</p>
+                <p>この実施は非表示です。参加者を登録・実施を開始するには、先に元の実施区分へ復元してください。</p>
                 <button type="button" className="session-secondary-button"
                   disabled={busy || r.visibilityRevision === undefined}
-                  onClick={() => void restoreRun(r.visibilityRevision ?? 0)}>通常一覧へ復元</button>
+                  onClick={() => void restoreRun(r.visibilityRevision ?? 0, r.runKind)}>元の実施区分へ復元</button>
               </section>
             )}
             {r.endedAt && (
@@ -590,7 +591,7 @@ export default function ExperimentParticipantsPage({
           </>
         )}
         <p className="material-footer">
-          <a href="/research/experiment-runs">実施一覧へ戻る</a>
+          <a href={runListReturnHref(window.location.search, window.location.hash, r?.hidden ? "hidden" : r?.runKind ?? "normal")}>実施一覧へ戻る</a>
         </p>
       </div>
       {issued && <IssuedCode enabled={view?.flowMode === "enabled"} code={issued} canReissue={canReissue} onClose={() => setIssued(null)} />}
