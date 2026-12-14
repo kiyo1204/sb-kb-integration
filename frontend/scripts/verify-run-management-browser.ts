@@ -53,7 +53,7 @@ const body = {
   integrationInstructions: "TEST ONLY integration",
   kitId: asset.kitDefinitionId,
   seedConceptItemIds: [part],
-  integrationSeconds: 601,
+  integrationSeconds: null,
 };
 const saved = await api(`/research/materials/${draft.id}`, "PUT", {
   expectedRevision: draft.editRevision,
@@ -152,7 +152,7 @@ try {
   await page.locator("#run-planned").fill("2");
   await page
     .getByRole("complementary", { name: "固定する教材版" })
-    .getByText("なし（手動提出）", { exact: true })
+    .getByText("手動提出", { exact: true })
     .waitFor();
   await page.screenshot({
     path: join(screenshots, "r06-create-desktop.png"),
@@ -217,7 +217,7 @@ try {
   assert.equal(await row.locator("td").nth(2).innerText(), "2");
   assert.equal(await row.locator("td").nth(3).innerText(), "0");
   assert.ok((await row.innerText()).includes("準備中"));
-  await row.getByRole("cell").getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
+  await row.getByRole("cell").getByText("統合マップ：手動提出", { exact: true }).waitFor();
   assert.equal(
     await page
       .locator(".materials-page")
@@ -295,7 +295,7 @@ try {
     const kindListUrl = listUrl + (runKind === "rehearsal" ? "?kind=rehearsal" : "");
     const kindLabel = runKind === "normal" ? "通常実施" : "リハーサル実施";
     const visibleRow = page.getByRole("row").filter({ hasText: runName });
-    await visibleRow.getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
+    await visibleRow.getByText("統合マップ：手動提出", { exact: true }).waitFor();
     const hide = visibleRow.getByRole("button", { name: "非表示にする", exact: true });
     await hide.waitFor();
     if (runKind === "normal") {

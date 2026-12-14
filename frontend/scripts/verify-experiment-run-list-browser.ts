@@ -50,8 +50,8 @@ try {
     try {
       assert.equal(await tab(page, "通常実施").getAttribute("aria-current"), "page");
       await count(page, 24);
-      await row(page, fixture.normal[0]!.id).getByText("統合制限時間：601秒", { exact: true }).waitFor();
-      await row(page, fixture.normal[1]!.id).getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
+      await row(page, fixture.normal[0]!.id).getByText("統合マップ：601秒（期限付き）", { exact: true }).waitFor();
+      await row(page, fixture.normal[1]!.id).getByText("統合マップ：手動提出", { exact: true }).waitFor();
       assert.equal(await rows(page).count(), 20);
       assert.equal(await row(page, fixture.rehearsal[0]!.id).count(), 0);
       await page.evaluate(() => document.fonts.ready);
@@ -75,7 +75,7 @@ try {
       await page.keyboard.press("Enter");
       await count(page, 4);
       await page.getByText(/終了済みの実施は、実施状態を/).waitFor();
-      await row(page, fixture.rehearsal[0]!.id).getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
+      await row(page, fixture.rehearsal[0]!.id).getByText("統合マップ：手動提出", { exact: true }).waitFor();
       assert.equal(await state(page).inputValue(), "active");
       assert.equal(await tab(page, "リハーサル実施").getAttribute("aria-current"), "page");
       assert.equal(await row(page, fixture.rehearsal[4]!.id).count(), 0);
@@ -87,7 +87,7 @@ try {
       assert.equal(new URL(page.url()).searchParams.get("visibility"), "hidden");
       assert.equal(await tab(page, "非表示の実施").getAttribute("aria-current"), "page");
       await row(page, fixture.hidden[0]!.id).getByText("通常実施", { exact: true }).waitFor();
-      await row(page, fixture.hidden[0]!.id).getByText("統合制限時間：601秒", { exact: true }).waitFor();
+      await row(page, fixture.hidden[0]!.id).getByText("統合マップ：601秒（期限付き）", { exact: true }).waitFor();
       await row(page, fixture.hidden[1]!.id).getByText("リハーサル実施", { exact: true }).waitFor();
       if (width === 390 || width === 320) await shot(page, "after-hidden-" + width);
       results.push("Viewport " + width + "×" + height + ": default, long labels, geometry, keyboard, rehearsal and hidden PASS");
@@ -205,11 +205,11 @@ try {
     await state(page).selectOption("ended");
     await row(page, ending.id).waitFor();
     await row(page, ending.id).getByRole("link", { name: "実施詳細" }).click();
-    await page.getByText("統合制限時間：なし（手動提出）", { exact: false }).waitFor();
+    await page.getByText("統合マップ：手動提出", { exact: false }).waitFor();
     await page.goto(root + "?visibility=hidden");
     await count(page, 2);
-    await row(page, fixture.hidden[0]!.id).getByText("統合制限時間：601秒", { exact: true }).waitFor();
-    await row(page, fixture.hidden[1]!.id).getByText("統合制限時間：なし（手動提出）", { exact: true }).waitFor();
+    await row(page, fixture.hidden[0]!.id).getByText("統合マップ：601秒（期限付き）", { exact: true }).waitFor();
+    await row(page, fixture.hidden[1]!.id).getByText("統合マップ：手動提出", { exact: true }).waitFor();
     assert.doesNotMatch(await page.locator(".run-list-scroll").innerText(), /(?:null|undefined|(?<!\d)0)秒/);
     results.push("Rehearsal end guidance, state-change page clamp, timed/manual/NULL and hidden direct URL PASS");
   } finally {

@@ -21,7 +21,7 @@ worktreeは `<repository-root>`、branch `codex/experiment-foundation`、HEADは
 | material_catalog_requests | 一意な要求キー、操作種別、要求hash、版ID、返却したID/状態/更新番号等のメタデータ。入力本文/コード平文は受付票に保存しない |
 | material_catalog_audit | 研究者の管理操作、対象版ID、最終HTTP status、outcome/reason、固定理由コード、サーバー時刻。自由記述・例外詳細なし |
 
-下書き本文は教材名、研究者向け説明、動画参照、SB/KB/統合説明、Kit ID、Kit内seed ID選択、統合整数秒。未設定の文字列は空、Kitと秒数はnull、seedは空配列で開始する。教材内容や時間、最初のKit・seedを自動選択しない。
+下書き本文は教材名、研究者向け説明、動画参照、SB/KB/統合説明、Kit ID、Kit内seed ID選択。未設定の文字列は空、Kitはnull、seedは空配列で開始する。教材内容や最初のKit・seedを自動選択しない。
 
 下書きの資材IDは選択情報であり、正規資材の別管理ではない。古い参照を含む下書きが、通常の未使用資材の削除をFKで阻害しないよう、下書き本文には資材へのFKを作らない。完成チェックと完成登録で現在の資材・Kit所属を再検査する。完成登録では既存 `experiment_material_versions` と `experiment_material_seeds` に実FK付き参照を作り、カタログ版から固定教材版へ一意なFKを持つ。Concept/Linkの名称・座標・内容をカタログへ複製しない。
 
@@ -37,9 +37,8 @@ worktreeは `<repository-root>`、branch `codex/experiment-foundation`、HEADは
 | SB/KB/統合説明 | 各空可、各10,000文字以内 | すべて必須 |
 | Goal/Kit | 未選択・古い選択でも保存可 | Goal全体に対応し、現在利用可能なKitが必須 |
 | SB初期概念 | 空可 | 同じKit内の概念部品を重複なく1件以上選択 |
-| 統合制限時間 | null/空欄可 | 1〜2,147,483,647の整数秒が必須 |
 
-制限時間の必須性/整数範囲は、承認済み保存基盤の `integration_seconds integer NOT NULL CHECK(>0)` と内部サービスの32bit整数上限による。実験時間の推奨値ではない。今回、具体値も共通設定からの初期値も設定しない。seedの上限1,000は既存Goal転送の概念数上限と整合する技術上限であり、推奨個数ではない。本文の長さ上限は既存保存基盤に合わせ、研究者向け説明にも同等の技術上限を置く。
+完成必須は教材名、動画、SB・KB・統合の各説明、Goal/Kit、初期概念の7項目。新規教材と旧版からの次版に秒数は設定しない。秒数を持つ既存下書きはその値を保持して完成できる。seedの上限1,000は既存Goal転送の概念数上限と整合する技術上限であり、推奨個数ではない。本文の長さ上限は既存保存基盤に合わせ、研究者向け説明にも同等の技術上限を置く。
 
 新規保存は既存 `loadResearchTextSafety` で既知秘密値/credential-like文字列を検査し、出力は同じ処理でredactする。処理量超過・照合不能は安全扱いしない。未知の秘密を完全検出できるとは保証しない。
 
@@ -180,3 +179,9 @@ R03、R04の不足/完成可能/完成済み/次版、1366pxと390px幅をブラ
 後片付け: 今回作成した3コンテナーはmanifestのID/名前/purpose label/nonce・host bindなしを確認してから削除し、専用manifestとExportキャッシュも削除した。改行調整した旧サンプルと既存suite生成の旧結果JSONは開始時の内容に戻し、既存ブラウザーテストの一時PNGを削除した。今回の集計記録と画面確認画像を残す。元worktreeの単位A/B文書は以前のSHA-256と一致し、変更していない。
 
 最終branch `codex/experiment-foundation`、HEAD `ea5319416cecf11b2ace35308c21047ac4d69d25`。前段基盤と今回の変更はすべて未コミット。GitHub mainは終了前確認でも同SHA、PR #37はopen・未マージだった。コミット/push/PR・Issue更新、既存DBへの適用、R05/R06や新フローの有効化は行っていない。
+
+## 教材時間の廃止
+
+完成条件チェックは教材の不足と新規完成の受付停止を区別する。受付停止中に編集・保存でき、条件を再確認して受付再開を確認できる。
+
+[配信と復旧](integration-duration-rollout.md)

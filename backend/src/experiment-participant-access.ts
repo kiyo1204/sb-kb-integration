@@ -22,6 +22,7 @@ import {
 } from "./research-output-safety.js";
 import { isExperimentRunHidden } from "./experiment-run-visibility.js";
 import { validMapLabel } from "./research-event-map-v2.js";
+import { markIntegrationDurationWriter } from "./integration-duration-config.js";
 type Actor = ReturnType<typeof principalOf>;
 type DB = Pick<PoolClient, "query">;
 export type ExperimentProof = {
@@ -102,7 +103,7 @@ export async function authenticateExperimentToken(
 ): Promise<ExperimentProof | null> {
   const row = (
     await pool.query(
-      `SELECT s.id AS "sessionId",p.run_id AS "runId",s.research_kit_definition_id AS "kitId",a.code_hash AS "credentialHash",a.credential_generation AS "credentialGeneration" FROM experiment_participant_access a JOIN sessions s ON s.id=a.session_id JOIN experiment_run_sessions p ON p.session_id=s.id JOIN experiment_run_catalog x ON x.run_id=p.run_id JOIN experiment_runs r ON r.id=p.run_id JOIN experiment_material_versions v ON v.id=r.material_version_id WHERE a.code_hash=$1 AND s.protocol_key=$2 AND s.research_kit_definition_id=v.kit_id AND s.group_activity_seconds=v.integration_seconds AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=s.id)`,
+      `SELECT s.id AS "sessionId",p.run_id AS "runId",s.research_kit_definition_id AS "kitId",a.code_hash AS "credentialHash",a.credential_generation AS "credentialGeneration" FROM experiment_participant_access a JOIN sessions s ON s.id=a.session_id JOIN experiment_run_sessions p ON p.session_id=s.id JOIN experiment_run_catalog x ON x.run_id=p.run_id JOIN experiment_runs r ON r.id=p.run_id JOIN experiment_material_versions v ON v.id=r.material_version_id WHERE a.code_hash=$1 AND s.protocol_key=$2 AND s.research_kit_definition_id=v.kit_id AND s.lesson_video_url=v.video_ref AND s.group_activity_seconds IS NOT DISTINCT FROM v.integration_seconds AND (v.integration_seconds IS NOT NULL OR (s.protocol_key='SBKB_INTEGRATION_V1' AND x.integration_deadline_mode='manual_only')) AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=s.id)`,
       [hash, EXPERIMENT_PROTOCOL],
     )
   ).rows[0];
@@ -356,6 +357,7 @@ export async function mutateParticipant(
       ).rowCount
     )
       fail("not_found", 404);
+    await markIntegrationDurationWriter(c);
     let sid = sessionId as string;
     if (action === "REGISTER") {
       if (await isExperimentRunHidden(c, run)) fail("run_hidden", 409);

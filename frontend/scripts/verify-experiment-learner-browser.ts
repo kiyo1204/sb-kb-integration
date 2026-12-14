@@ -117,7 +117,10 @@ async function verifyManualIntegrationAfterDeadline(page: import("playwright").P
   assert.equal(flow.session.integrationDeadlineMode, "manual_only");
   assert.equal(flow.currentStage.stageType, "INTEGRATION_MAP");
   assert.equal(flow.currentMapSubmitted, false);
-  const oldDeadline = Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
+  const historicalSeconds = flow.session.groupActivitySeconds;
+  assert.ok(typeof historicalSeconds === "number" && Number.isInteger(historicalSeconds) && historicalSeconds > 0,
+    "the historical deadline fixture must have positive integer seconds");
+  const oldDeadline = Date.parse(flow.currentStage.startedAt) + historicalSeconds * 1000;
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, oldDeadline - Date.parse(flow.serverNow)) + 2200));
   await page.reload();
   await heading.waitFor();

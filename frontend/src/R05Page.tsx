@@ -50,7 +50,7 @@ type View = {
       sbInstructions: string;
       kbInstructions: string;
       integrationInstructions: string;
-      integrationSeconds: number;
+      integrationSeconds: number | null;
       seedConceptItemIds: string[];
     };
     concepts: { id: string; sourceId: string; label: string }[];
@@ -61,8 +61,10 @@ type View = {
     phase: string;
     revision: number;
     integrationStartedAt: string | null;
+    integrationSeconds?: number | null;
     lastCheck: string | null;
   };
+  independentStartEnabled?: boolean;
   acceptance: null | { submission_kind: string; accepted_at: string };
   data: null | {
     maps: MapRow[];
@@ -77,11 +79,14 @@ type View = {
 class R05HttpError extends Error {
   constructor(
     readonly status: number,
-    code: string,
+    readonly code: string,
   ) {
     const messages: Record<string, string> = {
       kb_current_match_required:
         "最新の保存状態で一致を確認してから提出してください。",
+      r05_duration_client_update_required: "R05の時間設定に対応した画面へ更新してから再試行してください。",
+      r05_duration_required: "R05テスト専用の制限時間を設定してください。",
+      r05_duration_disabled: "現在、新しいR05テストの開始を停止しています。",
       execution_not_owned:
         "この画面ではテストを操作できません。記録の確認と削除ができます。",
       execution_closed: "このテストの操作は終了しています。",
@@ -163,9 +168,13 @@ export default function R05Page({ versionId }: { versionId: string }) {
     [label, setLabel] = useState(""),
     [source, setSource] = useState(""),
     [target, setTarget] = useState(""),
-    [part, setPart] = useState("");
+    [part, setPart] = useState(""),
+    [durationInput, setDurationInput] = useState("");
+  const durationSeconds = Number(durationInput);
+  const validDuration = /^\d+$/.test(durationInput) &&
+    Number.isInteger(durationSeconds) && durationSeconds > 0 && durationSeconds <= 2147483647;
   const proof = useRef(""),
-    startKey = useRef(""),
+    pendingStart = useRef<{key: string; integrationSeconds: number} | null>(null),
     latest = useRef({ view, active, busy, retry });
   useEffect(() => {
     latest.current = { view, active, busy, retry };
@@ -173,7 +182,9 @@ export default function R05Page({ versionId }: { versionId: string }) {
   const base = "/api/research/materials/" + versionId + "/r05";
   const request = useCallback(
     async (path: string, init?: RequestInit) => {
-      const r = await apiFetch(base + path, init);
+      const headers = new Headers(init?.headers);
+      headers.set("X-R05-Duration-Contract", "1");
+      const r = await apiFetch(base + path, { ...init, headers });
       const d = await r.json();
       if (!r.ok)
         throw new R05HttpError(
@@ -274,15 +285,15 @@ export default function R05Page({ versionId }: { versionId: string }) {
     const timer = window.setInterval(() => {
       const c = latest.current,
         r = c.view?.run;
+      const seconds = r?.integrationSeconds ?? c.view?.material.body.integrationSeconds;
       if (
         c.active &&
         !c.busy &&
         !c.retry &&
         r?.phase === "INTEGRATION" &&
         r.integrationStartedAt &&
-        Date.now() >=
-          Date.parse(r.integrationStartedAt) +
-            c.view!.material.body.integrationSeconds * 1000 &&
+        typeof seconds === "number" && seconds > 0 &&
+        Date.now() >= Date.parse(r.integrationStartedAt) + seconds * 1000 &&
         navigator.onLine
       )
         void operate("TICK").catch(() => undefined);
@@ -302,6 +313,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
           headers: {
             Authorization: "Bearer " + getAccessToken(),
             "Content-Type": "application/json",
+            "X-R05-Duration-Contract": "1",
             "Idempotency-Key": newClientId(),
           },
           body: JSON.stringify({
@@ -318,31 +330,47 @@ export default function R05Page({ versionId }: { versionId: string }) {
     return () => window.removeEventListener("pagehide", interrupt);
   }, [base]);
   async function start() {
-    setStartUnconfirmed(true);
+    if (busy || (!pendingStart.current && (!validDuration || view?.independentStartEnabled === false))) return;
+    setBusy(true);
+    setError("");
+    let acknowledged = false;
+    try {
+      if (!proof.current) proof.current = newClientId();
+      pendingStart.current ??= { key: newClientId(), integrationSeconds: durationSeconds };
+      const { key, integrationSeconds } = pendingStart.current;
+      setStartUnconfirmed(true);
+      await request("", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify({ executionId: proof.current, integrationSeconds }),
+      });
+      acknowledged = true;
+      await load();
+      setActive(true);
+      pendingStart.current = null;
+      setStartUnconfirmed(false);
+    } catch (e) {
+      if (e instanceof SecureRandomUnavailableError || (!acknowledged && e instanceof R05HttpError && (e.status < 500 || e.code === "r05_duration_disabled"))) {
+        pendingStart.current = null;
+        proof.current = "";
+        setStartUnconfirmed(false);
+      }
+      setError(e instanceof SecureRandomUnavailableError || e instanceof R05HttpError
+        ? e.message
+        : "開始を確認できません。同じ開始ボタンで結果を再確認できます。");
+      await load().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function refreshStartAvailability() {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      if (!proof.current) proof.current = newClientId();
-      if (!startKey.current) startKey.current = newClientId();
-      await request("", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": startKey.current,
-        },
-        body: JSON.stringify({ executionId: proof.current }),
-      });
-      setActive(true);
-      setStartUnconfirmed(false);
       await load();
-    } catch (e) {
-      if (e instanceof SecureRandomUnavailableError) setStartUnconfirmed(false);
-      setError(
-        e instanceof SecureRandomUnavailableError
-          ? e.message
-          : "開始を確認できません。同じ開始ボタンで結果を再確認できます。",
-      );
-      await load().catch(() => undefined);
+    } catch {
+      setError("開始可否を確認できません。接続を確認して再試行してください。");
     } finally {
       setBusy(false);
     }
@@ -384,7 +412,8 @@ export default function R05Page({ versionId }: { versionId: string }) {
       setActive(false);
       setStartUnconfirmed(false);
       proof.current = "";
-      startKey.current = "";
+      pendingStart.current = null;
+      setDurationInput("");
       setSelection("CURRENT");
       setHistoryState(null);
       await load();
@@ -543,9 +572,28 @@ export default function R05Page({ versionId }: { versionId: string }) {
               </div>
               <div className="r05-primary-actions">
                 {!view.acceptance && (!run || startUnconfirmed) && (
-                  <button disabled={busy} onClick={() => void start()}>
-                    {startUnconfirmed ? "開始結果を再確認" : "テストを開始"}
-                  </button>
+                  <>
+                    <label className="r05-duration-setting" htmlFor="r05-duration">
+                      R05テスト専用の統合制限時間（秒） *
+                      <input id="r05-duration" type="number" min="1" max="2147483647" step="1"
+                        required value={durationInput} disabled={busy || startUnconfirmed}
+                        aria-describedby="r05-duration-help"
+                        onChange={e => setDurationInput(e.target.value)}
+                      />
+                      <small id="r05-duration-help">このテストだけに適用します。</small>
+                    </label>
+                    {view.independentStartEnabled === false && !startUnconfirmed && (
+                      <div>
+                        <p role="status">現在、新しいR05テストの開始を停止しています。</p>
+                        <button disabled={busy} onClick={() => void refreshStartAvailability()}>
+                          開始可否を再確認
+                        </button>
+                      </div>
+                    )}
+                    <button disabled={busy || (!startUnconfirmed && (!validDuration || view.independentStartEnabled === false))} onClick={() => void start()}>
+                      {startUnconfirmed ? "開始結果を再確認" : "テストを開始"}
+                    </button>
+                  </>
                 )}
               </div>
               {run && !active && !view.acceptance && (
@@ -670,7 +718,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                 </details>
                 {run?.phase === "INTEGRATION" && (
                   <p>
-                    制限時間：{view.material.body.integrationSeconds}秒／開始：
+                    R05の制限時間：{run.integrationSeconds ?? view.material.body.integrationSeconds}秒／開始：
                     {run.integrationStartedAt}
                   </p>
                 )}

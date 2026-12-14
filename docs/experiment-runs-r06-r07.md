@@ -11,7 +11,7 @@ Figma `eSgsQfqam4eOdVSuW8fltS` のページ `0:1` を読み取り、R06/R07フ�
 ## 実装した動作
 
 - `/research/experiment-runs/new`（R06）: 実施名、完成教材版、予定人数を明示入力し、準備中の実施を保存する。教材や人数の初期値はない。
-- `/research/experiment-runs`（R07）: 実施名、使用教材版、予定人数、登録Session数、状態、作成時刻（JST）を表示する。固定版の統合秒数も確認できる。更新/再読み込み可能。
+- `/research/experiment-runs`（R07）: 実施名、使用教材版、予定人数、登録Session数、状態、作成時刻（JST）を表示する。統合マップは実施のモードに応じて手動提出または期限付きと表示する。更新/再読み込み可能。
 - 研究者HomePageに実施一覧への導線を追加。既存の旧Session作成・一覧・Goal Map・R03/R04導線は保持する。
 - 完成版確認は既存R04へリンクする。R08の詳細操作や開始/終了/コード操作のリンク・ボタンは置かない。
 - 作成直後の登録Session数は0。作成処理はSession/Stage/Map/人物/学習イベントを作成しない。
@@ -162,3 +162,9 @@ npm run build --prefix frontend
 - `backend/src/index.ts`のルート登録、本書、`runs-target-*`/`runs-full-*`の今回の記録。前段foundation/materialsの記録は上書きしない。
 
 最終作業場所は開始時と同じ。branch `codex/experiment-foundation`、HEAD `ea5319416cecf11b2ace35308c21047ac4d69d25`。保存基盤・R03/R04と今回差分をすべて未コミットで保持。終了前確認のGitHub mainも同SHA、PR #37はopen・未マージ。コミット、push、PR/Issue更新、既存DBへの適用、新protocolの学習者向け有効化は行っていない。
+
+## 教材時間の廃止
+
+新規通常・リハーサルは manual_only。既存の timed 実施は固定版の秒数を保持する。NULL教材は明示した manual_only と対応プロトコルでのみ実施・登録できる。
+
+[配信と復旧](integration-duration-rollout.md)

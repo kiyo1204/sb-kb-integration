@@ -659,7 +659,6 @@ learnerVerification: try {
       [goal.kitDefinitionId],
     )
   ).rows[0].id;
-  const d = (await call("/research/materials", "POST", {}, 201)).data;
   const body = {
     title: "TEST ONLY access material",
     researcherDescription: "",
@@ -671,15 +670,16 @@ learnerVerification: try {
     seedConceptItemIds: [part],
     integrationSeconds: 8,
   };
-  const s = (
-    await call(`/research/materials/${d.id}`, "PUT", {
-      expectedRevision: d.editRevision,
-      body,
-    })
-  ).data;
+  // A historically valued draft, in the dedicated mock DB only. The normal
+  // catalog intake no longer sets seconds. Keep the existing timed comparison.
+  const d = (await pool.query(
+    "WITH series AS (INSERT INTO material_catalog_series DEFAULT VALUES RETURNING id) " +
+    "INSERT INTO material_catalog_versions(series_id,version_number,body) SELECT id,1,$1 FROM series RETURNING id,edit_revision",
+    [body],
+  )).rows[0];
   const mat = (
     await call(`/research/materials/${d.id}/publish`, "POST", {
-      expectedRevision: s.editRevision,
+      expectedRevision: d.edit_revision,
     })
   ).data;
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_ONLY === "1") {
@@ -1235,6 +1235,8 @@ learnerVerification: try {
       )).rows[0];
       assert.deepEqual(await assignment(lateOld.sessionId), { kit: goal.kitDefinitionId, seeds: [body.seedConceptItemIds[0]] });
       assert.deepEqual(await assignment(newcomer.sessionId), { kit: newKit.id, seeds: [newParts[0].id] });
+      assert.equal(newRun.integrationSeconds, null);
+      assert.equal(newRun.integrationDeadlineMode, "manual_only");
       assert.deepEqual(await oldReferences(), before);
       const after = (await call(`/maps/${kb.id}/kit-feedback`)).data;
       const comparable = ({ concepts, relations, linkResults, missingPairs, matched, configurationComplete, mapSignature }: typeof good) =>

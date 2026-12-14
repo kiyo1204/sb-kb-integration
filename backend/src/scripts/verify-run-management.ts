@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { verifyMockTestUrl, verificationReportPath } from "./mock-db.js";
 import {
   createExperimentRun,
+  publishMaterialVersion,
   registerExperimentSession,
 } from "../experiment-foundation.js";
 import { createLearnerToken, storeLearnerToken } from "../access-control.js";
@@ -104,7 +105,7 @@ try {
     integrationInstructions: "TEST ONLY integration",
     kitId: imported.kitDefinitionId,
     seedConceptItemIds: [part],
-    integrationSeconds: 601,
+    integrationSeconds: null,
   };
   const saved = (
     await call(`/research/materials/${draft.id}`, "PUT", {
@@ -155,7 +156,8 @@ try {
     created = (await call(root, "POST", input, 201, key)).data;
   assert.equal(created.state, "PREPARING");
   assert.equal(created.registeredSessions, 0);
-  assert.equal(created.integrationSeconds, 601);
+  assert.equal(created.integrationSeconds, null);
+  assert.equal(created.integrationDeadlineMode, "manual_only");
   assert.equal(created.materialVersionId, material.foundationVersionId);
   assert.equal(created.catalogVersionId, material.id);
   assert.equal(await count("sessions"), sessionsBefore);
@@ -207,16 +209,24 @@ try {
   );
   await call(root, "POST", { ...input, name: "TEST ONLY changed" }, 409, key);
   await audit("CREATE", null, 409, "run_request_conflict");
+  // A historical foundation-only run retains an actual duration and cannot be adopted.
+  const standaloneMaterial = await publishMaterialVersion(pool, { role: "researcher" }, {
+    requestKey: randomUUID(),
+    title: "TEST ONLY standalone version",
+    videoRef: body.videoRef,
+    sbInstructions: body.sbInstructions,
+    kbInstructions: body.kbInstructions,
+    integrationInstructions: body.integrationInstructions,
+    kitId: body.kitId,
+    seedConceptItemIds: body.seedConceptItemIds,
+    integrationSeconds: 601,
+  });
   const standaloneKey = randomUUID();
-  const standalone = await createExperimentRun(
-    pool,
-    { role: "researcher" },
-    {
-      requestKey: standaloneKey,
-      materialVersionId: material.foundationVersionId,
-      plannedParticipants: 1,
-    },
-  );
+  const standalone = await createExperimentRun(pool, { role: "researcher" }, {
+    requestKey: standaloneKey,
+    materialVersionId: standaloneMaterial,
+    plannedParticipants: 1,
+  });
   await call(root, "POST", input, 409, standaloneKey);
   assert.equal(
     (
@@ -351,7 +361,8 @@ try {
   ).data;
   const fixed = (await call(root + "/" + created.id)).data;
   assert.equal(fixed.materialVersionId, material.foundationVersionId);
-  assert.equal(fixed.integrationSeconds, 601);
+  assert.equal(fixed.integrationSeconds, null);
+  assert.equal((await call("/research/materials/" + v2.id)).data.body.integrationSeconds, null);
   assert.notEqual(fixed.materialVersionId, v2.foundationVersionId);
   for (const [sql, value] of [
     [

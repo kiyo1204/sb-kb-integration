@@ -412,3 +412,10 @@
     min-width: 650px;
   }
 }
+
+.material-main.material-integration-editor {
+  min-height: 0;
+}
+.material-integration-editor #material-integration {
+  min-height: 8rem;
+}

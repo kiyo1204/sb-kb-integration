@@ -48,7 +48,14 @@ type Asset = {
 };
 type Field = keyof Body;
 type Issue = { field: Field; message: string };
-type Check = { ready: boolean; editRevision: number; issues: Issue[] };
+type Check = { ready: boolean; editRevision: number; issues: Issue[]; publicationPaused?: boolean };
+const publicationPausedMessage = "現在、新しい教材版の完成登録を停止しています。下書きは引き続き保存できます。";
+
+class MaterialHttpError extends Error {
+  constructor(readonly code: string | undefined, message: string) {
+    super(message);
+  }
+}
 type Section =
   "basic" | "video" | "sb" | "kb" | "integration" | "kit" | "seeds" | "test";
 const sections: Array<[Section, string]> = [
@@ -74,9 +81,8 @@ const fields: Array<[Field, string, Section, string]> = [
   ],
   ["kitId", "ゴールマップ・キット", "kit", "material-kit"],
   ["seedConceptItemIds", "初期概念", "seeds", "material-seeds"],
-  ["integrationSeconds", "期限ありの場合の統合制限時間", "integration", "material-time"],
 ];
-function localIssues(b: Body, assets: Asset[], rawTime: string): Issue[] {
+function localIssues(b: Body, assets: Asset[]): Issue[] {
   const issues: Issue[] = [];
   for (const [field, label] of fields.slice(0, 5))
     if (!(b[field] as string).trim())
@@ -100,23 +106,14 @@ function localIssues(b: Body, assets: Asset[], rawTime: string): Issue[] {
       field: "seedConceptItemIds",
       message: "選択したキットからScratch-Buildの初期概念を1件以上選んでください。",
     });
-  if (
-    !rawTime ||
-    !Number.isInteger(Number(rawTime)) ||
-    Number(rawTime) <= 0 ||
-    Number(rawTime) > 2147483647
-  )
-    issues.push({
-      field: "integrationSeconds",
-      message: "統合制限時間を整数秒で設定してください。",
-    });
   return issues;
 }
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await apiFetch("/api/research/materials" + path, init);
   const body = await r.json().catch(() => null);
   if (!r.ok)
-    throw new Error(
+    throw new MaterialHttpError(
+      typeof body?.error === "string" ? body.error : undefined,
       uiText(
         body?.message ??
           "教材の処理を完了できませんでした。接続を確認して再試行してください。",
@@ -309,8 +306,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
     [assets, setAssets] = useState<Asset[]>([]),
     [assetsError, setAssetsError] = useState(false);
   const [active, setActive] = useState<Section>("basic"),
-    [dirty, setDirty] = useState(false),
-    [rawTime, setRawTime] = useState("");
+    [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null),
     [notice, setNotice] = useState<string | null>(null),
@@ -323,11 +319,6 @@ function MaterialEditor({ versionId }: { versionId: string }) {
       .then((v) => {
         if (mounted) {
           setVersion(v);
-          setRawTime(
-            v.body.integrationSeconds === null
-              ? ""
-              : String(v.body.integrationSeconds),
-          );
         }
       })
       .catch(() => {
@@ -377,15 +368,6 @@ function MaterialEditor({ versionId }: { versionId: string }) {
   }
   async function save(): Promise<Version> {
     if (!version) throw new Error("教材がありません。");
-    if (
-      rawTime !== "" &&
-      (!Number.isInteger(Number(rawTime)) ||
-        Number(rawTime) <= 0 ||
-        Number(rawTime) > 2147483647)
-    )
-      throw new Error(
-        "統合制限時間は1〜2,147,483,647の整数秒で入力してください。未設定の下書きは空欄で保存できます。",
-      );
     if (!dirty) return version;
     const body: Body = {
       ...version.body,
@@ -410,9 +392,9 @@ function MaterialEditor({ versionId }: { versionId: string }) {
     if (!version || busy) return;
     if (
       action === "publish" &&
-      !window.confirm(
+      (check?.publicationPaused || !window.confirm(
         "テスト実行は未実施です（今回の画面では利用できません）。未実施でも完成登録できます。\n完成後はこの版と参照資材を変更・削除できません。完成登録しますか？",
-      )
+      ))
     )
       return;
     setBusy(true);
@@ -436,7 +418,9 @@ function MaterialEditor({ versionId }: { versionId: string }) {
         setCheck(result);
         setNotice(
           result.ready
-            ? "完成条件を確認しました。テスト未実施でも確認後に完成登録できます。"
+            ? result.publicationPaused
+              ? "完成条件を確認しました。"
+              : "完成条件を確認しました。テスト未実施でも確認後に完成登録できます。"
             : "不足項目があります。完成チェックの項目から編集欄へ移動してください。",
         );
       } else if (action === "publish") {
@@ -454,6 +438,9 @@ function MaterialEditor({ versionId }: { versionId: string }) {
         setNotice("下書きを保存しました。");
       }
     } catch (e) {
+      if (e instanceof MaterialHttpError && e.code === "material_publication_paused") {
+        setCheck(current => current ? { ...current, publicationPaused: true } : current);
+      }
       setError(
         e instanceof Error ? uiText(e.message) : "操作を完了できませんでした。",
       );
@@ -481,13 +468,14 @@ function MaterialEditor({ versionId }: { versionId: string }) {
     readOnly = version.state === "PUBLISHED",
     selected = assets.find((a) => a.kitId === b.kitId);
   const issues =
-    check && !dirty ? check.issues : localIssues(b, assets, rawTime);
+    check && !dirty ? check.issues : localIssues(b, assets);
   const canPublish =
     !assetsError &&
     check?.ready &&
+    !check.publicationPaused &&
     check.editRevision === version.editRevision &&
     !dirty &&
-    localIssues(b, assets, rawTime).length === 0;
+    localIssues(b, assets).length === 0;
   function instructions(
     key: "sbInstructions" | "kbInstructions" | "integrationInstructions",
     id: string,
@@ -598,7 +586,9 @@ function MaterialEditor({ versionId }: { versionId: string }) {
             <a href="/research/materials">教材一覧へ戻る</a>
           </nav>
           <section
-            className="material-panel material-main"
+            className={active === "integration"
+              ? "material-panel material-main material-integration-editor"
+              : "material-panel material-main"}
             aria-labelledby="material-section-title"
           >
             <h2 id="material-section-title">
@@ -656,43 +646,8 @@ function MaterialEditor({ versionId }: { versionId: string }) {
               instructions("sbInstructions", "material-sb", "Scratch-Build 課題説明")}
             {active === "kb" &&
               instructions("kbInstructions", "material-kb", "Kit-Build 課題説明")}
-            {active === "integration" && (
-              <>
-                {instructions(
-                  "integrationInstructions",
-                  "material-integration",
-                  "統合 課題説明",
-                )}
-                <label htmlFor="material-time">
-                  統合マップ制限時間（秒） *
-                  <input
-                    id="material-time"
-                    type="number"
-                    min="1"
-                    max="2147483647"
-                    step="1"
-                    value={rawTime}
-                    disabled={readOnly || busy}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setRawTime(value);
-                      change(
-                        "integrationSeconds",
-                        value &&
-                          Number.isInteger(Number(value)) &&
-                          Number(value) > 0 &&
-                          Number(value) <= 2147483647
-                          ? Number(value)
-                          : null,
-                      );
-                    }}
-                  />
-                </label>
-                <p className="material-muted">
-                  完成教材版に固定する値です。初期値・推奨時間は設定していません。保存形式は1〜2,147,483,647の整数秒です。未設定でも下書き保存できます。
-                </p>
-              </>
-            )}
+            {active === "integration" &&
+              instructions("integrationInstructions", "material-integration", "統合 課題説明")}
             {active === "kit" && (
               <>
                 <label htmlFor="material-kit">
@@ -856,9 +811,11 @@ function MaterialEditor({ versionId }: { versionId: string }) {
                 <p className={canPublish ? "" : "material-muted"}>
                   {canPublish
                     ? "完成登録できます。"
-                    : issues.length
-                      ? "不足項目があるため完成登録不可"
-                      : "完成チェックを行ってください。"}
+                    : check?.publicationPaused && !dirty
+                      ? publicationPausedMessage
+                      : issues.length
+                        ? "不足項目があるため完成登録不可"
+                        : "完成チェックを行ってください。"}
                 </p>
                 <button
                   className="session-primary-button material-complete"

@@ -1,3 +1,4 @@
+import { integrationDeadlineLabel } from "./integration-deadline-label";
 import { newClientId } from "./client-identity";
 import {
   useCallback,
@@ -41,7 +42,7 @@ type View = {
     plannedParticipants: number;
     registeredSessions: number;
     state: string;
-    integrationSeconds: number;
+    integrationSeconds: number | null;
     endedAt?: string | null;
     hidden?: boolean;
     visibilityRevision?: number;
@@ -301,7 +302,7 @@ export default function ExperimentParticipantsPage({
                     : r.state === "RUNNING"
                       ? "実施中"
                       : "準備中"}{" "}
-                  / 統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : `${r.integrationSeconds}秒`}
+                  / 統合マップ：{integrationDeadlineLabel(r.integrationDeadlineMode, r.integrationSeconds)}
                 </p>
               </div>
               <div className="material-actions">

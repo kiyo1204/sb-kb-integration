@@ -18,7 +18,7 @@ import {
 const messages: Record<string, string> = {
   not_found: "教材が見つかりません。",
   material_invalid_request:
-    "入力形式と文字数を確認してください。統合時間は整数秒で入力してください。",
+    "入力形式と文字数を確認してください。",
   material_not_ready: "不足項目を確認し、該当する編集欄を設定してください。",
   material_sensitive_text:
     "認証情報に該当する内容は保存できません。入力を確認してください。",
@@ -30,6 +30,8 @@ const messages: Record<string, string> = {
     "この教材には編集中の下書きがあります。教材一覧からその下書きを開いてください。",
   material_asset_conflict:
     "資材の状態が変わりました。Goal Map・Kit・初期概念を再確認して完成チェックを行ってください。",
+  material_publication_paused:
+    "現在、新しい教材版の完成登録を停止しています。下書きは引き続き保存できます。",
   material_storage_unavailable:
     "教材の保存状態を確認できません。時間をおいて再試行してください。",
   safety_budget_exceeded:

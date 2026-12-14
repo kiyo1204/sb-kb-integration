@@ -1,3 +1,4 @@
+import { independentIntegrationDurationWritesEnabled } from "./integration-duration-config.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { digest, isUuid } from "./delivery-reliability.js";
@@ -58,7 +59,7 @@ export async function r05Material(c: PoolClient, version: string) {
     integrationInstructions: string;
     kitId: string;
     seedConceptItemIds: string[];
-    integrationSeconds: number;
+    integrationSeconds: number | null;
   };
   const concepts = (
     await c.query(
@@ -258,27 +259,47 @@ export async function startR05(
   actor: Actor,
   version: string,
   key: string,
-  executionId: string,
+  input: { executionId: string; integrationSeconds?: unknown; independentDuration: boolean },
 ) {
   researcher(actor);
+  const { executionId, integrationSeconds, independentDuration } = input;
   if (!isUuid(executionId)) fail("invalid_request", 400);
+  if (independentDuration && integrationSeconds === undefined)
+    fail("r05_duration_required", 400);
+  if (!independentDuration && integrationSeconds !== undefined)
+    fail("r05_duration_client_update_required", 409);
+  if (integrationSeconds !== undefined && (
+    typeof integrationSeconds !== "number" || !Number.isInteger(integrationSeconds) ||
+    integrationSeconds <= 0 || integrationSeconds > 2147483647
+  )) fail("invalid_request", 400);
   return mutateR05Storage(
     pool,
     actor,
     "CREATE",
     key,
     version,
-    { executionId },
+    integrationSeconds === undefined ? { executionId } : { executionId, integrationSeconds },
     async (c, id) => {
-      await r05Material(c, version);
-      await c.query(
-        `INSERT INTO r05_execution(test_run_id,execution_id,phase) VALUES($1,$2,'LESSON')`,
-        [id, executionId],
-      );
+      const material = await r05Material(c, version);
+      if (integrationSeconds === undefined && material.body.integrationSeconds === null)
+        fail("r05_duration_required", 400);
+      if (integrationSeconds !== undefined && !independentIntegrationDurationWritesEnabled())
+        fail("r05_duration_disabled", 503);
+      if (integrationSeconds === undefined) {
+        await c.query(
+          `INSERT INTO r05_execution(test_run_id,execution_id,phase) VALUES($1,$2,'LESSON')`,
+          [id, executionId],
+        );
+      } else {
+        await c.query(
+          `INSERT INTO r05_execution(test_run_id,execution_id,phase,integration_seconds) VALUES($1,$2,'LESSON',$3)`,
+          [id, executionId, integrationSeconds],
+        );
+      }
     },
   );
 }
-export async function viewR05(pool: Pool, actor: Actor, version: string) {
+export async function viewR05(pool: Pool, actor: Actor, version: string, supportsDuration = false) {
   researcher(actor);
   if (!isUuid(version)) fail("invalid_request", 400);
   const c = await pool.connect();
@@ -288,10 +309,12 @@ export async function viewR05(pool: Pool, actor: Actor, version: string) {
     const run =
       (
         await c.query(
-          `SELECT r.id,e.phase,e.revision,e.integration_started_at AS "integrationStartedAt",e.last_check AS "lastCheck" FROM r05_test_runs r LEFT JOIN r05_execution e ON e.test_run_id=r.id WHERE r.material_version_id=$1`,
-          [version],
+          `SELECT r.id,e.phase,e.revision,e.integration_started_at AS "integrationStartedAt",e.last_check AS "lastCheck", COALESCE(e.integration_seconds,$2::integer) AS "integrationSeconds", e.integration_seconds IS NOT NULL AS "independentDuration" FROM r05_test_runs r LEFT JOIN r05_execution e ON e.test_run_id=r.id WHERE r.material_version_id=$1`,
+          [version, material.body.integrationSeconds],
         )
       ).rows[0] ?? null;
+    if (run?.independentDuration && !supportsDuration)
+      fail("r05_duration_client_update_required");
     const acceptance =
       (
         await c.query(
@@ -326,6 +349,7 @@ export async function viewR05(pool: Pool, actor: Actor, version: string) {
     const output = (await loadResearchTextSafety(c)).redact({
       material,
       run,
+      independentStartEnabled: independentIntegrationDurationWritesEnabled(),
       acceptance,
       data,
       audit,
@@ -361,6 +385,7 @@ export async function operateR05(
   id: string,
   key: string,
   cmd: Command,
+  supportsDuration = false,
 ) {
   researcher(actor);
   if (
@@ -411,11 +436,17 @@ export async function operateR05(
       )
     ).rows[0];
     if (!e) fail("not_found", 404);
+    if (e.integration_seconds !== null) {
+      if (!supportsDuration) fail("r05_duration_client_update_required");
+      await c.query(`SET LOCAL stage1.r05_duration_contract = '1'`);
+    }
     if (e.execution_id !== cmd.executionId) fail("execution_not_owned");
     if (e.phase === "COMPLETE" || e.phase === "INTERRUPTED")
       fail("execution_closed");
     if (e.revision !== cmd.expectedRevision) fail("revision_conflict");
     const material = await r05Material(c, version);
+    const integrationSeconds = e.integration_seconds ?? material.body.integrationSeconds;
+    if (integrationSeconds === null) fail("r05_duration_required");
     let phase = e.phase as string,
       check = e.last_check as string | null;
     const map = (
@@ -429,7 +460,7 @@ export async function operateR05(
       (
         await c.query(
           "SELECT clock_timestamp()>=$1::timestamptz+$2*interval '1 second' AS expired",
-          [e.integration_started_at, material.body.integrationSeconds],
+          [e.integration_started_at, integrationSeconds],
         )
       ).rows[0].expired;
     let action = cmd.action;

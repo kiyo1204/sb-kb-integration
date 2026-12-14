@@ -1,3 +1,4 @@
+import { integrationDeadlineLabel } from "./integration-deadline-label";
 import { newClientId } from "./client-identity";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, uiText } from "./auth-client";
@@ -18,7 +19,7 @@ type Completed = {
   version: number;
   title: string;
   materialVersionId: string;
-  integrationSeconds: number;
+  integrationSeconds: number | null;
 };
 type Run = {
   runKind: RunKind;
@@ -271,8 +272,8 @@ function CreateRun() {
                   <dd>{selected.title}</dd>
                   <dt>版</dt>
                   <dd>バージョン {selected.version}</dd>
-                  <dt>統合マップ制限時間</dt>
-                  <dd>なし（手動提出）</dd>
+                  <dt>統合マップの提出方法</dt>
+                  <dd>手動提出</dd>
                 </dl>
                 <a
                   href={`/research/materials/${selected.id}`}
@@ -288,7 +289,7 @@ function CreateRun() {
             <div className="material-note">
               <strong>作成時点で固定します</strong>
               <p>
-                後から教材に新しい版を作っても、この実施の教材版と制限時間は変わりません。
+                後から教材に新しい版を作っても、この実施で使う教材版は変わりません。
               </p>
             </div>
             <p className="material-muted">
@@ -557,7 +558,7 @@ function RunList() {
                             {r.materialTitle} / バージョン {r.materialVersion}
                           </a>
                           <small className="run-duration">
-                            統合制限時間：{r.integrationDeadlineMode === "manual_only" ? "なし（手動提出）" : r.integrationSeconds === null ? "設定なし" : `${r.integrationSeconds}秒`}
+                            統合マップ：{integrationDeadlineLabel(r.integrationDeadlineMode, r.integrationSeconds)}
                           </small>
                         </div></td>
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">予定人数</span><div>{r.plannedParticipants}</div></td>

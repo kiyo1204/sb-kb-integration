@@ -51,7 +51,11 @@ jobs:
       - name: Empty legacy stream full API flow
         run: npm run db:mock --prefix backend -- check --name stage1_mock_ci
       - name: Catalog, v5 positions, v6 feedback, v7 survey, old/new flows, replay and browser suite
+        env:
+          STAGE1_NULL_INTEGRATION_SECONDS_WRITES: '1'
         run: npm run db:mock --prefix backend -- suite --name stage1_mock_ci
+      - name: Verify unset, disabled and enabled duration writes with the dedicated mock API
+        run: npm run db:mock --prefix backend -- duration-modes --name stage1_mock_ci
       - name: Upload aggregate mock results (no raw event data or credentials)
         if: always()
         uses: actions/upload-artifact@v4
@@ -59,6 +63,7 @@ jobs:
           name: mock-research-event-checks
           path: |
             docs/ci-current-suite-results.json
+            docs/ci-current-integration-duration-modes.json
             docs/ci-current-scale-results.json
           if-no-files-found: ignore
           retention-days: 7
