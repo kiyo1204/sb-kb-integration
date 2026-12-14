@@ -387,3 +387,10 @@
     grid-column: auto;
   }
 }
+
+.r05-duration-setting {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.r05-duration-setting input { width: 100%; }

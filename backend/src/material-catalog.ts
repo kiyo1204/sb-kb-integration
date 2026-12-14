@@ -10,6 +10,7 @@ import {
   ResearchSafetyError,
 } from "./research-output-safety.js";
 import { validMapLabel } from "./research-event-map-v2.js";
+import { independentIntegrationDurationWritesEnabled } from "./integration-duration-config.js";
 
 export type MaterialBody = {
   title: string;
@@ -269,14 +270,6 @@ export async function materialIssues(
       field: "seedConceptItemIds",
       message: "選択したKitからSB初期概念を1件以上選んでください。",
     });
-  // Required by the already approved foundation's integer/non-null contract,
-  // not a recommendation of any experimental duration. No default is supplied.
-  if (b.integrationSeconds === null)
-    issues.push({
-      field: "integrationSeconds",
-      message:
-        "統合制限時間を1〜2,147,483,647の整数秒で設定してください（保存形式の上限）。",
-    });
   return issues;
 }
 async function getLocked(c: PoolClient, id: string) {
@@ -378,7 +371,7 @@ export async function mutateMaterial(
       row = (
         await c.query<Row>(
           "INSERT INTO material_catalog_versions(series_id,version_number,body,base_version_id) SELECT $1,max(version_number)+1,$2,$3 FROM material_catalog_versions WHERE series_id=$1 RETURNING *",
-          [source.series_id, source.body, source.id],
+          [source.series_id, { ...source.body, integrationSeconds: null }, source.id],
         )
       ).rows[0];
     } else {
@@ -388,11 +381,13 @@ export async function mutateMaterial(
       if (row.edit_revision !== payload.expectedRevision)
         throw new MaterialError("material_revision_conflict", 409);
       if (action === "SAVE") {
-        await safeBody(c, body!);
+        // Accept the legacy request shape, but keep the locked draft value.
+        const savedBody = { ...body!, integrationSeconds: row.body.integrationSeconds };
+        await safeBody(c, savedBody);
         row = (
           await c.query<Row>(
             "UPDATE material_catalog_versions SET body=$2,edit_revision=edit_revision+1 WHERE id=$1 RETURNING *",
-            [id, body],
+            [id, savedBody],
           )
         ).rows[0];
       } else {
@@ -401,6 +396,8 @@ export async function mutateMaterial(
         if (issues.length)
           throw new MaterialError("material_not_ready", 422, issues);
         const b = row.body;
+        if (b.integrationSeconds === null && !independentIntegrationDurationWritesEnabled())
+          throw new MaterialError("material_publication_paused", 503);
         const foundation = await publishMaterialVersionInTransaction(c, actor, {
           requestKey: key,
           title: b.title,
@@ -410,7 +407,7 @@ export async function mutateMaterial(
           integrationInstructions: b.integrationInstructions,
           kitId: b.kitId!,
           seedConceptItemIds: b.seedConceptItemIds,
-          integrationSeconds: b.integrationSeconds!,
+          integrationSeconds: b.integrationSeconds,
         });
         row = (
           await c.query<Row>(
@@ -490,6 +487,7 @@ export async function checkMaterial(pool: Pool, actor: Actor, id: unknown) {
     return {
       editRevision: row.edit_revision,
       ready: issues.length === 0,
+      publicationPaused: row.state === "DRAFT" && row.body.integrationSeconds === null && !independentIntegrationDurationWritesEnabled(),
       issues,
       testRun: row.state === "PUBLISHED" ? "AVAILABLE" : "PUBLISHED_REQUIRED",
     };

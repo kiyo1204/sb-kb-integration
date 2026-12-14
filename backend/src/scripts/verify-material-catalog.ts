@@ -165,9 +165,9 @@ try {
     "integrationInstructions",
     "kitId",
     "seedConceptItemIds",
-    "integrationSeconds",
   ])
     assert.ok(checked.issues.some((x: { field: string }) => x.field === field));
+  assert.ok(!checked.issues.some((x: { field: string }) => x.field === "integrationSeconds"));
   draft = await read(id);
   const rejected = await call(
     prefix + `/${id}/publish`,
@@ -190,7 +190,7 @@ try {
     integrationInstructions: "TEST ONLY integration instruction",
     kitId: a.kit,
     seedConceptItemIds: [a.parts[0].id],
-    integrationSeconds: 601,
+    integrationSeconds: null,
   };
   await call(
     prefix + `/${id}`,
@@ -490,15 +490,17 @@ try {
   checks.push(
     "published metadata and referenced Goal/Kit/parts immutable through API/SQL; import creates new IDs, never overwrites",
   );
-  const run = await createExperimentRun(
-    pool,
-    { role: "researcher" },
-    {
-      requestKey: randomUUID(),
-      materialVersionId: published.foundationVersionId,
-      plannedParticipants: 1,
-    },
-  );
+  const standaloneRun = {
+    requestKey: randomUUID(),
+    materialVersionId: published.foundationVersionId,
+    plannedParticipants: 1,
+  };
+  await assert.rejects(createExperimentRun(pool, { role: "researcher" }, standaloneRun));
+  const run = (await call("/research/experiment-runs", "POST", {
+    catalogVersionId: id,
+    name: "TEST ONLY manual-only fixed material",
+    plannedParticipants: 1,
+  }, 201)).payload.id;
   const nextKey = randomUUID();
   const next = (
     await call(prefix + `/${id}/next-draft`, "POST", {}, 201, nextKey)

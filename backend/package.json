@@ -45,6 +45,7 @@
     "test:mock-reset-safety": "tsx src/scripts/verify-mock-reset-safety.ts",
     "test:event-catalog": "tsx src/scripts/verify-event-catalog.ts",
     "test:research-event-suite": "tsx src/scripts/run-research-event-suite.ts",
+    "test:integration-duration-modes": "tsx src/scripts/verify-integration-duration-modes.ts",
     "test:event-scale": "tsx src/scripts/verify-event-scale.ts",
     "test:test-target-guards": "tsx src/scripts/verify-test-target-guards.ts",
     "test:parent-followup": "tsx src/scripts/verify-parent-followup.ts",
