@@ -388,9 +388,164 @@
   }
 }
 
-.r05-duration-setting {
+[data-r05-analysis-ui] .r05-page .r05-duration-setting {
   display: grid;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
-.r05-duration-setting input { width: 100%; }
+
+[data-r05-analysis-ui] .r05-page .r05-duration-setting input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* R05 responsive layout. Keep map-canvas geometry and zoom in the shared editor. */
+@media (min-width: 601px) {
+  [data-r05-analysis-ui] #root:has(> .r05-page) {
+    position: relative;
+  }
+
+  [data-r05-analysis-ui] #root:has(> .r05-page) > .auth-toolbar {
+    position: static;
+    z-index: auto;
+    display: flex;
+    justify-content: flex-end;
+    padding: 6px 24px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-muted);
+  }
+
+  [data-r05-analysis-ui] #root:has(> .r05-page) > .auth-toolbar button {
+    max-width: 100%;
+    min-height: 40px;
+    margin: 0;
+    white-space: normal;
+  }
+
+  #root:has(> .r05-page) .materials-header {
+    padding-inline: 24px;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+  }
+}
+
+[data-r05-analysis-ui] .r05-page .materials-header {
+  min-width: 0;
+}
+
+[data-r05-analysis-ui] .r05-page .materials-header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  max-width: 100%;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-r05-analysis-ui] .r05-page .materials-content,
+[data-r05-analysis-ui] .r05-page .session-card,
+[data-r05-analysis-ui] .r05-page .r05-map-workspace,
+[data-r05-analysis-ui] .r05-page .r05-history-section {
+  min-width: 0;
+  max-width: 100%;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-status-heading > div,
+[data-r05-analysis-ui] .r05-page .r05-run-status {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-map-workspace > .assessment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  min-width: 0;
+}
+
+[data-r05-analysis-ui]
+  .r05-page
+  .r05-map-workspace
+  > .assessment-actions
+  label {
+  min-width: min(148px, 100%);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-map-workspace > .assessment-actions :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-map-workspace > .kit-palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 16rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-map-workspace > .kit-palette > h3 {
+  grid-column: 1 / -1;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-map-workspace > .kit-palette > button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+[data-r05-analysis-ui]
+  .r05-page
+  .r05-map-workspace
+  > .assessment-actions
+  button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-r05-analysis-ui] .r05-page .r05-submit-actions,
+[data-r05-analysis-ui] .r05-page .r05-history-section :is(details, summary, p, time) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+[data-r05-analysis-ui] .r05-page :is(button, a, input, select, summary):focus-visible,
+[data-r05-analysis-ui] #root:has(> .r05-page) > .auth-toolbar button:focus-visible {
+  outline: 3px solid var(--accent-outline);
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  [data-r05-analysis-ui] .r05-page .materials-header {
+    gap: 8px 12px;
+  }
+
+  [data-r05-analysis-ui] .r05-page .materials-header h1 {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  [data-r05-analysis-ui] .r05-page .r05-map-workspace > .assessment-actions label {
+    flex: 1 1 8rem;
+  }
+
+  [data-r05-analysis-ui] .r05-page .r05-submit-actions button {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
