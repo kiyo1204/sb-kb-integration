@@ -105,6 +105,7 @@ const runs = [
     integrationSeconds: 601,
     plannedParticipants: 2,
     registeredSessions: 2,
+    runKind: "normal",
     state: "RUNNING",
     createdAt: timestamp,
   },
@@ -118,6 +119,7 @@ const runs = [
     integrationSeconds: 601,
     plannedParticipants: 1,
     registeredSessions: 1,
+    runKind: "normal",
     state: "ENDED",
     createdAt: timestamp,
   },
@@ -445,7 +447,7 @@ async function verifyLoading(
         list === "materials"
           ? "教材一覧"
           : list === "runs"
-            ? "登録された実施"
+            ? "通常実施"
             : "実施を作成",
       exact: true,
     })
@@ -665,11 +667,11 @@ try {
         await page.getByRole("button", { name: "非表示にする", exact: true }).waitFor();
       }
       if (item.name === "hidden-runs") {
-        await page.getByRole("button", { name: "通常一覧へ復元", exact: true }).waitFor();
+        await page.getByRole("button", { name: "元の実施区分へ復元", exact: true }).waitFor();
         await page.getByRole("link", { name: "実施詳細", exact: true }).waitFor();
       }
       if (item.name === "hidden-run-detail") {
-        await page.getByRole("button", { name: "通常一覧へ復元", exact: true }).waitFor();
+        await page.getByRole("button", { name: "元の実施区分へ復元", exact: true }).waitFor();
         assert.equal(await page.getByRole("button", { name: /参加者Session・利用コードを追加/ }).isDisabled(), true);
       }
       if (item.name === "research-export") {
@@ -713,7 +715,7 @@ try {
           await row.getByRole("link", { name: "実施詳細" }).focus();
           assert.equal(await row.getByRole("link", { name: "実施詳細" }).evaluate((link) => link.matches(":focus-visible")), true);
         }
-        await page.getByRole("heading", { name: "登録された実施" }).waitFor();
+        await page.getByRole("heading", { name: "通常実施" }).waitFor();
         assert.equal(
           (await page
             .getByText("登録済み参加者Session数", { exact: false })
@@ -723,10 +725,12 @@ try {
         for (const [state, label] of [
           ["preparing", "準備中"],
           ["running", "実施中"],
-          ["ended", "終了"],
+          ["ended", "終了済み"],
         ] as const) {
-          assert.equal(await page.locator(`.run-state-${state}`).count(), 1);
-          await page.getByText(label, { exact: true }).waitFor();
+          const badge = page.locator(`.runs-table .run-state-${state}`);
+          await badge.waitFor();
+          assert.equal(await badge.count(), 1);
+          assert.equal(await badge.innerText(), label);
         }
       }
       if (item.name === "run-create") {
@@ -778,7 +782,7 @@ try {
           .getByText(
             path.endsWith("materials")
               ? "教材はまだありません"
-              : "実施はまだありません",
+              : "この区分に表示できる実施はありません",
           )
           .waitFor();
       else await page.getByRole("alert").waitFor();

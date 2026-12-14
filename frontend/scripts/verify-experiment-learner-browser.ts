@@ -301,9 +301,11 @@ learnerFlow: try {
       await researcherPage.getByRole("button", { name: "準備中の実施を作成" }).click();
       const runRow = researcherPage.getByRole("row").filter({ hasText: runName });
       await runRow.getByText("リハーサル実施", { exact: true }).waitFor();
+      const createdRunId = new URL(researcherPage.url()).searchParams.get("created");
+      assert.ok(createdRunId && /^[0-9a-f-]{36}$/.test(createdRunId));
       await runRow.getByRole("link", { name: "実施詳細" }).click();
-      await researcherPage.waitForURL(/\/research\/experiment-runs\/[0-9a-f-]{36}$/);
-      runId = new URL(researcherPage.url()).pathname.split("/").at(-1)!;
+      await researcherPage.waitForURL((url) => url.pathname === "/research/experiment-runs/" + createdRunId);
+      runId = createdRunId;
       await researcherPage.getByLabel("参加者ラベル（仮名）").fill("TEST ONLY rehearsal browser");
       const registered = researcherPage.waitForResponse((res) =>
         new URL(res.url()).pathname === `/api/research/experiment-runs/${runId}/participants` &&
