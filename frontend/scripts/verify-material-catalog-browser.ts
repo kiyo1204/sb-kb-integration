@@ -114,7 +114,7 @@ try {
     true,
   );
   await nav("統合 課題説明");
-  assert.equal(await page.locator("#material-time").inputValue(), "");
+  assert.equal(await page.locator("#material-time").count(), 0);
   await nav("基本情報");
   await page.locator("#material-title").fill("TEST ONLY browser material");
   await page.locator("#material-description").fill("TEST ONLY 研究者向け説明");
@@ -148,7 +148,6 @@ try {
   await page.locator("#material-kb").fill("TEST ONLY KB課題説明");
   await nav("統合 課題説明");
   await page.locator("#material-integration").fill("TEST ONLY 統合課題説明");
-  await page.locator("#material-time").fill("601");
   await nav("ゴールマップ・キット");
   await page.locator("#material-kit").selectOption(fixture.kitDefinitionId);
   await nav("初期概念");
@@ -189,7 +188,9 @@ try {
     .filter({ hasText: "完成登録しました" })
     .waitFor();
   assert.equal(await page.locator("#material-title").isDisabled(), true);
-  assert.equal((await request(`/research/materials/${id}`)).state, "PUBLISHED");
+  const published = await request(`/research/materials/${id}`);
+  assert.equal(published.state, "PUBLISHED");
+  assert.equal(published.body.integrationSeconds, null);
   await page.screenshot({
     path: join(screenshots, "r04-published-desktop.png"),
     fullPage: true,

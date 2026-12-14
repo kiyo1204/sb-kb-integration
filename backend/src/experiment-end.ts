@@ -1,3 +1,4 @@
+import { markIntegrationDurationWriter } from "./integration-duration-config.js";
 import type { Express } from "express";
 import type { Pool, PoolClient } from "pg";
 import { principalOf } from "./access-control.js";
@@ -70,6 +71,7 @@ export function registerExperimentEndRoutes(app: Express, pool: Pool) {
         code = "experiment_not_running";
         throw new Error(code);
       }
+      await markIntegrationDurationWriter(c);
       const result = (
         await c.query(
           "UPDATE experiment_runs SET state='ENDED',ended_at=clock_timestamp() WHERE id=$1 RETURNING id,state,ended_at AS \"endedAt\"",

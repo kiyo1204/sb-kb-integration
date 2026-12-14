@@ -155,6 +155,7 @@ const analysis = {
     materialTitle: "合成教材 R05",
     materialVersion: 2,
     integrationSeconds: 600,
+    integrationDeadlineMode: "timed",
   },
   integrationStates: {
     mapId: ids.integrationMap,
@@ -296,6 +297,7 @@ async function installSyntheticApi(
     | "r05-loading"
     | "r05-error"
     | "analysis"
+    | "analysis-manual"
     | "analysis-empty"
     | "analysis-loading"
     | "analysis-error",
@@ -361,6 +363,12 @@ async function installSyntheticApi(
               },
             }
           : analysis;
+      if (mode === "analysis-manual") {
+        return fulfillJson(route, {
+          ...value,
+          experiment: { ...value.experiment, integrationSeconds: null, integrationDeadlineMode: "manual_only" },
+        });
+      }
       return fulfillJson(route, value);
     }
     if (path.startsWith(`/api/research/stage1/sessions/${ids.session}/maps/`))
@@ -467,6 +475,12 @@ try {
       path: `/research/stage1/${ids.session}/analysis`,
       mode: "analysis",
       expectedText: "状態記録なし／算出不可：未提出",
+    },
+    {
+      name: "analysis-manual-only-null",
+      path: `/research/stage1/${ids.session}/analysis`,
+      mode: "analysis-manual",
+      expectedText: "統合マップ：手動提出",
     },
     {
       name: "analysis-empty-missing",
@@ -598,7 +612,14 @@ try {
           .getByText("読み込み中…", { exact: true })
           .waitFor({ state: "detached" });
       }
+      if (scenario.mode === "analysis-manual") {
+        const metadata = page.getByText(/^教材版ID：.* · 統合マップ：手動提出$/);
+        await metadata.waitFor();
+        assert.equal(await page.getByText("統合マップ：0秒", { exact: false }).count(), 0);
+        assert.equal(await page.getByText("時間設定を確認できません", { exact: false }).count(), 0);
+      }
       if (scenario.name === "analysis-mixed") {
+        await page.getByText("統合マップ：600秒（期限付き）", { exact: false }).waitFor();
         await page
           .getByRole("heading", {
             name: "統合開始時・提出状態",
@@ -695,6 +716,7 @@ try {
         scenario.name.includes("error") ||
         scenario.name.endsWith("-empty") ||
         scenario.name === "analysis-empty-missing" ||
+        scenario.mode === "analysis-manual" ||
         scenario.name === "r05-empty" ||
         scenario.name === "r05-submitted"
       ) {

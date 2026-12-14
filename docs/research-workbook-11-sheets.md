@@ -55,3 +55,9 @@ ID・連番・時刻・自由記述は文字列 (`inlineStr`) として保持し
 - `npm run test:research-workbook --prefix backend` はDB接続なしの合成単体テスト。
 - `test:experiment-research` は隔離模擬DBのみでAPI認可（401/403）、XLSX署名・MIME、既存JSON/CSVを照合する。
 - 模擬DB外で研究suite・migration・reset・cleanupを実行しない。既存研究データ、`.local/`、検証結果JSONには触れない。
+
+## 教材時間の廃止
+
+教材時間の新版はNULLを取り得る。研究JSONのモードと秒数の対応、外部分析の取扱い、人工JSON例は配信と復旧の文書を参照。CSV18列、研究Excel11シート、閲覧用操作ログExcelの構成を維持する。
+
+[配信と復旧](integration-duration-rollout.md)

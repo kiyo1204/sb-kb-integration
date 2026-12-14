@@ -38,10 +38,12 @@ try {
     .click();
   await page.getByRole("heading", { name: "R05：教材テスト実行" }).waitFor();
   const startKeys: string[] = [];
+  const startSeconds: number[] = [];
   let loseStart = true;
   await page.route("**/api/research/materials/*/r05", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     startKeys.push(route.request().headers()["idempotency-key"]);
+    startSeconds.push(route.request().postDataJSON().integrationSeconds);
     const response = await route.fetch();
     if (loseStart) {
       loseStart = false;
@@ -49,7 +51,13 @@ try {
     }
     return route.fulfill({ response });
   });
-  await page.getByRole("button", { name: "テストを開始", exact: true }).click();
+  const start = page.getByRole("button", { name: "テストを開始", exact: true });
+  const duration = page.getByLabel("R05テスト専用の統合制限時間（秒）", { exact: false });
+  await duration.waitFor();
+  assert.equal(await duration.inputValue(), "");
+  assert.ok(await start.isDisabled());
+  await duration.fill("180");
+  await start.click();
   await page
     .getByRole("button", { name: "開始結果を再確認", exact: true })
     .waitFor();
@@ -64,7 +72,7 @@ try {
   await page.getByRole("button", { name: "Scratch-Buildへ進む", exact: true }).click();
   await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
   const registered = await (
-    await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
+    await fetch(endpoint, { headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" } })
   ).json();
   const seed = registered.data.maps.find(
     (m: { map_kind: string }) => m.map_kind === "SB",
@@ -87,7 +95,7 @@ try {
     () => !document.body.textContent?.includes("保存処理中"),
   );
   const movedView = await (
-    await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
+    await fetch(endpoint, { headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" } })
   ).json();
   const actual = movedView.data.maps.find(
     (m: { map_kind: string }) => m.map_kind === "SB",
@@ -96,6 +104,8 @@ try {
   assert.equal(actual.positionY, seed.positionY + 30);
   assert.equal(startKeys.length, 2);
   assert.equal(startKeys[0], startKeys[1]);
+  assert.deepEqual(startSeconds, [180, 180]);
+  assert.equal((await api()).run.integrationSeconds, 180);
   await page.unroute("**/api/research/materials/*/r05");
   const operationKeys: string[] = [];
   let loseOperation = true;
@@ -141,7 +151,7 @@ try {
     () => document.querySelectorAll(".concept-node").length === 3,
   );
   const beforeLink = await (
-    await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
+    await fetch(endpoint, { headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" } })
   ).json();
   const sbBeforeLink = beforeLink.data.maps.find(
     (m: { map_kind: string }) => m.map_kind === "SB",
@@ -170,7 +180,7 @@ try {
   await page.getByRole("button", { name: "リンクを追加", exact: true }).click();
   assert.equal((await addLinkResponse).status(), 200);
   const linkCreatedView = await (
-    await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
+    await fetch(endpoint, { headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" } })
   ).json();
   const sbWithLink = linkCreatedView.data.maps.find(
     (m: { map_kind: string }) => m.map_kind === "SB",
@@ -228,7 +238,7 @@ try {
   await sourceHandle.click();
   assert.deepEqual(endpointOperations, []);
   const afterEndpointClick = await (
-    await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
+    await fetch(endpoint, { headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" } })
   ).json();
   const sbAfterEndpointClick = afterEndpointClick.data.maps.find(
     (m: { map_kind: string }) => m.map_kind === "SB",
@@ -266,7 +276,7 @@ try {
   assert.deepEqual(endpointOperations, ["RECONNECT_LINK"]);
   page.off("request", recordEndpointOperation);
   const afterReconnect = await (
-    await fetch(endpoint, { headers: { Authorization: "Bearer " + token } })
+    await fetch(endpoint, { headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" } })
   ).json();
   const sbAfterReconnect = afterReconnect.data.maps.find(
     (m: { map_kind: string }) => m.map_kind === "SB",
@@ -290,7 +300,7 @@ try {
   await page.getByRole("status").filter({ hasText: "不一致：" }).waitFor();
   async function api() {
     const r = await fetch(endpoint, {
-      headers: { Authorization: "Bearer " + token },
+      headers: { Authorization: "Bearer " + token, "X-R05-Duration-Contract": "1" },
     });
     assert.equal(r.status, 200);
     return r.json();

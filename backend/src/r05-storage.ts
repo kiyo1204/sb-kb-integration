@@ -56,7 +56,7 @@ export async function mutateR05Storage(
   action: "CREATE" | "DELETE",
   key: string,
   versionId: string,
-  input: { runId?: string; confirmation?: string; executionId?:string } = {},
+  input: { runId?: string; confirmation?: string; executionId?:string; integrationSeconds?:number } = {},
   initialize?: (client:PoolClient,id:string)=>Promise<void>,
 ) {
   requireResearcher(actor);

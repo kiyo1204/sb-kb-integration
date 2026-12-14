@@ -1,3 +1,4 @@
+import { markIntegrationDurationWriter } from "./integration-duration-config.js";
 import type { Pool, PoolClient } from "pg";
 import { isExperimentRunHidden } from "./experiment-run-visibility.js";
 import type { principalOf } from "./access-control.js";
@@ -82,13 +83,14 @@ export type MaterialInput = {
   integrationInstructions: string;
   kitId: string;
   seedConceptItemIds: string[];
-  integrationSeconds: number;
+  integrationSeconds: number | null;
 };
 /** Internal only: no route, token issuance, mutable draft, or default study content. */
 async function publishMaterialVersionImpl(
   pool: Database,
   actor: Actor,
   input: MaterialInput,
+  allowMissingDuration = false,
 ): Promise<string> {
   researcher(actor);
   if (
@@ -117,9 +119,10 @@ async function publishMaterialVersionImpl(
       input.kbInstructions,
       input.integrationInstructions,
     ].every((x) => text(x, 10000)) ||
-    !Number.isInteger(input.integrationSeconds) ||
-    input.integrationSeconds <= 0 ||
-    input.integrationSeconds > 2147483647 ||
+    (input.integrationSeconds === null
+      ? !allowMissingDuration
+      : !Number.isInteger(input.integrationSeconds) ||
+        input.integrationSeconds <= 0 || input.integrationSeconds > 2147483647) ||
     !Array.isArray(input.seedConceptItemIds) ||
     !input.seedConceptItemIds.length ||
     !input.seedConceptItemIds.every(uuid) ||
@@ -237,6 +240,7 @@ async function createExperimentRunImpl(
       if (requireNew) fail("foundation_idempotency_conflict");
       return previous.id as string;
     }
+    if (requireNew) await markIntegrationDurationWriter(c);
     const id = (
       await c.query(
         "INSERT INTO experiment_runs(request_key,request_hash,material_version_id,planned_participants) VALUES($1,$2,$3,$4) RETURNING id",
@@ -287,13 +291,18 @@ async function registerExperimentSessionImpl(
     )
       fail("foundation_sensitive_text");
     const v = (
-      await c.query(
-        `SELECT v.* FROM experiment_runs r JOIN experiment_material_versions v ON v.id=r.material_version_id WHERE r.id=$1 FOR SHARE OF r`,
+      await c.query<{id: string; kit_id: string; video_ref: string; integration_seconds: number | null; deadline_mode: string | null}>(
+        `SELECT v.id,v.kit_id,v.video_ref,v.integration_seconds,x.integration_deadline_mode AS deadline_mode
+         FROM experiment_runs r JOIN experiment_material_versions v ON v.id=r.material_version_id
+         LEFT JOIN experiment_run_catalog x ON x.run_id=r.id WHERE r.id=$1 FOR SHARE OF r`,
         [input.runId],
       )
     ).rows[0];
     if (!v) fail("foundation_run_not_found");
+    if (v.integration_seconds === null && v.deadline_mode !== "manual_only")
+      fail("foundation_run_not_found");
     if (await isExperimentRunHidden(c, input.runId)) fail("run_hidden");
+    if (v.integration_seconds === null) await markIntegrationDurationWriter(c);
     const id = (
       await c.query(
         `INSERT INTO sessions(protocol_key,participant_code,lesson_video_url,research_kit_definition_id,group_activity_seconds)
@@ -399,12 +408,12 @@ export function publishMaterialVersionInTransaction(
   actor: Actor,
   input: MaterialInput,
 ) {
-  return publishMaterialVersionImpl(client, actor, input);
+  return publishMaterialVersionImpl(client, actor, input, true);
 }
 export function publishMaterialVersion(
   pool: Pool,
   actor: Actor,
-  input: MaterialInput,
+  input: MaterialInput & { integrationSeconds: number },
 ) {
   if ("release" in pool) fail("foundation_pool_required");
   return publishMaterialVersionImpl(pool, actor, input);
