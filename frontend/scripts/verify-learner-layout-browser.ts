@@ -1,5 +1,6 @@
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
+import { checkReadabilityGraph, readabilityGraph } from "./map-readability-check";
 import { checkKitPalette, checkMixedKitSearch } from "./kit-palette-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, readIntegrationCanvas } from "./integration-canvas-check";
@@ -75,6 +76,7 @@ try {
       );
       const page = await context.newPage();
       await page.addInitScript("globalThis.__name = (fn) => fn;");
+      let useReadabilityGraph = false;
       let submittedIntegration = false;
       let mixedKit = false;
       let importedKitConceptId: string | null = null;
@@ -204,6 +206,7 @@ try {
               },
             ],
             links: [],
+            ...(useReadabilityGraph ? readabilityGraph(id) : {}),
             kitLinks:
               mapType !== "PRIOR"
                 ? Array.from({ length: 9 }, (_, index) => ({
@@ -303,6 +306,7 @@ try {
           });
           throw error;
         }
+        await expect(page.locator(".map-editor-canvas-column > .is-map-editor-canvas > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", "18px");
         const saveStatus = page.locator(".map-editor-save-status");
         await saveStatus.filter({ hasText: /^保存済み$/ }).waitFor();
         await expect(saveStatus).toHaveAttribute("role", "status");
@@ -954,11 +958,24 @@ try {
         const section = page.locator(".has-integration-sources");
         await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
         await expect(section).not.toHaveClass(/align-integration-canvas/);
+        await expect(section.locator(":scope > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", "18px");
         const direct = await readIntegrationCanvas(section);
         assert.equal(direct.zoom, 1);
         assert.deepEqual(direct.scroll, [0, 0]);
         console.log(JSON.stringify({ check: "submitted-direct", width, ...direct }));
         await page.screenshot({ path: join(directory, `submitted-direct-${width}.png`), fullPage: true });
+      }
+      if (screen === "prior" && width === 1366) {
+        useReadabilityGraph = true;
+        const canvas = page.locator(".map-editor-canvas-column .concept-canvas");
+        for (const w of [1366, 320]) {
+          await page.setViewportSize({ width: w, height: 768 });
+          await page.goto(new URL(path, vite.resolvedUrls!.local[0]!).toString());
+          const first = await checkReadabilityGraph(canvas);
+          await page.reload();
+          assert.deepEqual(await checkReadabilityGraph(canvas), first);
+          console.log(JSON.stringify({ check: "map-readability", w, ...first }));
+        }
       }
       await context.close();
       console.log(JSON.stringify({ screen, width, metrics }));

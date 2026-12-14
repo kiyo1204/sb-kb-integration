@@ -981,7 +981,7 @@ function KitPracticeCanvas({
                 <section className="tutorial-kit-feedback" aria-label="キットのフィードバック">
                   {result && (
                     <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
-                      <KitBuildFeedbackResultDisplay result={result} relationsOnly />
+                      <KitBuildFeedbackResultDisplay result={result} relationsOnly showSymbol />
                       {visibleFeedback && (reconnectionDraft || kitDrafts.length > 0) && (
                         <p>接続編集中の確認です。練習の達成状況には反映されません。</p>
                       )}

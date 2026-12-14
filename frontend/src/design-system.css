@@ -843,6 +843,44 @@ textarea:focus {
   color: var(--warning);
 }
 
+/* KB result only. The per-link feedback and legend retain their own colours. */
+.kit-feedback-result-heading:has(> .kit-feedback-symbol) {
+  --result-color: #006b35;
+  gap: 9px;
+  border-color: var(--result-color);
+  background: var(--result-color);
+  color: #fff;
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.kit-feedback-result-heading.is-unmatched:has(> .kit-feedback-symbol) {
+  --result-color: #bb162e;
+}
+
+.kit-feedback-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--result-color);
+  font: 900 16px/1 Arial, sans-serif;
+}
+
+.kit-feedback-symbol::before {
+  content: "✓";
+}
+
+.is-unmatched > .kit-feedback-symbol {
+  border-radius: 4px;
+}
+
+.is-unmatched > .kit-feedback-symbol::before {
+  content: "!";
+}
+
 .kit-feedback-counts {
   margin: 0 0 16px;
   padding: 12px;
@@ -1945,6 +1983,41 @@ textarea:focus {
 
 .is-map-editor-canvas .concept-node h3 {
   color: var(--map-ink);
+}
+
+/* Only the learner's main canvas, never nested reference snapshots. */
+:where(.map-editor-page.is-learner.is-experiment:is(.is-prior, .is-kb, .is-integration))
+  .map-editor-canvas-column > .is-map-editor-canvas > .concept-canvas-viewport > .concept-canvas {
+  .concept-node {
+    padding: 14px 12px;
+  }
+
+  .concept-node h3 {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    color: #000;
+    font-size: 18px;
+    line-height: 1.35;
+  }
+
+  .link-connector {
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 150px;
+    border-radius: 16px;
+  }
+
+  .link-connector-label {
+    min-width: 0;
+    padding: 7px 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    color: #000;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.4;
+  }
 }
 
 :where(.is-map-editor-canvas) .concept-edge-path {
