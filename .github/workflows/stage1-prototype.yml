@@ -109,6 +109,11 @@ jobs:
         run: |
           export TYPOGRAPHY_SCREENSHOT_DIR="$RUNNER_TEMP/typography-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           npm run test:typography-readability-browser --prefix frontend
+      - name: Typography readability phase two (synthetic API, Chromium zoom)
+        run: |
+          export TYPOGRAPHY_PHASE_TWO_OUTPUT="$RUNNER_TEMP/typography-phase-two-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -- "$TYPOGRAPHY_PHASE_TWO_OUTPUT"
+          npm run test:typography-readability-phase-two-browser --prefix frontend
       - name: Researcher experiment run list (synthetic API)
         working-directory: frontend
         run: |
