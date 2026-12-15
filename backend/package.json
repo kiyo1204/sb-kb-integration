@@ -62,6 +62,7 @@
     "test:material-catalog": "tsx src/scripts/verify-material-catalog.ts",
     "test:run-visibility": "tsx src/scripts/verify-run-visibility.ts",
     "test:run-deletion": "tsx src/scripts/verify-experiment-run-deletion.ts",
+    "test:run-deletion-passkeys": "tsx src/scripts/verify-run-deletion-passkeys.mjs",
     "test:run-management": "tsx src/scripts/verify-run-management.ts",
     "test:participant-access": "tsx src/scripts/verify-participant-access.ts",
     "test:experiment-withdrawal-acceptance": "tsx src/scripts/verify-experiment-withdrawal-acceptance.ts",
@@ -77,6 +78,7 @@
     "test:research-workbook": "tsx src/scripts/verify-research-workbook.ts"
   },
   "dependencies": {
+    "@simplewebauthn/server": "14.2.0",
     "express": "^5.1.0",
     "node-pg-migrate": "^8.0.3",
     "pg": "^8.16.3",
