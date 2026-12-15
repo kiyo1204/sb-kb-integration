@@ -165,3 +165,41 @@ dialog.goal-map-delete-dialog :is(dt, dd, code) {
   font-size: 16px;
   line-height: 1.6;
 }
+
+/* Typography phase two. Keep editing and submission geometry independent of contrast. */
+#root > .experiment-learner .map-editor-page.is-learner.is-experiment :is(
+  .map-editor-save-status:not(.is-error),
+  .experiment-state-guidance,
+  .map-editor-operation-hint,
+  .map-editor-delivery-status > [role=status],
+  .map-editor-deadline-delivery > [role=status]
+),
+#root > .experiment-learner .map-editor-page.is-learner.is-experiment > .map-message[role=status] {
+  color: #000;
+}
+
+#root > .goal-map-page .goal-map-page-heading .eyebrow {
+  color: #000;
+}
+
+#root :is(
+  .goal-map-page .goal-map-list-heading .home-card-kicker,
+  .map-editor-page.is-goal .map-editor-title > span,
+  .session-page.is-learner.learner-non-map .learner-survey > small
+) {
+  color: #000;
+  font-size: 14px;
+}
+
+#root > .experiment-learner .session-page.is-learner.learner-non-map :is(
+  .session-current-panel > p:not(.session-error, .session-warning, [role=alert]),
+  .session-practice-card > div > p,
+  .session-current-panel > section[aria-label="P04 課題説明"] > p,
+  .session-card > section[aria-label="P08 完了・待機"] > p,
+  .stage1-confirm-video,
+  .learner-survey > p:not([role=alert], .learner-notice)
+),
+#root > .learner-experiment-ended > .session-card > p {
+  color: #000;
+  font-size: 16px;
+}
