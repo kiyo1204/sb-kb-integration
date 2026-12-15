@@ -43,7 +43,7 @@ export default function ExperimentEndBoundary({
     };
   }, []);
   return ended ? (
-    <main className="page">
+    <main className="page learner-experiment-ended">
       <section className="session-card">
         <h1>実施は終了しました</h1>
         <p>
