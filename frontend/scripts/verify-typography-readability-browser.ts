@@ -55,6 +55,28 @@ const runData = {
   state: "PREPARING", runKind: "normal", createdAt: date, visibilityRevision: 0,
   integrationSeconds: null, registeredSessions: 0, plannedParticipants: 50, canHide: true,
 };
+const participantModes = [
+  {
+    flowMode: "enabled",
+    startLabel: "実施開始",
+    guidance: "学習者フローは有効です。登録した参加者が1人以上いる状態で、研究者が実施を開始してください。",
+  },
+  {
+    flowMode: "disabled",
+    startLabel: "実施開始（未公開）",
+    guidance: "学習者フローは無効です。管理者が .env の STAGE1_EXPERIMENT_LEARNER_ENABLED=1 を設定し、APIを再作成する必要があります。",
+  },
+  {
+    flowMode: "preview",
+    startLabel: "実施開始（模擬検証専用）",
+    guidance: "模擬検証専用です。合成データだけを使用してください。開始には参加者Sessionが1人以上必要です。",
+  },
+] as const;
+const participants = [{
+  id: id("231"), label: "人工参加者", status: "NOT_STARTED", registeredAt: date,
+  credentialGeneration: 1, deviceGeneration: 0, activeClientId: null,
+  completedStages: 0, activeStageCount: 0, currentStageType: null, clients: [],
+}];
 function graph(type: MapType) {
   const stage = stages[graphTypes.indexOf(type)];
   const mapId = stage.mapId;
@@ -112,6 +134,8 @@ try {
   const page = local.pages()[0] ?? await local.newPage();
   let identity: "signed-out" | "researcher" | "learner" = "signed-out";
   let type: MapType = "PRIOR";
+  let participantFlowMode: typeof participantModes[number]["flowMode"] = "enabled";
+  let participantRunKind: "normal" | "rehearsal" = "normal";
   let authRelease!: () => void;
   let markAuthSeen!: () => void;
   const authHold = new Promise<void>((resolve) => { authRelease = resolve; });
@@ -150,7 +174,14 @@ try {
     else if (path === "/api/research/materials/assets") data = { assets: [] };
     else if (path === "/api/research/experiment-runs/material-versions") data = { versions: [{ id: draft, materialVersionId: draft, version: 1, title, integrationSeconds: null }] };
     else if (path === "/api/research/experiment-runs") data = { runs: [{ ...runData, hidden: request.searchParams.get("visibility") === "hidden" }] };
-    else if (path === "/api/research/experiment-runs/" + run + "/participants") data = { run: runData, flowMode: "enabled", startAvailable: true, participants: [], withdrawals: [] };
+    else if (path === "/api/research/experiment-runs/" + run + "/participants") {
+      const startAvailable = participantFlowMode !== "disabled";
+      data = {
+        run: { ...runData, runKind: participantRunKind, registeredSessions: participants.length },
+        flowMode: participantFlowMode, learnerFlowAvailable: startAvailable, startAvailable,
+        participants, withdrawals: [],
+      };
+    }
     else if (path === "/api/research/goal-maps") data = { goalMaps: [{ id: goal, title, conceptCount: 2, linkCount: 1, createdAt: date }] };
     else if (path === "/api/research/goal-maps/" + goal + "/deletion-preview") data = { id: goal, title, conceptCount: 2, linkCount: 1, signature: "synthetic" };
     else return route.fulfill({ status: 404, json: { error: "synthetic_not_found" } });
@@ -213,17 +244,61 @@ try {
   await font(page.locator(".run-fixed-summary .material-note p"), 16);
   await page.goto(new URL("/research/experiment-runs?visibility=hidden", url).href);
   await font(page.getByText(/復元すると、すべての研究者/), 16);
-  await page.goto(new URL("/research/experiment-runs/" + run, url).href);
-  await font(page.locator(".participant-data-scope"), 16);
-  await font(page.locator(".participant-register + p"), 16);
-  await font(page.locator("#experiment-start-gate"), 16);
-  const register = page.locator("#participant-label");
-  await register.fill(title.slice(0, 64));
-  await register.focus();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+Tab");
-  assert.equal(await register.evaluate((element) => document.activeElement === element && element.matches(":focus-visible")), true);
-  await noPageOverflow(page, "participant at 320px");
+  for (const runKind of ["normal", "rehearsal"] as const) {
+    participantRunKind = runKind;
+    for (const { flowMode, startLabel, guidance } of participantModes) {
+      participantFlowMode = flowMode;
+      await page.goto(new URL("/research/experiment-runs/" + run, url).href);
+      await font(page.locator(".participant-data-scope"), 16);
+      await font(page.locator(".participant-register + p"), 16);
+      const gate = page.locator("#experiment-start-gate");
+      const start = page.getByRole("button", { name: startLabel, exact: true });
+      assert.equal(await gate.textContent(), guidance);
+      assert.equal(await gate.evaluate((element) => getComputedStyle(element).fontSize), "16px");
+      assert.equal(await start.getAttribute("aria-describedby"), "experiment-start-gate");
+      assert.equal(await start.isDisabled(), flowMode === "disabled");
+      const table = page.locator(".participants-table");
+      for (const viewport of viewports) {
+        await page.setViewportSize(viewport);
+        const condition = `participant ${runKind}/${flowMode}/${viewport.width}px`;
+        await noPageOverflow(page, condition);
+        await contained(gate);
+        const gateFits = await gate.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const summary = element.previousElementSibling!.getBoundingClientRect();
+          const stats = element.nextElementSibling!.getBoundingClientRect();
+          return element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight
+            && summary.bottom <= bounds.top && bounds.bottom <= stats.top;
+        });
+        assert.ok(gateFits, condition + " guidance must fit between its surrounding sections");
+        if (viewport.width <= 1024) {
+          const tableLayout = await table.evaluate((element) => {
+            const region = element.parentElement!;
+            region.scrollLeft = 24;
+            const measurement = {
+              table: element.getBoundingClientRect().width,
+              client: region.clientWidth, scroll: region.scrollWidth, position: region.scrollLeft,
+            };
+            region.scrollLeft = 0;
+            return measurement;
+          });
+          assert.ok(tableLayout.table >= 1070 && tableLayout.scroll > tableLayout.client && tableLayout.position === 24,
+            condition + " participant table must scroll within its own region " + JSON.stringify(tableLayout));
+        }
+      }
+      const register = page.locator("#participant-label");
+      const registerButton = page.locator(".participant-register button");
+      assert.ok(await registerButton.isDisabled());
+      await register.fill(title.slice(0, 64));
+      await register.focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await registerButton.evaluate((element) => document.activeElement === element && element.matches(":focus-visible")));
+      await page.keyboard.press("Shift+Tab");
+      assert.ok(await register.evaluate((element) => document.activeElement === element && element.matches(":focus-visible")));
+      await noPageOverflow(page, `participant ${runKind}/${flowMode}/320px after keyboard navigation`);
+      console.log(`Participant management ${runKind}/${flowMode}: guidance, start state, table and keyboard at seven widths PASS`);
+    }
+  }
 
   await page.goto(new URL("/research/goal-maps", url).href);
   const remove = page.getByRole("button", { name: "下書きを削除", exact: true });

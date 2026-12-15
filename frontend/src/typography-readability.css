@@ -125,6 +125,7 @@ dialog.goal-map-delete-dialog {
 
 #root:has(> .auth-toolbar.is-researcher) > .materials-page #experiment-start-gate {
   font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
 #root:has(> .auth-toolbar.is-researcher) > .material-catalog-page > .materials-content > p.material-muted,
