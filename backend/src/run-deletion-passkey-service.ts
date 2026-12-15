@@ -483,6 +483,17 @@ export function createRunDeletionPasskeyService(
   }
 
   return {
+    async availability() {
+      try {
+        await transact((client) => epoch(client, true));
+        return { deletion: true };
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "run_delete_disabled")
+          throw error;
+        await transact((client) => epoch(client, false));
+        return { deletion: false };
+      }
+    },
     challengeStart,
     finish,
     exchange,

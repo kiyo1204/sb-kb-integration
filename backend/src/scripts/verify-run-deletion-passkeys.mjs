@@ -52,7 +52,7 @@ const log = (message) => {
   reports.push(message);
   console.log(message);
 };
-async function start(enabled = false) {
+async function start(enabled = false, authorizationOrigin) {
   if (!port) {
     const listener = createServer();
     listener.listen(0, "127.0.0.1");
@@ -78,7 +78,7 @@ async function start(enabled = false) {
       STAGE1_EXPORT_CACHE_ROOT: join(output, "exports"),
       RUN_DELETION_PASSKEYS: enabled ? "1" : "",
       RUN_DELETION_PASSKEY_MODE: "synthetic",
-      RUN_DELETION_PASSKEY_ORIGIN: origin,
+      RUN_DELETION_PASSKEY_ORIGIN: authorizationOrigin ?? origin,
       RUN_DELETION_PASSKEY_RP_ID: "localhost",
       RUN_DELETION_GENERATION: generation,
       RUN_DELETION_PASSKEY_DATABASE_URL: mock,
@@ -971,6 +971,15 @@ try {
   log(
     "Backup key, revocation, expiration, logout, account stop, recovery generation and audit passed",
   );
+
+  if (process.argv.includes("--ui")) {
+    await browser.close();
+    browser = undefined;
+    const { verifyRunDeletionUi } = await import("./run-deletion-ui-checks.mjs");
+    await verifyRunDeletionUi({
+      pool, output, researcher, before, origin, start, stop, http, admin, invite,
+    });
+  }
 
   await writeFile(
     join(output, "passkey-results.json"),

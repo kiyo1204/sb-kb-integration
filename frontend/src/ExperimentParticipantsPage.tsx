@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from "react";
 import { apiFetch, uiText, downloadApiFile } from "./auth-client";
+import RunDeletionActions from "./RunDeletionActions";
 import { loadingMessage } from "./common-ui-copy";
 import { runListLabels, runListReturnHref, type RunKind } from "./experiment-run-list-location";
 import "./materials.css";
@@ -35,6 +36,7 @@ type View = {
     id: string;
     name: string;
     materialTitle: string;
+    createdAt: string;
     materialVersion: number;
     catalogVersionId: string;
     runKind: "normal" | "rehearsal";
@@ -153,6 +155,7 @@ export default function ExperimentParticipantsPage({
     [error, setError] = useState<string | null>(null),
     [notice, setNotice] = useState<string | null>(null),
     [issued, setIssued] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
   const keys = useRef(new Map<string, string>());
   const canReissue = view?.run.runKind === "rehearsal";
   const load = useCallback(async () => {
@@ -256,7 +259,7 @@ export default function ExperimentParticipantsPage({
       setError("一覧を更新できません。表示は前回取得時の内容です。");
     }
   }
-  const r = view?.run,
+  const r = deleted ? undefined : view?.run,
     participants = view?.participants ?? [],
     withdrawals = view?.withdrawals ?? [],
     withdrawParticipant = participants.find((p) => p.id === withdrawSessionId),
@@ -269,6 +272,14 @@ export default function ExperimentParticipantsPage({
       withdrawParticipant.activeClientId === null &&
       withdrawParticipant.clients.length === 0 &&
       withdrawParticipant.credentialGeneration > 0;
+  const previousRun = view?.run;
+  const returnHref = runListReturnHref(window.location.search, window.location.hash,
+    previousRun?.hidden ? "hidden" : previousRun?.runKind ?? "normal");
+  const deletionCandidate = !!r && r.id === runId.toLowerCase() &&
+    (r.runKind === "normal" || r.runKind === "rehearsal") &&
+    r.state === "PREPARING" && !r.endedAt && r.hidden === false &&
+    r.visibilityRevision === 0 && r.registeredSessions === 0 &&
+    participants.length === 0 && withdrawals.length === 0;
   return (
     <main className="materials-page">
       <header className="materials-header">
@@ -285,7 +296,8 @@ export default function ExperimentParticipantsPage({
             {notice}
           </p>
         )}
-        {!r && !error && <p role="status">{loadingMessage("実施と参加者")}</p>}
+        {!r && !error && !deleted && <p role="status">{loadingMessage("実施と参加者")}</p>}
+        {deleted && <p role="status">この実施の完全削除が成立しました。</p>}
         {r && (
           <>
             <section className="material-summary">
@@ -590,8 +602,11 @@ export default function ExperimentParticipantsPage({
             </section>
           </>
         )}
+        <RunDeletionActions key={runId} runId={runId} run={r}
+          eligible={deletionCandidate} returnHref={returnHref}
+          onConfirmed={() => { setDeleted(true); setError(null); setNotice(null); setIssued(null); }} />
         <p className="material-footer">
-          <a href={runListReturnHref(window.location.search, window.location.hash, r?.hidden ? "hidden" : r?.runKind ?? "normal")}>実施一覧へ戻る</a>
+          <a href={returnHref}>実施一覧へ戻る</a>
         </p>
       </div>
       {issued && <IssuedCode enabled={view?.flowMode === "enabled"} code={issued} canReissue={canReissue} onClose={() => setIssued(null)} />}
