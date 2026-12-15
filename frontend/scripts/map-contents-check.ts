@@ -168,7 +168,6 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
           arrows: [...el.querySelectorAll("path[marker-end]")].map((arrow) => arrow.getAttribute("d")),
         }));
         const requestStart = requests.length;
-        if (dataset === "c") await page.screenshot({ path: join(directory, `map-contents-closed-${width}.png`), fullPage: true });
         for (const zoom of [1, .5, .75, 1.25, 1.5]) {
           await canvas.evaluate((el: HTMLElement, scale) => {
             el.style.zoom = String(scale);
@@ -177,6 +176,9 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
           await opener.scrollIntoViewIfNeeded();
           const oldPageY = await page.evaluate(() => scrollY);
           const original = await state();
+          if (width === 390 && zoom === 1) {
+            assert.deepEqual(original.inner, [24, 33], "exercise scroll preservation with both axes scrolled");
+          }
           await opener.press("Enter");
           await expect(panel).toBeFocused();
           await page.keyboard.press("Tab");
@@ -203,7 +205,6 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
           await expect(canvas.locator(".link-connector.is-content-highlighted")).toHaveCount(1);
           await expect(canvas.locator(".link-connector.is-selected")).toHaveCount(0);
           assert.deepEqual(await state(), original);
-          if (dataset === "c" && zoom === 1) await page.screenshot({ path: join(directory, `map-contents-open-${width}.png`), fullPage: true });
           if (zoom === 1) {
             await panel.getByRole("button", { name: "強調を解除", exact: true }).press("Enter");
             await expect(canvas.locator(".is-content-highlighted")).toHaveCount(0);
@@ -215,6 +216,17 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
           await expect.poll(() => page.evaluate(() => scrollY)).toBe(oldPageY);
           assert.deepEqual(await state(), original);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+        }
+        // Chromium's full-page capture can temporarily resize the viewport and
+        // clamp the canvas scroll offset. Capture after all scroll assertions.
+        if (dataset === "c") {
+          await canvas.evaluate((el: HTMLElement) => { el.style.zoom = "1"; });
+          await page.screenshot({ path: join(directory, `map-contents-closed-${width}.png`), fullPage: true });
+          await opener.press("Enter");
+          await picker.selectOption("link:0");
+          await panel.getByRole("button", { name: "マップで強調", exact: true }).press("Enter");
+          await expect(canvas.locator(".link-connector.is-content-highlighted")).toHaveCount(1);
+          await page.screenshot({ path: join(directory, `map-contents-open-${width}.png`), fullPage: true });
         }
         assert.deepEqual(requests.slice(requestStart).filter((request) => !request.endsWith("/delivery-status")), []);
         console.log(`Map contents ${dataset}, ${width}px, both counts, all 5 zooms PASS`);
