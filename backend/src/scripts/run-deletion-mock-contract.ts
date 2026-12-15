@@ -1,0 +1,110 @@
+import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
+
+const roles = [
+  "sbkb_run_deletion_owner",
+  "sbkb_run_deletion_issuer",
+  "sbkb_run_deletion_operator",
+  "sbkb_run_deletion_reader",
+  "sbkb_run_deletion_terminator",
+];
+
+// Reviewed PostgreSQL 17 catalog for migration 1791350000000. Keep this
+// pinned. Do not derive the expected value from the DB being checked.
+const expected =
+  "e2d41609b0074abb7b9779014bd0ca59c1847cc9764188e54224aeb431bced62";
+
+export async function runDeletionMockFingerprint(client: PoolClient) {
+  const result = await client.query<{
+    kind: string;
+    name: string;
+    definition: string;
+  }>(
+    `
+    WITH space AS (SELECT * FROM pg_namespace WHERE nspname = 'run_deletion'),
+    acl AS (
+      SELECT 'schema' kind, n.nspname name, n.nspowner owner,
+        coalesce(n.nspacl, acldefault('n', n.nspowner)) rights FROM space n
+      UNION ALL
+      SELECT 'relation', c.relname, c.relowner, coalesce(c.relacl, acldefault('r', c.relowner))
+        FROM pg_class c JOIN space s ON s.oid = c.relnamespace
+      UNION ALL
+      SELECT 'routine', p.proname || '(' || oidvectortypes(p.proargtypes) || ')', p.proowner,
+        coalesce(p.proacl, acldefault('f', p.proowner))
+        FROM pg_proc p JOIN space s ON s.oid = p.pronamespace
+    ), definitions AS (
+      SELECT 'acl' kind, a.kind || ':' || a.name AS name,
+        jsonb_build_array(pg_get_userbyid(a.owner), (
+          SELECT jsonb_agg(jsonb_build_array(
+            CASE m.grantee WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(m.grantee) END,
+            pg_get_userbyid(m.grantor), m.privilege_type, m.is_grantable
+          ) ORDER BY m.grantee = 0, pg_get_userbyid(m.grantee), pg_get_userbyid(m.grantor),
+            m.privilege_type, m.is_grantable) FROM aclexplode(a.rights) m
+        ))::text definition FROM acl a
+      UNION ALL
+      SELECT 'relation', c.relname,
+        jsonb_build_array(c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity,
+          c.relispartition, c.reloptions)::text
+        FROM pg_class c JOIN space s ON s.oid = c.relnamespace
+      UNION ALL
+      SELECT 'column', c.relname || '.' || a.attname,
+        jsonb_build_array(a.attnum, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+          pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated, a.attacl IS NOT NULL)::text
+        FROM pg_class c JOIN space s ON s.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+      UNION ALL
+      SELECT 'constraint', p.conname, pg_get_constraintdef(p.oid)
+        FROM pg_constraint p JOIN space s ON s.oid = p.connamespace
+      UNION ALL
+      SELECT 'index', c.relname, pg_get_indexdef(c.oid)
+        FROM pg_class c JOIN space s ON s.oid = c.relnamespace WHERE c.relkind = 'i'
+      UNION ALL
+      SELECT 'routine', p.proname || '(' || oidvectortypes(p.proargtypes) || ')',
+        jsonb_build_array(
+          p.prokind, p.prosecdef, p.provolatile, p.proisstrict, p.proleakproof,
+          format_type(p.prorettype, NULL), p.proconfig, l.lanname, p.prosrc
+        )::text
+        FROM pg_proc p JOIN space s ON s.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+      UNION ALL
+      SELECT 'trigger', t.tgrelid::regclass::text || '.' || t.tgname,
+        jsonb_build_array(t.tgenabled, pg_get_triggerdef(t.oid))::text
+        FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+        WHERE NOT t.tgisinternal AND (
+          p.pronamespace IN (SELECT oid FROM space) OR t.tgrelid IN (SELECT oid FROM pg_class c WHERE
+            c.relnamespace IN (SELECT oid FROM space))
+        )
+      UNION ALL
+      SELECT 'namespace member', pg_describe_object(d.classid, d.objid, d.objsubid), d.deptype::text
+        FROM pg_depend d JOIN space s ON d.refclassid = 'pg_namespace'::regclass AND d.refobjid = s.oid
+      UNION ALL
+      SELECT 'role', r.rolname, jsonb_build_array(r.rolsuper, r.rolinherit, r.rolcreaterole,
+        r.rolcreatedb, r.rolcanlogin, r.rolreplication, r.rolbypassrls, r.rolconfig,
+        EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid OR m.member = r.oid))::text
+      FROM pg_roles r WHERE r.rolname = ANY($1::text[])
+    )
+    SELECT kind, name, definition FROM definitions ORDER BY kind COLLATE "C", name COLLATE "C", definition COLLATE "C"
+  `,
+    [roles],
+  );
+  return createHash("sha256").update(JSON.stringify(result.rows)).digest("hex");
+}
+
+export async function verifyRunDeletionMockContract(client: PoolClient) {
+  if ((await runDeletionMockFingerprint(client)) !== expected)
+    throw new Error("unexpected_run_deletion_mock_contract");
+}
+
+export async function requireDisposableRunDeletionState(client: PoolClient) {
+  const { rows } = await client.query<{ initialized: boolean }>(`
+    SELECT to_regnamespace('run_deletion') IS NOT NULL AS initialized
+  `);
+  if (!rows[0]?.initialized) return;
+  const { rows: state } = await client.query<{ preserve: boolean }>(`
+    SELECT EXISTS(SELECT 1 FROM run_deletion.control WHERE enabled OR generation IS NOT NULL)
+      OR EXISTS(SELECT 1 FROM run_deletion.approvals)
+      OR EXISTS(SELECT 1 FROM run_deletion.attempts)
+      OR EXISTS(SELECT 1 FROM run_deletion.receipts) AS preserve
+  `);
+  if (state[0]?.preserve) throw new Error("mock_reset_run_deletion_evidence");
+}

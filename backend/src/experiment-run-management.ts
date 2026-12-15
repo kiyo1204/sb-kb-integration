@@ -40,6 +40,10 @@ export function runManagementFailure(error: unknown) {
       (error as Error).message === "run_visibility_ineligible") {
     return new RunManagementError("run_visibility_ineligible", 409);
   }
+  if ((error as { code?: string; message?: string })?.code === "23514" &&
+      (error as Error).message === "run_creation_key_retired") {
+    return new RunManagementError("run_creation_key_retired", 409);
+  }
   if (
     ["23505", "40001", "40P01"].includes(
       (error as { code?: string })?.code ?? "",
@@ -202,7 +206,8 @@ export async function createManagedRun(
   const requestKey = key.toLowerCase();
   const c = await pool.connect();
   try {
-    await c.query("BEGIN");
+    // The retired-key check must read the state after waiting for the key lock.
+    await c.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     // Same lock as the existing service, also excluding adoption of an existing
     // standalone run if both creation paths receive the same key concurrently.
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
