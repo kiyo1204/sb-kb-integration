@@ -280,6 +280,34 @@ async function verifyCompletedMapAfterEnd(page: import("playwright").Page) {
 }
 
 learnerFlow: try {
+  if (process.env.STUDY_CONTENTS_TOKEN) {
+    const direct = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      await direct.addInitScript((code) => sessionStorage.setItem("stage1-access-token", code), process.env.STUDY_CONTENTS_TOKEN);
+      const viewer = await direct.newPage();
+      for (const mapKind of ["PRIOR", "KB"] as const) {
+        const id = process.env["STUDY_CONTENTS_" + mapKind];
+        assert.ok(id);
+        const fetched = viewer.waitForResponse((response) =>
+          response.request().method() === "GET" && new URL(response.url()).pathname === `/api/maps/${id}`);
+        await viewer.goto(new URL(`/maps/${id}`, vite.resolvedUrls!.local[0]).href);
+        assert.equal((await fetched).status(), 200);
+        await viewer.locator(".concept-canvas.is-read-only").waitFor();
+        const opener = viewer.getByRole("button", { name: "マップの内容一覧", exact: true });
+        await expect(opener).toHaveCount(0);
+        const concepts = viewer.locator(".concept-canvas.is-read-only .concept-node");
+        if (mapKind === "PRIOR") {
+          await expect(concepts).toHaveCount(2);
+          await expect(viewer.locator(".concept-canvas.is-read-only .link-connector").first()).toContainText("人工の直接閲覧");
+        } else {
+          await expect(concepts).toHaveCount(0);
+        }
+      }
+      console.log("Actual API: legacy CONTROL self-study SB and legacy KB remain viewable without map contents PASS");
+    } finally {
+      await direct.close();
+    }
+  }
   const webUrl = vite.resolvedUrls!.network[0] ?? vite.resolvedUrls!.local[0];
   if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
     assert.equal(new URL(base).hostname, "127.0.0.1");
@@ -2294,8 +2322,15 @@ learnerFlow: try {
   assert.equal(await reopenedLink.getAttribute("style"), submittedConnectorStyle,
     "reload restores the same submitted relation position and direction");
   await verifyCompletedMapHandleZoom(reopened, "reloaded submitted integration map");
+  assert.equal(await reopened.getByRole("button", { name: "マップの内容一覧", exact: true }).count(), 0);
   console.log("Manual integration after former deadline: HTTP 200, completion and submitted map reload PASS");
   await page.screenshot({ path: join(dir, "p08.png"), fullPage: true });
+  const directRead = page.waitForResponse((response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname === `/api/maps/${integrationMapId}`);
+  await page.goto(new URL(`/maps/${integrationMapId}`, page.url()).href);
+  assert.equal((await directRead).status(), 404, "completed experiment maps use the separate completed-maps endpoint");
+  await page.waitForURL(`**/sessions/${sid}`);
+  await expect(page.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
   console.log("Completed map browser: three submitted maps and same-tab reload PASS");
   console.log(
     "Experiment learner browser: PASS (real waiting/claim/conflict/start, transport faults separately, P01–P08, offline submit guard, palette mouse/Undo, neutral flow, no survey/feedback during integration)",
