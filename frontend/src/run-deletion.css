@@ -1,0 +1,109 @@
+/* Scope the deletion workflow to the run detail panel and its native dialog. */
+.run-deletion,
+.run-deletion-logout-status {
+  overflow-wrap: anywhere;
+}
+
+.run-deletion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.run-deletion-actions > :is(button, a) {
+  max-inline-size: 100%;
+  min-block-size: 2.75rem;
+  white-space: normal;
+}
+
+.run-deletion-dialog {
+  box-sizing: border-box;
+  inline-size: min(40rem, calc(100% - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  padding: clamp(0.75rem, 3vw, 1.5rem);
+  overflow-y: auto;
+  background: #fff;
+  color: #222923;
+  border: 1px solid #727c74;
+  border-radius: 0.6rem;
+}
+
+.run-deletion-dialog::backdrop {
+  background: rgb(15 26 19 / 62%);
+}
+
+.run-deletion-dialog h2 {
+  margin-block-start: 0;
+}
+
+.run-deletion-facts {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 0.35rem 1rem;
+  padding: 0.75rem;
+  background: #f4f7f4;
+}
+
+.run-deletion-facts dd {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.run-deletion-fields,
+.run-deletion-fields label {
+  display: grid;
+  gap: 0.6rem;
+  min-inline-size: 0;
+}
+
+.run-deletion-fields :is(input, select) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: 0.45rem;
+  font: inherit;
+}
+
+.run-deletion-footer {
+  margin-block-start: 1rem;
+}
+
+.run-deletion-footer a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.run-deletion-history {
+  padding-inline-start: 1.25rem;
+}
+
+.run-deletion-history li + li {
+  margin-block-start: 0.5rem;
+}
+
+.run-deletion :focus-visible {
+  outline: 3px solid #305a9c;
+  outline-offset: 2px;
+}
+
+.run-deletion-logout-status {
+  margin: 1rem auto;
+  padding-inline: 1rem;
+  max-inline-size: 45rem;
+}
+
+@media (max-width: 400px) {
+  .run-deletion-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .run-deletion-facts dt:not(:first-child) {
+    margin-block-start: 0.4rem;
+  }
+
+  .run-deletion-actions > :is(button, a) {
+    flex: 1 1 100%;
+  }
+}

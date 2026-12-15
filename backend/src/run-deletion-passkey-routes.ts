@@ -123,6 +123,7 @@ export async function registerRunDeletionPasskeyRoutes(app: Express) {
     next();
   });
   const operations = {
+    "/availability": service.availability,
     "/challenge": service.challengeStart,
     "/verify": service.finish,
     "/exchange": service.exchange,

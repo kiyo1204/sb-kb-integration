@@ -6,7 +6,7 @@ import {
 } from "./run-deletion-tab";
 
 type Scope = "DELETE" | "LOOKUP" | "TERMINATE" | "HISTORY";
-type Intent =
+export type RunDeletionIntent =
   | {
       scope: "DELETE";
       target: string;
@@ -26,7 +26,7 @@ type Intent =
 
 type Challenge<T> = { challengeId: string; options: T };
 
-class RunDeletionRequestError extends Error {
+export class RunDeletionRequestError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
@@ -91,8 +91,31 @@ export async function registerRunDeletionPasskey(
   });
 }
 
-/** Item 5 will keep this capability in component memory and wire preview, reservation and confirmation separately. */
-export async function authorizeRunDeletion(issuerId: string, intent: Intent) {
+export async function runDeletionAvailability(signal: AbortSignal) {
+  const token = getAccessToken();
+  if (!token) return null;
+  const response = await fetch("/api/research/run-deletion-auth/availability", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+    cache: "no-store",
+    redirect: "error",
+    signal,
+  });
+  if (!response.ok) return null;
+  const value = await response.json();
+  return typeof value?.deletion === "boolean"
+    ? { deletion: value.deletion as boolean }
+    : null;
+}
+
+export async function authorizeRunDeletion(
+  issuerId: string,
+  intent: RunDeletionIntent,
+) {
   const { post, signal } = ceremony();
   const { challengeId, options } = await post<
     Challenge<PublicKeyCredentialRequestOptionsJSON>

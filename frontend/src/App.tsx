@@ -6,6 +6,7 @@ import {
   apiFetch,
   clearAccessToken,
   getAccessToken,
+  getAuthenticationRevision,
   setAccessToken,
 } from "./auth-client";
 import HomePage from "./HomePage";
@@ -17,6 +18,7 @@ import TutorialPage from "./TutorialPage";
 import MaterialsPage from "./MaterialsPage";
 import ExperimentRunsPage from "./ExperimentRunsPage";
 import ExperimentParticipantsPage from "./ExperimentParticipantsPage";
+import { RunDeletionRecoveryPage } from "./RunDeletionActions";
 import ExperimentLearnerGate from "./ExperimentLearnerGate";
 type UIPrincipal = {runState?:string;role?:string;sessionId?:string;protocolKey?:string;flowMode?:string;flowAvailable?:boolean};
 
@@ -24,6 +26,7 @@ export default function App() {
   const [token, updateToken] = useState(getAccessToken());
   const [entry, setEntry] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
+  const [deletionRevocationMessage, setDeletionRevocationMessage] = useState("");
   const [principal, setPrincipal] = useState<
     UIPrincipal | null | undefined
   >(token ? undefined : null);
@@ -105,6 +108,7 @@ export default function App() {
     updateToken(candidate);
     setEntry("");
     setAuthError(null);
+    setDeletionRevocationMessage("");
     if (nextPrincipal.role === "learner" && nextPrincipal.sessionId && nextPrincipal.flowAvailable !== false && nextPrincipal.protocolKey !== "SBKB_INTEGRATION_V1") {
       window.location.assign(`/sessions/${nextPrincipal.sessionId}`);
     }
@@ -114,7 +118,10 @@ export default function App() {
     return <TutorialPage returnHref={principal?.role === "learner" && principal.sessionId ? `/sessions/${principal.sessionId}` : "/"} />;
   }
   if (!token) {
-    return renderHomePage();
+    return <>
+      {renderHomePage()}
+      {deletionRevocationMessage && <p role="status" className="run-deletion-logout-status">{deletionRevocationMessage}</p>}
+    </>;
   }
   if (principal === undefined) {
     return (
@@ -131,9 +138,16 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            clearAccessToken();
+            setDeletionRevocationMessage("");
+            const revocation = clearAccessToken();
+            const revision = getAuthenticationRevision();
             setPrincipal(null);
             updateToken(null);
+            void revocation.then((result) => {
+              if (revision !== getAuthenticationRevision()) return;
+              if (result === "confirmed") setDeletionRevocationMessage("削除操作の資格失効をサーバーで確認しました。");
+              if (result === "unconfirmed") setDeletionRevocationMessage("タブ内の削除資格を破棄しました。サーバーでの資格失効は未確認です。");
+            });
           }}
         >
           アクセスコードを切り替える
@@ -162,6 +176,8 @@ function AuthenticatedApp({
   const materialRoute = window.location.pathname.match(/^\/research\/materials(?:\/([a-f0-9-]{36}))?\/?$/i);
   if (materialRoute) return <ResearcherOnly><MaterialsPage versionId={materialRoute[1]} /></ResearcherOnly>;
   const runDetail = window.location.pathname.match(/^\/research\/experiment-runs\/([a-f0-9-]{36})\/?$/i);
+  const deletionResults = /^\/research\/experiment-runs\/deletion-results(?:\/([0-9a-f-]+))?\/?$/i.exec(window.location.pathname);
+  if (deletionResults) return <ResearcherOnly><RunDeletionRecoveryPage runId={deletionResults[1]} /></ResearcherOnly>;
   if (runDetail) return <ResearcherOnly><ExperimentParticipantsPage runId={runDetail[1]}/></ResearcherOnly>;
   if (/^\/research\/experiment-runs(?:\/new)?\/?$/.test(window.location.pathname)) return <ResearcherOnly><ExperimentRunsPage create={/\/new\/?$/.test(window.location.pathname)} /></ResearcherOnly>;
   const mapId = window.location.pathname.match(/^\/maps\/([^/]+)\/?$/)?.[1];

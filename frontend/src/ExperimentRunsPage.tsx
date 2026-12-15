@@ -1,3 +1,4 @@
+import { RunDeletionRecoveryLink } from "./RunDeletionActions";
 import { integrationDeadlineLabel } from "./integration-deadline-label";
 import { newClientId } from "./client-identity";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -402,7 +403,7 @@ function RunList() {
   async function changeVisibility(run: Run) {
     if (changing || loading) return;
     if (!showHidden && !window.confirm(
-      `「${run.name}」（${run.id}）を非表示にします。他の研究者の同じ実施区分の一覧からも外れます。「非表示の実施」から元の区分へ復元できます。`,
+      `「${run.name}」（${run.id}）を非表示にします。他の研究者の同じ実施区分の一覧からも外れます。「非表示の実施」から元の区分へ復元できます。ただし、一度非表示にすると、復元後も完全削除はできません。`,
     )) return;
     setChanging(true);
     setError(null);
@@ -459,6 +460,7 @@ function RunList() {
             >
               実施を作成
             </a>
+            <RunDeletionRecoveryLink returnHref={runListHref(location)} />
           </div>
         </div>
         <nav className="material-actions run-list-tabs" aria-label="実施一覧の表示">

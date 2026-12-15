@@ -156,6 +156,7 @@ jobs:
         run: node scripts/cleanup-run-deletion-mock.mjs
 
       - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
       - name: Install Chromium for WebAuthn
         working-directory: frontend
         run: npx playwright install --with-deps chromium
@@ -167,10 +168,10 @@ jobs:
           printf 'RUN_DELETION_PASSKEY_MOCK_NAME=%s\nRUN_DELETION_PASSKEY_OUTPUT=%s\n' "$name" "$output" >> "$GITHUB_ENV"
       - name: Create a fresh passkey PostgreSQL cluster
         run: npm run db:mock --prefix backend -- create --name "$RUN_DELETION_PASSKEY_MOCK_NAME" --mock-data-only
-      - name: Run passkey and authorization regression (Chromium, real API)
+      - name: Run passkey, authorization and deletion screen regressions (Chromium, real API)
         env:
           RUN_DELETION_OUTPUT: ${{ env.RUN_DELETION_PASSKEY_OUTPUT }}
-        run: npm run db:mock --prefix backend -- run-deletion-passkeys --name "$RUN_DELETION_PASSKEY_MOCK_NAME"
+        run: npm run db:mock --prefix backend -- run-deletion-ui --name "$RUN_DELETION_PASSKEY_MOCK_NAME"
       - name: Verify and remove the dedicated passkey test container and volume
         if: ${{ always() }}
         env:
