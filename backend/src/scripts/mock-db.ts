@@ -14,6 +14,7 @@ import { Pool, type PoolClient } from "pg";
 import {
   requireDisposableRunDeletionState,
   verifyRunDeletionMockContract,
+  verifyRunDeletionAuthMockContract,
 } from "./run-deletion-mock-contract.js";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const home = join(root, ".local", "mock-reset");
@@ -63,6 +64,7 @@ export function parse(args: string[]) {
       "suite",
       "duration-modes",
       "run-deletion",
+      "run-deletion-passkeys",
       "scale",
       "serve",
     ].includes(action)
@@ -93,7 +95,7 @@ export function parse(args: string[]) {
   const name = flags.get("--name");
   if (!name || !/^stage1_mock_[a-z0-9_]{1,32}$/.test(name))
     throw new Error("require_stage1_mock_database_name");
-  if (action === "run-deletion" && !/^stage1_mock_run_delete_[a-f0-9]{8}$/.test(name))
+  if ((action === "run-deletion" || action === "run-deletion-passkeys") && !/^stage1_mock_run_delete_[a-f0-9]{8}$/.test(name))
     throw new Error("require_run_deletion_mock_database_name");
   if (action !== "reset" && flags.has("--execute"))
     throw new Error("execute_only_for_reset");
@@ -244,9 +246,12 @@ async function guard(c: PoolClient, m: Manifest) {
       "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN('information_schema','public','research_identity','stage1_mock_guard')",
     )
   ).rows;
-  if (schemas.some(({ nspname }) => nspname !== "run_deletion"))
+  const namespaces = new Set(schemas.map(({ nspname }) => nspname));
+  if (schemas.some(({ nspname }) => nspname !== "run_deletion" && nspname !== "run_deletion_auth") ||
+      (namespaces.has("run_deletion_auth") && !namespaces.has("run_deletion")))
     throw new Error("unexpected_database_schema");
-  if (schemas.length) await verifyRunDeletionMockContract(c);
+  if (namespaces.has("run_deletion")) await verifyRunDeletionMockContract(c);
+  if (namespaces.has("run_deletion_auth")) await verifyRunDeletionAuthMockContract(c);
 }
 async function tables(c: PoolClient) {
   const rows = (
@@ -298,6 +303,7 @@ function child(script: string, url: string, password: string) {
     suite: "test:research-event-suite",
     "duration-modes": "test:integration-duration-modes",
     "run-deletion": "test:run-deletion",
+    "run-deletion-passkeys": "test:run-deletion-passkeys",
     scale: "test:event-scale",
     serve: "dev",
   };
@@ -353,7 +359,7 @@ export async function main(args: string[]) {
   let released = false;
   try {
     await guard(c, manifest);
-    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "scale", "serve"].includes(action)) {
+    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "run-deletion-passkeys", "scale", "serve"].includes(action)) {
       c.release();
       released = true;
       await pool.end();
@@ -475,6 +481,7 @@ if (
       "container_database_mismatch",
       "unexpected_mock_credentials",
       "unexpected_run_deletion_mock_contract",
+      "unexpected_run_deletion_auth_mock_contract",
       "mock_reset_run_deletion_evidence",
       "database_guard_mismatch",
       "unexpected_database_schema",

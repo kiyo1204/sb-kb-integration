@@ -8,6 +8,7 @@ import { ParticipantAccessError } from "./experiment-participant-access.js";
 import { initializeExperimentPreview, experimentLearnerMode, guardExperimentTransaction, guardExperimentSystemMap, registerExperimentExecutionRoutes } from "./experiment-execution.js";
 import { registerMaterialCatalogRoutes } from "./material-catalog-routes.js";
 import { registerExperimentRunRoutes } from "./experiment-run-routes.js";
+import { parseRunDeletionPasskeyJson, registerRunDeletionPasskeyRoutes, runDeletionPasskeyPath } from "./run-deletion-passkey-routes.js";
 import { registerExperimentParticipantRoutes } from "./experiment-participant-routes.js";
 import { registerExperimentSessionWithdrawalRoutes } from "./experiment-session-withdrawal.js";
 import { experimentStorageGuard } from "./experiment-foundation-guard.js";
@@ -1482,6 +1483,7 @@ const receiptLookupPool = new Pool({
 });
 receiptLookupPool.on("error", () => console.error("observation_receipt_lookup_pool_error"));
 registerObservationReceiptLookup(app, receiptLookupPool);
+app.use(runDeletionPasskeyPath, parseRunDeletionPasskeyJson);
 app.use((request, response, next) => {
   const limit = request.path === "/api/research/goal-maps/import" ? MAX_MAP_STATE_BYTES : "100kb";
   express.json({ limit })(request, response, next);
@@ -1643,6 +1645,7 @@ registerMaterialCatalogRoutes(app, pool);
 registerR05Routes(app,pool);
 registerExperimentResearchRoutes(app,pool);
 registerExperimentRunRoutes(app, pool);
+const runDeletionPasskeyPool = await registerRunDeletionPasskeyRoutes(app);
 registerExperimentParticipantRoutes(app, pool);
 registerExperimentSessionWithdrawalRoutes(app, pool);
 registerExperimentExecutionRoutes(app,pool);
@@ -7200,7 +7203,7 @@ const server = app.listen(port, experimentLearnerMode() === "preview" ? "127.0.0
 const shutdown = () => {
   clearInterval(autoSubmissionTimer);
   server.close(() => {
-    void Promise.all([pool.end(),receiptLookupPool.end(),eventExports.dispose(),eventExportPool.end()]).then(() => process.exit(0));
+    void Promise.all([pool.end(),receiptLookupPool.end(),eventExports.dispose(),eventExportPool.end(),runDeletionPasskeyPool?.end()]).then(() => process.exit(0));
   });
 };
 
