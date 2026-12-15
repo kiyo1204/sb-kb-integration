@@ -209,7 +209,7 @@ function MaterialList() {
   }
   const series = [...new Set(versions?.map((v) => v.seriesId))];
   return (
-    <main className="materials-page researcher-non-map">
+    <main className="materials-page researcher-non-map material-catalog-page">
       <Header />
       <div className="materials-content">
         <div className="material-summary">
@@ -450,7 +450,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
   }
   if (!version)
     return (
-      <main className="materials-page">
+      <main className="materials-page material-catalog-page">
         <Header editing />
         <div className="materials-content">
           {error ? (
@@ -495,7 +495,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
     );
   }
   return (
-    <main className="materials-page">
+    <main className="materials-page material-catalog-page">
       <Header editing />
       <div className="materials-content">
         <section className="material-summary">

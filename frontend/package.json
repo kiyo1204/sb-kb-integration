@@ -37,6 +37,7 @@
     "test:uuid-lan-browser": "tsx scripts/verify-uuid-lan-browser.ts",
     "test:experiment-run-list-browser": "tsx scripts/verify-experiment-run-list-browser.ts",
     "test:researcher-ui-layout-browser": "tsx scripts/verify-researcher-ui-layout-browser.ts",
+    "test:typography-readability-browser": "tsx scripts/verify-typography-readability-browser.ts",
     "test:r05-analysis-ui-browser": "tsx scripts/verify-r05-analysis-ui-browser.ts"
   },
   "dependencies": {
