@@ -1,6 +1,7 @@
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
 import { checkReadabilityGraph, readabilityGraph } from "./map-readability-check";
+import { checkMapContentsCases } from "./map-contents-check";
 import { checkKitPalette, checkMixedKitSearch } from "./kit-palette-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { checkIntegrationCanvas, checkIntegrationCanvasBoundaries, readIntegrationCanvas } from "./integration-canvas-check";
@@ -902,6 +903,7 @@ try {
         await checkMixedKitSearch(page.locator(".is-kb-palette"));
       }
       if (screen === "integration" && width !== 390) {
+        await expect(page.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
         if (width === 1440) await page.setViewportSize({ width, height: 900 });
         if (width === 1366) {
           const url = page.url();
@@ -930,6 +932,7 @@ try {
           await submit.click();
           const notice = page.locator(".map-editor-submit-feedback").filter({ hasText: "提出結果を確認できませんでした。" });
           await notice.waitFor();
+          await expect(page.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
           assert.doesNotMatch(await notice.innerText(), /提出済み|未提出|再度提出/);
           assert.ok(await submit.isDisabled());
           assert.ok(await page.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled());
@@ -958,6 +961,7 @@ try {
         const section = page.locator(".has-integration-sources");
         await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
         await expect(section).not.toHaveClass(/align-integration-canvas/);
+        await expect(page.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
         await expect(section.locator(":scope > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", "18px");
         const direct = await readIntegrationCanvas(section);
         assert.equal(direct.zoom, 1);
@@ -981,6 +985,7 @@ try {
       console.log(JSON.stringify({ screen, width, metrics }));
     }
   }
+  await checkMapContentsCases(activeBrowser, vite.resolvedUrls!.local[0]!, directory);
   console.log(
     `Learner lesson/SB/KB/integration synthetic browser layout: PASS; screenshots: ${directory}`,
   );

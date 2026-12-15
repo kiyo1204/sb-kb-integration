@@ -5,6 +5,7 @@ import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId, requestDigest} from "./client-identity";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
+import MapContents, { type MapContentTarget } from "./MapContents";
 import {
   useCallback,
   useEffect,
@@ -5497,6 +5498,7 @@ export function ConceptCanvas({
   readOnly,
   snapshotZoom,
   showZoomControls = false,
+  showMapContents = false,
   reserveReadOnlyConnectionArea = false,
   canEditConceptStructure,
   canEditLinkLabel,
@@ -5552,6 +5554,7 @@ export function ConceptCanvas({
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
   showZoomControls?: boolean;
+  showMapContents?: boolean;
   reserveReadOnlyConnectionArea?: boolean;
   highlightedConceptIds?: ReadonlySet<string>;
   highlightedLinkIds?: ReadonlySet<string>;
@@ -5630,6 +5633,16 @@ export function ConceptCanvas({
     () => mapLinksToEdges(links.filter(l => l.id !== (reconnectionDraft?.id ?? practiceReconnectionDraft?.id)), concepts, mapId),
     [concepts, links, mapId, practiceReconnectionDraft, reconnectionDraft],
   );
+  const [contentHighlight, setContentHighlight] = useState<MapContentTarget | null>(null);
+  if (contentHighlight && (!showMapContents ||
+    !(contentHighlight.kind === "concept" ? concepts : edges).some(({ id }) => id === contentHighlight.id))) {
+    setContentHighlight(null);
+  }
+  const contentsConcepts = useMemo(() => {
+    if (!showMapContents) return null;
+    const labels = displayLabelsByConceptId ?? buildDuplicateConceptDisplayLabels(concepts);
+    return concepts.map(({ id, label }) => ({ id, label: labels.get(id) ?? label }));
+  }, [concepts, displayLabelsByConceptId, showMapContents]);
   const conceptsById = useMemo(
     () => new Map(concepts.map((concept) => [concept.id, concept])),
     [concepts],
@@ -7375,7 +7388,19 @@ export function ConceptCanvas({
     </>
   );
 
-  return (
+  function isContentTargetInView({ kind, id }: MapContentTarget) {
+    const element = (kind === "concept" ? nodeElementsRef : connectorElementsRef).current.get(id);
+    const viewport = canvasViewportRef.current;
+    if (!element || !viewport) return false;
+    const target = element.getBoundingClientRect();
+    const visible = viewport.getBoundingClientRect();
+    return target.right > Math.max(0, visible.left) &&
+      target.left < Math.min(window.innerWidth, visible.right) &&
+      target.bottom > Math.max(0, visible.top) &&
+      target.top < Math.min(window.innerHeight, visible.bottom);
+  }
+
+  const canvasSection = (
     <section
       className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}`}
       ref={canvasSectionRef}
@@ -7924,7 +7949,7 @@ export function ConceptCanvas({
             };
             return (
               <div
-                className={`link-connector${selectedLinkId === edge.id ? " is-selected" : ""}${historyHighlightClass(!!highlightedLinkIds?.has(edge.id), historyLinkChangeKinds?.get(edge.id))}`}
+                className={`link-connector${selectedLinkId === edge.id ? " is-selected" : ""}${showMapContents && contentHighlight?.kind === "link" && contentHighlight.id === edge.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedLinkIds?.has(edge.id), historyLinkChangeKinds?.get(edge.id))}`}
                 key={`${edge.id}-connector`}
                 data-connector-id={edge.id}
                 ref={(element) => {
@@ -8105,7 +8130,7 @@ export function ConceptCanvas({
 
             return (
               <article
-                className={`concept-node${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
+                className={`concept-node${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${showMapContents && contentHighlight?.kind === "concept" && contentHighlight.id === concept.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
                 key={concept.id}
                 role="listitem"
                 tabIndex={canOpenConceptDrawer ? 0 : undefined}
@@ -8579,6 +8604,21 @@ export function ConceptCanvas({
             : `概念をドラッグすると、移動後の位置を保存します。`}
       </p>
     </section>
+  );
+  return (
+    <>
+      {canvasSection}
+      {contentsConcepts && (
+        <MapContents
+          key={mapId}
+          concepts={contentsConcepts}
+          links={edges}
+          highlight={contentHighlight}
+          onHighlight={setContentHighlight}
+          isInView={isContentTargetInView}
+        />
+      )}
+    </>
   );
 }
 

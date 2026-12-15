@@ -205,9 +205,9 @@ export default function TutorialPage({
             </header>
             {storageNotice && <p className="tutorial-storage-notice" role="alert">{storageNotice}</p>}
             {step.mode === "INTEGRATION" ? (
-              <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
+              <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} active={mode === "INTEGRATION"} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
             ) : step.mode === "PRIOR" ? (
-              <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR`} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} />
+              <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR`} active={mode === "PRIOR"} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} />
             ) : (
               <KitPracticeCanvas
                 key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:KB`}
@@ -304,11 +304,13 @@ type SbPracticeDrawer =
   | { kind: "edit-link"; linkId: string };
 
 function SbPracticeCanvas({
+  active,
   sessionId,
   onComplete,
   onProgress,
   retainedTasks,
 }: {
+  active: boolean;
   sessionId?: string;
   onComplete: (step: PracticeStep) => void;
   onProgress: (progress: SbPracticeProgress) => void;
@@ -568,6 +570,7 @@ function SbPracticeCanvas({
             <ConceptCanvas
               mapId={mapId}
               mapType="PRIOR"
+              showMapContents={active}
               showZoomControls
               concepts={canvasConcepts}
               links={links}
@@ -975,6 +978,7 @@ function KitPracticeCanvas({
             <ConceptCanvas
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
+              showMapContents={active}
               practiceLinkResults={linkResults}
               kitMismatchLabel="誤接続"
               kitFeedback={(result || visibleFeedback) && (
