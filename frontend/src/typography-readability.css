@@ -1,0 +1,166 @@
+/* Let the open explanation use the width of the toolbar at any zoom. */
+.map-editor-page.is-learner.is-experiment .map-editor-header-actions:has(> .experiment-task-instructions[open]) {
+  position: relative;
+}
+
+.map-editor-page.is-learner.is-experiment .experiment-task-instructions[open] {
+  position: static;
+}
+
+.map-editor-page.is-learner.is-experiment .experiment-task-instructions[open] > p {
+  box-sizing: border-box;
+  inset-inline: 16px auto;
+  inline-size: min(650px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1024px) {
+  .map-editor-page.is-learner.is-experiment .experiment-task-instructions[open] {
+    flex: 0 0 100%;
+    box-sizing: border-box;
+    min-inline-size: 0;
+  }
+
+  .map-editor-page.is-learner.is-experiment .experiment-task-instructions[open] > p {
+    position: static;
+    inline-size: auto;
+    max-block-size: none;
+    padding: 12px 0 0;
+    border: 0;
+    box-shadow: none;
+  }
+}
+
+/* Keep the native modal and its controls within the available viewport. */
+dialog.goal-map-delete-dialog {
+  box-sizing: border-box;
+  inline-size: min(600px, calc(100% - 32px));
+  max-inline-size: calc(100% - 32px);
+  max-block-size: calc(100% - 32px);
+  padding: clamp(12px, 4vw, 25px);
+  overflow-wrap: anywhere;
+}
+
+.goal-map-delete-dialog dd {
+  margin-inline-start: 0;
+}
+
+.goal-map-delete-dialog .goal-map-create-control {
+  flex-wrap: wrap;
+}
+
+.goal-map-delete-dialog .goal-map-create-control button {
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  white-space: normal;
+}
+
+
+/* The file input's native minimum can widen the page behind the modal. */
+@media (max-width: 680px) {
+  .goal-map-page :is(.goal-map-create-card, .goal-map-create-form) {
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
+  }
+
+  .goal-map-page #goal-map-json {
+    box-sizing: border-box;
+    inline-size: 100%;
+  }
+
+  .goal-map-page .goal-map-list-item-main {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Sign-in and access-code guidance. */
+.home-page.is-signed-out .home-access-form > label {
+  color: #000;
+  font-size: 14px;
+}
+
+.home-page.is-signed-out .home-entry-card :is(.home-card-description, .home-access-note),
+.home-page.is-signed-out .home-access-control input {
+  color: #000;
+  font-size: 16px;
+}
+
+.home-page.is-signed-out .home-access-control input::placeholder {
+  color: #424a45;
+  opacity: 1;
+}
+
+.home-page.is-signed-out .home-access-control .home-primary-button {
+  font-size: 16px;
+}
+
+.home-page.is-signed-out .home-development-note,
+.home-page.is-learner .home-development-note,
+.home-page.is-researcher .home-development-note {
+  color: #000;
+  font-size: 14px;
+}
+
+#root:not(:has(> .r05-page)) > .auth-toolbar button:not(:disabled) {
+  color: #000;
+  font-size: 16px;
+}
+
+/* The scope is prose and form labels. State chips and table cells keep their own rules. */
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page .material-note :is(strong, p),
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page .material-main :is(p.material-note, p.material-muted, label[for]),
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page .material-checklist > p,
+#root:has(> .auth-toolbar.is-researcher) > .materials-page .run-fixed-summary .material-note :is(strong, p),
+#root:has(> .auth-toolbar.is-researcher) > .materials-page .run-fixed-summary > p.material-muted,
+#root:has(> .auth-toolbar.is-researcher) > .materials-page .run-create-grid :is(#run-planned-help, label[for]),
+#root:has(> .auth-toolbar.is-researcher) > .materials-page .run-list-tabs ~ .material-series > p.material-muted,
+#root:has(> .auth-toolbar.is-researcher) > .materials-page .participant-data-scope,
+#root:has(> .auth-toolbar.is-researcher) > .materials-page .participant-register + p.material-muted,
+#root:has(> .auth-toolbar.is-researcher) > .materials-page section[aria-labelledby="experiment-session-delete-heading"] p.material-muted,
+#root:has(> .auth-toolbar.is-researcher) > .materials-page section[aria-label="非表示の実施"] > p {
+  color: #000;
+  font-size: 16px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) > .materials-page #experiment-start-gate {
+  font-size: 16px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page > .materials-content > p.material-muted,
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page .material-issue-details > summary {
+  color: #000;
+  font-size: 14px;
+}
+
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page .material-checklist small {
+  opacity: 1;
+}
+
+#root:has(> .auth-toolbar.is-researcher) > .material-catalog-page .material-checklist .is-missing small {
+  color: #79352e;
+}
+
+/* Keep the create action in view with larger form labels on desktop. */
+@media (min-width: 761px) {
+  .run-create-grid > .material-main > form > label:not(.material-seed) {
+    margin-block-start: 16px;
+  }
+}
+
+/* Keep the warning and danger button's own styles intact. */
+dialog.goal-map-delete-dialog :is(dt, dd, code) {
+  color: #000;
+  font-size: 16px;
+}
+
+.map-editor-page.is-learner.is-experiment .experiment-task-instructions > summary {
+  color: #000;
+  font-size: 14px;
+}
+
+.map-editor-page.is-learner.is-experiment .experiment-task-instructions[open] > p {
+  color: #000;
+  font-size: 16px;
+  line-height: 1.6;
+}

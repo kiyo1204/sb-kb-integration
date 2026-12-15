@@ -31,15 +31,19 @@ function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete }: {
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+  function cancel() {
+    ref.current?.close();
+    onCancel();
+  }
   return (
     <dialog
       ref={ref}
-      className="participant-code-dialog"
+      className="participant-code-dialog goal-map-delete-dialog"
       aria-labelledby="goal-map-delete-title"
       aria-describedby="goal-map-delete-warning"
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onCancel();
+        if (!busy) cancel();
       }}
     >
       <h2 id="goal-map-delete-title">ゴールマップの下書きを削除</h2>
@@ -53,7 +57,7 @@ function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete }: {
       </dl>
       <p id="goal-map-delete-warning">削除すると元に戻せません。</p>
       <div className="goal-map-create-control">
-        <button type="button" className="home-refresh-button" autoFocus disabled={busy} onClick={onCancel}>キャンセル</button>
+        <button type="button" className="home-refresh-button" autoFocus disabled={busy} onClick={cancel}>キャンセル</button>
         <button type="button" className="home-refresh-button researcher-danger-button" disabled={busy} onClick={onDelete}>
           {busy ? "削除中…" : "この下書きを削除"}
         </button>
@@ -71,6 +75,7 @@ export default function Stage1GoalMapsPage() {
   const [copySourceId, setCopySourceId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deletion, setDeletion] = useState<DeletionPreview | null>(null);
+  const deletionTrigger = useRef<HTMLButtonElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadGoalMaps = useCallback(async () => {
@@ -229,8 +234,9 @@ export default function Stage1GoalMapsPage() {
     }
   }
 
-  async function previewDeletion(mapId: string) {
+  async function previewDeletion(mapId: string, trigger: HTMLButtonElement) {
     if (transferBusy) return;
+    deletionTrigger.current = trigger;
     setTransferBusy(true);
     setError(null);
     setNotice(null);
@@ -373,7 +379,10 @@ export default function Stage1GoalMapsPage() {
 
       {notice && <p role="status">{notice}</p>}
       {deletion && <DeleteGoalMapDialog preview={deletion} busy={transferBusy}
-        onCancel={() => setDeletion(null)} onDelete={() => void confirmDeletion()} />}
+        onCancel={() => {
+          setDeletion(null);
+          deletionTrigger.current?.focus();
+        }} onDelete={() => void confirmDeletion()} />}
       {error && (
         <p className="goal-map-error" role="alert">
           {error}
@@ -430,7 +439,7 @@ export default function Stage1GoalMapsPage() {
                 </button>
                 {!map.kitDefinitionId && (
                   <button type="button" className="home-refresh-button" disabled={transferBusy}
-                    onClick={() => void previewDeletion(map.id)}>
+                    onClick={(event) => void previewDeletion(map.id, event.currentTarget)}>
                     下書きを削除
                   </button>
                 )}
