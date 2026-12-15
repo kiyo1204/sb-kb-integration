@@ -1,5 +1,9 @@
 import { discardDeletedQueue } from "./observation-outbox";
 import { reliableFetch } from "./operation-client";
+import {
+  discardRunDeletionTab,
+  type RunDeletionRevocation,
+} from "./run-deletion-tab";
 const key = "stage1-access-token";
 let authenticationRevision = 0;
 export const getAuthenticationRevision = () => authenticationRevision;
@@ -121,7 +125,11 @@ export function getAccessToken() {
 }
 export function setAccessToken(token: string) {
   const next = token.trim();
-  const changed = next !== getAccessToken();
+  const previous = getAccessToken();
+  const changed = next !== previous;
+  const revocation = changed
+    ? discardRunDeletionTab(previous)
+    : Promise.resolve<RunDeletionRevocation>("not-needed");
   if (changed) authenticationRevision++;
   sessionStorage.setItem(key, next);
   if (changed) {
@@ -129,9 +137,12 @@ export function setAccessToken(token: string) {
     experimentClient = null;
     observationChanged();
   }
+  return revocation;
 }
 export function clearAccessToken() {
-  const changed = getAccessToken() !== null;
+  const previous = getAccessToken();
+  const changed = previous !== null;
+  const revocation = discardRunDeletionTab(previous);
   if (changed) authenticationRevision++;
   sessionStorage.removeItem(key);
   if (changed) {
@@ -139,6 +150,7 @@ export function clearAccessToken() {
     experimentClient = null;
     observationChanged();
   }
+  return revocation;
 }
 
 export async function apiErrorMessage(response: Response, fallback: string) {

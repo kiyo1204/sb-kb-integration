@@ -14,14 +14,15 @@ const roles = [
 const expected =
   "e2d41609b0074abb7b9779014bd0ca59c1847cc9764188e54224aeb431bced62";
 
-export async function runDeletionMockFingerprint(client: PoolClient) {
+export async function runDeletionMockFingerprint(client: PoolClient, auth = false) {
+  const trackedRoles = auth ? ["sbkb_run_deletion_auth_api", "sbkb_run_deletion_auth_admin"] : roles;
   const result = await client.query<{
     kind: string;
     name: string;
     definition: string;
   }>(
     `
-    WITH space AS (SELECT * FROM pg_namespace WHERE nspname = 'run_deletion'),
+    WITH space AS (SELECT * FROM pg_namespace WHERE nspname = $2),
     acl AS (
       SELECT 'schema' kind, n.nspname name, n.nspowner owner,
         coalesce(n.nspacl, acldefault('n', n.nspowner)) rights FROM space n
@@ -54,6 +55,14 @@ export async function runDeletionMockFingerprint(client: PoolClient) {
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
         LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
       UNION ALL
+      SELECT 'column acl', c.relname || '.' || a.attname,
+        jsonb_agg(jsonb_build_array(pg_get_userbyid(x.grantor),pg_get_userbyid(x.grantee),x.privilege_type,x.is_grantable)
+          ORDER BY pg_get_userbyid(x.grantor),pg_get_userbyid(x.grantee),x.privilege_type,x.is_grantable)::text
+        FROM pg_class c JOIN space s ON s.oid=c.relnamespace
+        JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped,
+        LATERAL aclexplode(a.attacl) x
+        WHERE $3::boolean GROUP BY c.relname,a.attname
+      UNION ALL
       SELECT 'constraint', p.conname, pg_get_constraintdef(p.oid)
         FROM pg_constraint p JOIN space s ON s.oid = p.connamespace
       UNION ALL
@@ -85,7 +94,7 @@ export async function runDeletionMockFingerprint(client: PoolClient) {
     )
     SELECT kind, name, definition FROM definitions ORDER BY kind COLLATE "C", name COLLATE "C", definition COLLATE "C"
   `,
-    [roles],
+    [trackedRoles, auth ? "run_deletion_auth" : "run_deletion", auth],
   );
   return createHash("sha256").update(JSON.stringify(result.rows)).digest("hex");
 }
@@ -95,7 +104,25 @@ export async function verifyRunDeletionMockContract(client: PoolClient) {
     throw new Error("unexpected_run_deletion_mock_contract");
 }
 
+export async function verifyRunDeletionAuthMockContract(client: PoolClient) {
+  // PostgreSQL 17 catalog for the reviewed 1791360000000 migration.
+  const expectedAuth = "9e09cae4a25b7c33c19e913d1673dcf434201164d11566a8fc648b9be194396f";
+  if ((await runDeletionMockFingerprint(client, true)) !== expectedAuth)
+    throw new Error("unexpected_run_deletion_auth_mock_contract");
+}
+
 export async function requireDisposableRunDeletionState(client: PoolClient) {
+  const { rows: authSchema } = await client.query<{ present: boolean }>(
+    "SELECT to_regnamespace('run_deletion_auth') IS NOT NULL AS present",
+  );
+  if (authSchema[0]?.present) {
+    const { rowCount } = await client.query(`
+      SELECT 1 WHERE EXISTS(SELECT 1 FROM run_deletion_auth.issuers)
+        OR EXISTS(SELECT 1 FROM run_deletion_auth.tabs)
+        OR EXISTS(SELECT 1 FROM run_deletion_auth.audit)
+    `);
+    if (rowCount) throw new Error("mock_reset_run_deletion_evidence");
+  }
   const { rows } = await client.query<{ initialized: boolean }>(`
     SELECT to_regnamespace('run_deletion') IS NOT NULL AS initialized
   `);
