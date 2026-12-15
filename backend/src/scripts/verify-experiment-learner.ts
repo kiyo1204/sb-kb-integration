@@ -28,6 +28,7 @@ import { writeFile } from "node:fs/promises";
 import { verifyMockTestUrl, verificationReportPath } from "./mock-db.js";
 import { createExperimentRunInTransaction } from "../experiment-foundation.js";
 import { assertPracticeLabelsAbsentFromWorkbook, unzip } from "./research-workbook-api-checks.js";
+import { legacySixFixture } from "./legacy-session-fixture.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
   researcher = process.env.RESEARCHER_API_TOKEN!,
@@ -1592,6 +1593,44 @@ learnerVerification: try {
     const cli = process.env.npm_execpath!;
     const practiceObservationTimestamp = new Date().toISOString();
     const kitMergeEvidencePath = join(readGateDir, "integration-kit-merge.json");
+    const study = await legacySixFixture(pool, {
+      participantCode: "mock-contents-" + randomUUID(),
+      videoUrl: "/mock.mp4",
+      kitDefinitionId: "66666666-6666-4666-8666-666666666662",
+      studyGroup: "CONTROL",
+    });
+    const selfStudy = study.stages.find(({ stageType }) => stageType === "SELF_STUDY")!;
+    const directMaps = await pool.connect();
+    let studyPriorId: string, studyKitId: string;
+    try {
+      await directMaps.query("BEGIN");
+      await directMaps.query("UPDATE sessions SET status='IN_PROGRESS', started_at=now(), group_activity_seconds=600 WHERE id=$1", [study.id]);
+      await directMaps.query("UPDATE session_stages SET status='COMPLETED', started_at=now(), completed_at=now() WHERE session_id=$1 AND order_index<$2",
+        [study.id, selfStudy.orderIndex]);
+      await directMaps.query("UPDATE session_stages SET status='IN_PROGRESS', started_at=now() WHERE id=$1", [selfStudy.id]);
+      const map = async (type: "PRIOR" | "KB") => {
+        const stage = study.stages.find(({ stageType }) => stageType === type + "_MAP")!;
+        const result = await directMaps.query<{ id: string }>(
+          "INSERT INTO maps(type,status,submitted_at,session_stage_id) VALUES ($1,'SUBMITTED',now(),$2) RETURNING id",
+          [type, stage.id],
+        );
+        return result.rows[0].id;
+      };
+      studyPriorId = await map("PRIOR");
+      studyKitId = await map("KB");
+      const cards = await directMaps.query<{ id: string }>(
+        "INSERT INTO concepts(map_id,label,position_x,position_y) VALUES ($1,'人工の始点',40,70),($1,'人工の終点',460,70) RETURNING id",
+        [studyPriorId],
+      );
+      await directMaps.query("INSERT INTO links(map_id,label,source_concept_id,target_concept_id) VALUES ($1,'人工の直接閲覧',$2,$3)",
+        [studyPriorId, cards.rows[0].id, cards.rows[1].id]);
+      await directMaps.query("COMMIT");
+    } catch (error) {
+      await directMaps.query("ROLLBACK");
+      throw error;
+    } finally {
+      directMaps.release();
+    }
     const child = spawn(
       process.execPath,
       [cli, "run", "test:experiment-learner-browser"],
@@ -1605,6 +1644,9 @@ learnerVerification: try {
           EXPERIMENT_BROWSER_RUN: browserRun.id,
           EXPERIMENT_BROWSER_KIT_MERGE_EVIDENCE: kitMergeEvidencePath,
           EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: practiceObservationTimestamp,
+          STUDY_CONTENTS_TOKEN: study.learnerAccessToken,
+          STUDY_CONTENTS_PRIOR: studyPriorId,
+          STUDY_CONTENTS_KB: studyKitId,
           // Diagnostic scope is this synthetic browser child, not the suite/API.
           EXPERIMENT_SCROLL_DIAGNOSTICS: "1",
         },

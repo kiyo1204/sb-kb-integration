@@ -80,12 +80,14 @@ const tasks: PracticeTask[] = [
 ];
 
 export default function IntegrationPractice({
+  active,
   sessionId,
   sbProgress,
   kbProgress,
   onComplete,
   retainedTasks,
 }: {
+  active: boolean;
   sessionId?: string;
   sbProgress: SbPracticeProgress;
   kbProgress: KitPracticeProgress;
@@ -368,6 +370,7 @@ export default function IntegrationPractice({
             <ConceptCanvas
               mapId={practiceIntegrationMapId}
               mapType="INTEGRATION"
+              showMapContents={active}
               showZoomControls
               concepts={concepts}
               displayLabelsByConceptId={displayLabelsByConceptId}

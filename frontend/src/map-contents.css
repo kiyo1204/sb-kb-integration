@@ -1,0 +1,85 @@
+.map-contents {
+  min-width: 0;
+  margin-block: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.map-contents-panel {
+  margin-top: 8px;
+  padding: clamp(10px, 2vw, 16px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+
+.map-contents-panel[hidden] {
+  display: none;
+}
+
+.map-contents-header,
+.map-contents-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.map-contents-header {
+  justify-content: space-between;
+}
+
+.map-contents-header h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.map-contents-field {
+  display: grid;
+  gap: 4px;
+}
+
+.map-contents-field select {
+  min-width: 0;
+  width: 100%;
+  max-width: 38rem;
+  padding: 6px 8px;
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.map-contents-full,
+.map-contents-relation dd {
+  white-space: pre-wrap;
+}
+
+.map-contents-relation > div {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  gap: 8px;
+  margin-block: 4px;
+}
+
+.map-contents-relation dt {
+  font-weight: 600;
+}
+
+.map-contents-relation dd {
+  margin: 0;
+}
+
+.map-contents-panel [role="status"]:empty {
+  margin: 0;
+}
+
+.concept-node.is-content-highlighted::after,
+.link-connector.is-content-highlighted::after {
+  position: absolute;
+  inset: -5px;
+  border: 2px dashed #6b410a;
+  border-radius: 8px;
+  pointer-events: none;
+  content: "";
+}
