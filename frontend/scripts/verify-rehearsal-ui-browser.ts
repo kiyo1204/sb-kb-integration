@@ -1440,11 +1440,17 @@ try {
     assert.equal(await tutorialPage.locator("header .tutorial-practice-description[role='note']").count(), 0, "tutorial header omits the removed progress-storage note");
     let sbZoom = await exerciseCanvasZoomControls(activeTutorialPanel);
     let sbWritesBeforeActions = tutorialApiRequests.filter((request) => request.method !== "GET").length;
+    const sbContentsToggle = activeTutorialPanel.getByRole("button", { name: "マップの内容一覧", exact: true });
+    const sbContents = activeTutorialPanel.getByRole("region", { name: "マップの内容一覧", exact: true });
+    await sbContentsToggle.press("Enter");
+    await expect(sbContents.getByText("概念 1件・関係語 0件", { exact: true })).toBeVisible();
     await tutorialPage.getByRole("button", { name: "＋ 概念", exact: true }).click();
     await tutorialPage.getByLabel("概念名").fill("合成A");
     await tutorialPage.getByRole("button", { name: "概念を追加" }).click();
     if (inlineP02) await activeTutorialPanel.getByText("保存済み", { exact: true }).waitFor();
     assert.equal(await sbNodes.count(), 1);
+    await expect(sbContents.getByText("概念 2件・関係語 0件", { exact: true })).toBeVisible();
+    await sbContents.getByLabel("全文を読む対象").selectOption({ label: "合成A" });
     assert.equal(
       await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(),
       "1 / 6 件達成",
@@ -1474,6 +1480,9 @@ try {
     await activeTutorialPanel.getByLabel("概念名").fill("合成A変更");
     await activeTutorialPanel.locator(".map-editor-drawer").getByRole("button", { name: "保存", exact: true }).click();
     assert.equal(await sbConceptNode.locator("h3").innerText(), "合成A変更");
+    await expect(sbContents.locator(".map-contents-full")).toHaveText("合成A変更");
+    await sbContents.getByRole("button", { name: "閉じる", exact: true }).press("Escape");
+    await expect(sbContentsToggle).toBeFocused();
     assert.equal(await activeTutorialPanel.locator('.tutorial-task-progress [role="status"]').innerText(), "2 / 6 件達成", "a changed and locally saved concept name earns the rename task");
     if (inlineP02) {
       const priorKey = `sbkb-practice-progress-v1:${p02SessionId}:${requestDigest(syntheticAccessCode)}:PRIOR`;
@@ -1691,6 +1700,9 @@ try {
     await tutorialPage.getByLabel("概念名").fill("片端確認");
     await tutorialPage.getByRole("button", { name: "概念を追加" }).click();
     const sbThird = sbNodes.filter({ hasText: "片端確認" });
+    await sbContentsToggle.press("Enter");
+    await sbContents.getByLabel("全文を読む対象").selectOption({ label: "関係語 1 合成リンク" });
+    await expect(sbContents.locator("dd")).toHaveText(["合成B", "合成リンク", "合成A変更"]);
     await sbRestoredLink.locator(".is-source").dragTo(sbThird);
     await assertDirection(sbLinkId, "片端確認", "合成リンク", "合成A変更");
     await sbRestoredLink.locator(".is-target").dragTo(sbNodes.nth(1), {
@@ -1698,6 +1710,8 @@ try {
       targetPosition: { x: 16, y: 16 },
     });
     await assertDirection(sbLinkId, "片端確認", "合成リンク", "合成B");
+    await expect(sbContents.locator("dd")).toHaveText(["片端確認", "合成リンク", "合成B"]);
+    await sbContents.getByRole("button", { name: "閉じる", exact: true }).press("Escape");
     const sbTaskCount = activeTutorialPanel.locator('.tutorial-task-progress [role="status"]');
     assert.equal(await sbTaskCount.innerText(), "6 / 6 件達成");
     await activeTutorialPanel.getByRole("button", { name: "＋ 概念", exact: true }).click();
@@ -1706,8 +1720,16 @@ try {
     }
     await activeTutorialPanel.getByLabel("概念名").fill("削除する概念");
     await activeTutorialPanel.getByRole("button", { name: "概念を追加", exact: true }).click();
+    await sbContentsToggle.press("Enter");
+    await sbContents.getByLabel("全文を読む対象").selectOption({ label: "削除する概念" });
+    await sbContents.getByRole("button", { name: "マップで強調", exact: true }).press("Enter");
+    await expect(activeTutorialPanel.locator(".is-content-highlighted")).toHaveCount(1);
     await activeTutorialPanel.getByRole("heading", { name: "削除する概念", exact: true }).click();
     await activeTutorialPanel.getByRole("button", { name: "削除", exact: true }).click();
+    await expect(sbContents.getByRole("option", { name: "削除する概念", exact: true })).toHaveCount(0);
+    await expect(sbContents.locator(".map-contents-full")).toHaveCount(0);
+    await expect(activeTutorialPanel.locator(".is-content-highlighted")).toHaveCount(0);
+    await sbContents.getByRole("button", { name: "閉じる", exact: true }).press("Escape");
     assert.equal(await sbTaskCount.innerText(), "6 / 6 件達成");
     assert.equal(await activeTutorialPanel.getByRole("heading", { name: "削除する概念", exact: true }).count(), 0);
     assert.equal(await tutorialPage.getByText("通常の学習Sessionとは別の練習", { exact: true }).count(), 0);
@@ -1798,6 +1820,12 @@ try {
     await expect(tutorialPage.locator(".tutorial-practice-panel[hidden] :focus")).toHaveCount(0);
     await activeTutorialPanel.getByRole("region", { name: "パレット" }).getByRole("heading", { name: "パレット", exact: true }).waitFor();
     await activeTutorialPanel.getByRole("region", { name: "キットの一致確認" }).waitFor();
+    const kbContentsToggle = activeTutorialPanel.getByRole("button", { name: "マップの内容一覧", exact: true });
+    await kbContentsToggle.press("Enter");
+    const kbContents = activeTutorialPanel.getByRole("region", { name: "マップの内容一覧", exact: true });
+    await expect(kbContents.getByText("マップにはまだ概念や関係語がありません。", { exact: true })).toBeVisible();
+    await expect(kbContents.getByRole("combobox")).toHaveCount(0);
+    await kbContents.getByRole("button", { name: "閉じる", exact: true }).press("Escape");
     assert.equal(
       await activeTutorialPanel.getByRole("searchbox", { name: "パレットを検索" }).count(),
       1,
@@ -2454,8 +2482,12 @@ try {
       await assertNoHorizontalOverflow(tutorialPage, "mobile kit after gestures", 390);
       await tutorialPage.setViewportSize({ width, height });
     }
+    await activeTutorialPanel.getByRole("button", { name: "マップの内容一覧", exact: true }).press("Enter");
+    await expect(activeTutorialPanel.getByRole("region", { name: "マップの内容一覧", exact: true })).toBeVisible();
     await tutorialPage.getByRole("button", { name: "次へ：統合マップの練習", exact: true }).click();
     await expect(activeTutorialPanel.getByRole("heading", { name: "統合マップの練習", exact: true })).toBeFocused();
+    await expect(tutorialPage.locator(".tutorial-practice-panel[hidden] .map-contents")).toHaveCount(0);
+    await expect(activeTutorialPanel.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveAttribute("aria-expanded", "false");
     await assertPracticeWireframe(activeTutorialPanel, "統合マップ", "練習内で提出");
     await activeTutorialPanel.getByText("キット一覧から概念をマップにドラッグしてください。").waitFor();
     assert.equal(await activeTutorialPanel.getByRole("button", { name: /異なる名前の概念で練習する|必須練習へ戻る/ }).count(), 0);
@@ -2478,6 +2510,8 @@ try {
     await referenceSbLink.waitFor({ state: "attached" });
     assert.equal(await referenceSbLink.locator(".link-connector-label").innerText(), "合成リンク");
     await practiceReference.waitFor();
+    await expect(practiceReference.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
+    await expect(sbReference.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
     await assertReferenceMapFits(practiceReference, "practice Kit-Build reference at 100%");
     const leftReference = await sbReference.boundingBox();
     const rightReference = await practiceReference.boundingBox();
