@@ -165,7 +165,10 @@ try {
     };
     else if (path === "/api/experiment-material") data = { sbInstructions: mapInstructions, kbInstructions: mapInstructions, integrationInstructions: mapInstructions };
     else if (path === "/api/maps/" + map.id) data = map;
-    else if (path.endsWith("-reference")) data = { mapType: "PRIOR", mapId: map.id, concepts: map.concepts, links: map.links };
+    else if (path.endsWith("/integration-kb-reference")) {
+      const kb = graph("KB");
+      data = { mapType: "KB", mapId: kb.id, concepts: kb.concepts, links: kb.links };
+    }
     else if (path.endsWith("/undo-redo")) data = { mapId: map.id, status: "AVAILABLE", sequenceNumber: 0, canUndo: false, canRedo: false };
     else if (path.endsWith("/access")) data = { access: "ALLOWED" };
     else if (path.endsWith("/events")) data = { logSaved: true, eventId: id("502"), sequenceNumber: "1" };
@@ -332,6 +335,9 @@ try {
     const paragraph = details.locator("p");
     const column = page.locator(".map-editor-canvas-column > .concept-canvas-section > .concept-canvas-viewport > .concept-canvas");
     await column.waitFor();
+    if (type === "INTEGRATION") {
+      await page.getByRole("region", { name: "本人が提出したKit-Buildマップ", exact: true }).waitFor();
+    }
     const node = column.locator(".concept-node h3").first();
     const label = column.locator(".link-connector-label").first();
     const save = page.locator(".map-editor-save-status");

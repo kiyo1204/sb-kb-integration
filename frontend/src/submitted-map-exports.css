@@ -1,0 +1,115 @@
+.submitted-map-exports {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.submitted-map-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.submitted-map-exports button {
+  min-width: 0;
+  white-space: normal;
+  max-width: 100%;
+}
+.submitted-map-exports label {
+  display: grid;
+  margin-block: 20px 12px;
+  grid-template-columns: minmax(0, 28rem);
+  gap: 6px;
+  font-weight: 700;
+}
+.submitted-map-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.submitted-map-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  padding: 14px;
+}
+.submitted-map-card h4 {
+  margin: 0;
+  font-size: 18px;
+}
+.submitted-map-card :is(summary, time) {
+  line-height: 1.6;
+}
+.submitted-map-card :is(details, ol, ul) {
+  min-width: 0;
+  max-width: 100%;
+}
+.submitted-map-card summary {
+  cursor: pointer;
+}
+.submitted-map-frame {
+  width: 100%;
+  height: clamp(155px, 17vw, 280px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: white;
+}
+.submitted-map-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.submitted-map-frame img.is-original {
+  width: auto;
+  height: auto;
+  max-width: none;
+}
+@media (max-width: 920px) {
+  .submitted-map-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.submitted-map-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.materials-page .submitted-map-switch button[aria-pressed="true"] {
+  background: var(--accent-soft, #edf7f3);
+  color: var(--ink);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.submitted-map-grid[data-single="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.submitted-map-grid[data-single="true"] .submitted-map-frame {
+  height: clamp(220px, 44vh, 620px);
+}
+.submitted-map-card li small {
+  font-size: 14px;
+}
+
+
+.submitted-map-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 16px;
+  margin-block: 16px 12px;
+}
+
+.submitted-map-selection label,
+.submitted-map-selection .submitted-map-switch {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.submitted-map-selection label { flex: 1 1 16rem; max-inline-size: 28rem; }
+.submitted-map-selection select { inline-size: 100%; min-inline-size: 0; }
+.submitted-map-card { padding: clamp(8px, 3vw, 14px); }

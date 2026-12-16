@@ -15,6 +15,8 @@ const base = process.env.API_BASE_URL!;
 let token = process.env.EXPERIMENT_BROWSER_TOKEN!,
   sid = process.env.EXPERIMENT_BROWSER_SESSION!,
   runId = process.env.EXPERIMENT_BROWSER_RUN!;
+const skipRehearsalKb = process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1";
+const submitRehearsalKb = process.env.VERIFY_REHEARSAL_KB_SUBMIT_BROWSER === "1";
 const host = process.env.REHEARSAL_BROWSER_VITE_HOST ?? "127.0.0.1";
 const vite = await createServer({
   server: {
@@ -101,6 +103,20 @@ function tracePractice(testCase: string, phase: string, kind: string) {
   if (practiceTrace.length >= 40) return;
   practiceTrace.push({ case: testCase, phase, kind });
 }
+async function reauthenticateIntegration(page: import("playwright").Page) {
+  const path = new URL(page.url()).pathname;
+  await page.keyboard.press("Alt+Shift+k");
+  const command = page.getByRole("textbox", { name: "操作コード", exact: true });
+  await command.fill("switch-code");
+  await command.press("Enter");
+  const accessCode = page.locator("#home-access-code");
+  await accessCode.fill(token);
+  await accessCode.press("Enter");
+  await page.getByRole("button", { name: "続ける", exact: true }).click();
+  await page.waitForURL(url => url.pathname === path);
+  await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+}
+
 async function verifyManualIntegrationAfterDeadline(page: import("playwright").Page) {
   const mapUrl = page.url();
   // Read from the settled Session page so navigation cannot discard the response body.
@@ -309,7 +325,7 @@ learnerFlow: try {
     }
   }
   const webUrl = vite.resolvedUrls!.network[0] ?? vite.resolvedUrls!.local[0];
-  if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
+  if (skipRehearsalKb || submitRehearsalKb) {
     assert.equal(new URL(base).hostname, "127.0.0.1");
     assert.equal(new URL(webUrl).hostname, host);
     const researcherPage = await browser.newPage();
@@ -1271,8 +1287,12 @@ learnerFlow: try {
   assert.equal(sbSubmit.status(), 200);
   await page.getByRole("region", { name: "P04 課題説明" }).waitFor();
   console.log("SB duplicate warning: saved, reopened, edited and submitted with same IDs and link PASS");
-  const skipInput = page.getByRole("textbox", { name: "リハーサル操作コード", exact: true });
-  if (process.env.VERIFY_REHEARSAL_KB_SKIP_BROWSER === "1") {
+  let sbReferenceRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/integration-prior-reference")) ++sbReferenceRequests;
+  });
+  const skipInput = page.getByRole("textbox", { name: "操作コード", exact: true });
+  if (skipRehearsalKb) {
     await page.getByRole("button", { name: "開始する", exact: true }).click();
     await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
     assert.equal(await skipInput.count(), 0);
@@ -1291,8 +1311,12 @@ learnerFlow: try {
     await cancelDraft.waitFor();
 
     await page.keyboard.press("Alt+Shift+k");
-    await skipInput.fill("skip-kb");
     const confirmSkip = page.getByRole("button", { name: "確認へ進む", exact: true });
+    await skipInput.fill("switch-code");
+    await confirmSkip.click();
+    await page.getByText("編集中の内容を保存するか、編集を取り消してから再度お試しください。", { exact: false }).waitFor();
+    assert.ok(await cancelDraft.isVisible());
+    await skipInput.fill("skip-kb");
     await confirmSkip.click();
     await page.getByText("編集中の内容を保存するか、編集を取り消してから再度お試しください。", { exact: false }).waitFor();
     await cancelDraft.click();
@@ -1308,12 +1332,68 @@ learnerFlow: try {
     await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
     assert.equal(await skipInput.count(), 0);
     await page.getByRole("button", { name: "開始する", exact: true }).click();
-    await page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" })
-      .locator(".concept-node").first().waitFor();
+    const materials = page.getByRole("region", { name: "統合に使う資料" });
+    assert.equal(await materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ }).count(), 0);
+    assert.equal(await materials.locator(".map-study-preview").count(), 0);
+    assert.equal(sbReferenceRequests, 0);
     await page.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
+    await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
+    await materials.getByRole("button", { name: "KBマップを参照", exact: true }).press("Enter");
+    await materials.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
+    assert.equal(await materials.locator(".map-study-preview").count(), 0);
+    assert.equal(sbReferenceRequests, 0);
     await verifyManualIntegrationAfterDeadline(page);
+    await reauthenticateIntegration(page);
+    await materials.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
+    assert.equal(sbReferenceRequests, 0);
     await page.getByRole("button", { name: "キット一覧", exact: true }).click();
     await page.locator(".kit-palette").waitFor();
+    const editor = page.locator(".map-editor-page.is-integration");
+    const canvas = editor.locator(".has-integration-sources > .concept-canvas-viewport");
+    const kitPart = materials.locator(".kit-palette-part.is-concept:enabled").first();
+    const fromSb = canvas.locator(".concept-node").filter({ hasText: duplicateName }).first();
+    await fromSb.waitFor();
+    const sbCloneId = await fromSb.getAttribute("data-concept-id");
+    assert.ok(sbCloneId);
+    await kitPart.scrollIntoViewIfNeeded();
+    const frame = await canvas.boundingBox();
+    assert.ok(frame);
+    const [imported] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/import")),
+      dragKitPart(page, kitPart, { x: frame.x + 250, y: frame.y + 170 }),
+    ]);
+    assert.equal(imported.status(), 201);
+    const { id: kitConceptId } = await imported.json();
+    const node = (id: string) => canvas.locator(`.concept-node[data-concept-id="${id}"]`);
+    await node(kitConceptId).waitFor();
+
+    const merge = editor.getByRole("region", { name: "概念をマージ" });
+    await merge.getByLabel("概念A").selectOption(sbCloneId);
+    await merge.getByLabel("概念B").selectOption(kitConceptId);
+    await merge.getByLabel("統合後の名前").fill("TEST ONLY skipped KB merge");
+    const [merged] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/concepts/merge")),
+      merge.getByRole("button", { name: "マージ", exact: true }).click(),
+    ]);
+    assert.equal(merged.status(), 201);
+    const { concept: { id: mergedId } } = await merged.json();
+    await page.reload();
+    await node(mergedId).waitFor();
+    await node(sbCloneId).waitFor({ state: "detached" });
+    await node(kitConceptId).waitFor({ state: "detached" });
+    await node(mergedId).press("Enter");
+    const drawer = editor.getByRole("complementary", { name: "マップ編集" });
+    await drawer.getByText(/直近のマージを1段階だけ解除/).waitFor();
+    const [released] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith("/concepts/" + mergedId)),
+      drawer.getByRole("button", { name: "削除", exact: true }).click(),
+    ]);
+    assert.equal(released.status(), 200);
+    assert.equal((await released.json()).mergeReleased, true);
+    await node(sbCloneId).waitFor();
+    await node(kitConceptId).waitFor();
+    await drawer.waitFor({ state: "detached" });
+    assert.equal(sbReferenceRequests, 0);
     const integrationMapPath = new URL(page.url()).pathname;
     const submitted = page.waitForResponse((response) =>
       response.request().method() === "POST" &&
@@ -1350,7 +1430,11 @@ learnerFlow: try {
     .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
   await page.keyboard.press("Alt+Shift+k");
-  assert.equal(await skipInput.count(), 0);
+  const command = page.getByLabel("操作コード", { exact: true });
+  await command.fill("skip-kb");
+  if (!submitRehearsalKb)
+    assert.ok(await page.getByRole("button", { name: "確認へ進む", exact: true }).isDisabled());
+  await command.press("Escape");
   await page.getByRole("region", { name: "パレット", exact: true }).waitFor();
   await page.getByRole("searchbox", { name: "パレットを検索", exact: true }).waitFor();
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
@@ -1913,7 +1997,6 @@ learnerFlow: try {
   assert.equal(await page.getByRole("timer").count(), 0);
   assert.equal(await page.getByText(/残り時間|制限時間/).count(), 0);
   await verifyManualIntegrationAfterDeadline(page);
-  const sbReference = page.getByRole("region", { name: "本人が提出したScratch-Buildマップ" });
   const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
   const materials = page.getByRole("region", { name: "統合に使う資料", exact: true });
   const materialsSize = materials.getByRole("slider", { name: "資料の表示サイズ", exact: true });
@@ -1921,37 +2004,22 @@ learnerFlow: try {
     "the materials region keeps its accessible name without a visible heading");
   assert.equal(await materialsSize.getAttribute("aria-valuetext"), "3 / 5",
     "production reference materials start at the third of five sizes");
-  await sbReference.locator(".concept-node").first().waitFor();
-  await kbReference.locator(".concept-node").first().waitFor();
-  for (const id of [firstDuplicateId, secondDuplicateId]) {
-    assert.equal(await sbReference.locator(`.concept-node[data-concept-id="${id}"] h3`).innerText(), duplicateName);
-  }
-  await assertReferenceMapFits(sbReference, "production Scratch-Build reference at 100%");
+  await kbReference.locator(".concept-canvas.is-read-only .concept-node").first().waitFor();
+  assert.equal(await materials.locator(".map-study-preview").count(), 1);
+  assert.equal(await materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ }).count(), 0);
+  assert.equal(sbReferenceRequests, 0);
   await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
   const integrationLayout = page.locator(".has-integration-sources");
   await checkIntegrationCanvas(integrationLayout, "real-reference-standard");
   await materialsSize.press("End");
   await checkIntegrationCanvas(integrationLayout, "real-reference-max");
-  for (const [reference, label] of [[sbReference, "Scratch-Build"], [kbReference, "Kit-Build"]] as const) {
-    const controls = reference.locator(".map-study-controls");
-    await controls.getByRole("button", { name: "全体表示", exact: true }).click();
-    await controls.getByText("100%", { exact: true }).waitFor();
-    await assertReferenceMapFits(reference, `production ${label} reference after material resize and fit`);
-  }
-  const leftReference = await sbReference.boundingBox();
-  const rightReference = await kbReference.boundingBox();
-  assert.ok(leftReference && rightReference);
-  assert.ok(leftReference.y + leftReference.height <= rightReference.y);
+  const controls = kbReference.locator(".map-study-controls");
+  await controls.getByRole("button", { name: "全体表示", exact: true }).click();
+  await controls.getByText("100%", { exact: true }).waitFor();
+  await assertReferenceMapFits(kbReference, "production KB reference after material resize and fit");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "資料を開く" }).click();
-  await assertReferenceMapFits(sbReference, "stacked production Scratch-Build reference at 100%");
   await assertReferenceMapFits(kbReference, "stacked production Kit-Build reference at 100%");
-  // Read both bounds in the same frame while resize and scroll anchoring settle.
-  await page.waitForFunction(() => {
-    const sb = document.querySelector('[aria-label="本人が提出したScratch-Buildマップ"]')?.getBoundingClientRect();
-    const kb = document.querySelector('[aria-label="本人が提出したKit-Buildマップ"]')?.getBoundingClientRect();
-    return Boolean(sb && kb && sb.height > 0 && kb.height > 0 && sb.bottom <= kb.top);
-  });
   await page.setViewportSize({ width: 1366, height: 1200 });
   const referenceZoom = kbReference.locator(".map-study-controls");
   await referenceZoom.getByRole("button", { name: "本人が提出したKit-Buildマップを拡大" }).click();
@@ -1966,14 +2034,21 @@ learnerFlow: try {
   await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await page.locator(".kit-palette").waitFor();
   await page.locator(".kit-palette-heading").getByRole("heading", { name: "キット一覧", exact: true }).waitFor();
-  await page.route(`**/api/sessions/${sid}/integration-prior-reference`, (route) =>
-    route.fulfill({ status: 500, json: { error: "test_only_failure" } }),
-  );
-  await page.getByRole("button", { name: "参照マップ", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "Scratch-Buildマップを取得できませんでした。" }).waitFor();
+  const referenceButton = materials.getByRole("button", { name: "KBマップを参照", exact: true });
+  await referenceButton.press("Enter");
   await kbReference.locator(".concept-node").first().waitFor();
-  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
+  await kbReference.getByRole("button", { name: "全体表示", exact: true }).press("Escape");
+  assert.ok(await referenceButton.evaluate((button) => button === document.activeElement));
+  assert.equal(await kbReference.count(), 0);
+  assert.equal(sbReferenceRequests, 0);
   await page.locator(".kit-palette").waitFor();
+  await reauthenticateIntegration(page);
+  await kbReference.locator(".concept-canvas.is-read-only .concept-node").first().waitFor();
+  assert.deepEqual(await kbReference.locator(".concept-node").evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
+  ), kbConceptIds);
+  assert.equal(sbReferenceRequests, 0);
+  await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
   const integrationCanvasSection = page.locator(".map-editor-page.is-integration .is-map-editor-canvas");
   const integrationEditor = integrationCanvasSection.locator(".concept-canvas");
   const integrationMapId = new URL(page.url()).pathname.split("/").at(-1);
@@ -2007,7 +2082,9 @@ learnerFlow: try {
     has: page.getByText(kitConcept.label, { exact: true }),
   });
   const drawer = page.getByRole("complementary", { name: "マップ編集" });
-  await conceptNode(sbConcept.id).click({ position: { x: 16, y: 16 } });
+  await conceptNode(sbConcept.id).scrollIntoViewIfNeeded();
+  const editPoint = await exposedConceptPoint(conceptNode(sbConcept.id));
+  await conceptNode(sbConcept.id).click({ position: editPoint.offset });
   await drawer.getByLabel("概念名").fill(kitConcept.label);
   await drawer.getByRole("button", { name: "保存", exact: true }).click();
   await conceptNode(sbConcept.id).getByText(kitConcept.label, { exact: true }).waitFor();

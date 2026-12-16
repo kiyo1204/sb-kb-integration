@@ -80,6 +80,7 @@ try {
       let useReadabilityGraph = false;
       let submittedIntegration = false;
       let mixedKit = false;
+      let priorReferenceRequests = 0;
       let importedKitConceptId: string | null = null;
       await page.route("**/api/**", async (route) => {
         const { pathname } = new URL(route.request().url());
@@ -234,6 +235,7 @@ try {
           };
         } else if (pathname.endsWith("/integration-prior-reference") || pathname.endsWith("/integration-kb-reference")) {
           const type = pathname.endsWith("/integration-prior-reference") ? "PRIOR" : "KB";
+          if (type === "PRIOR") ++priorReferenceRequests;
           const mapId = type === "PRIOR" ? mapIds.prior : mapIds.kb;
           body = {
             mapType: type,
@@ -345,7 +347,13 @@ try {
           await open.focus();
           await open.press("Enter");
           await tabs.waitFor();
-        } else {
+        }
+        const kbReference = materials.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
+        await expect(kbReference.locator(".concept-canvas.is-read-only")).toBeVisible();
+        await expect(materials.locator(".map-study-preview")).toHaveCount(1);
+        await expect(materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ })).toHaveCount(0);
+        assert.equal(priorReferenceRequests, 0);
+        if (width !== 390) {
           const materialBounds = await materials.boundingBox();
           const canvasBounds = await canvas.boundingBox();
           assert.ok(materialBounds && canvasBounds && materialBounds.x + materialBounds.width <= canvasBounds.x);
@@ -358,7 +366,7 @@ try {
           assert.ok(expanded.x + expanded.width <= remaining.x);
           assert.ok(remaining.width > 0);
           const section = page.locator(".has-integration-sources");
-          await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+          await section.locator(".integration-reference-maps .concept-canvas.is-read-only").waitFor();
           await checkIntegrationCanvas(section, "main-reference-max", directory);
           await size.press("Home");
           await checkIntegrationCanvas(section, "main-reference-min");
@@ -383,11 +391,11 @@ try {
               assert.ok(Math.abs(locked.frame.height - beforeLock.frame.height) <= 1);
               assert.ok(Math.abs((locked.frame.y - locked.materials.y) -
                 (beforeLock.frame.y - beforeLock.materials.y)) <= 1);
-              assert.ok(await page.getByRole("button", { name: "参照マップ", exact: true }).isDisabled());
+              assert.ok(await page.getByRole("button", { name: "KBマップを参照", exact: true }).isDisabled());
             } finally {
               await context.setOffline(false);
             }
-            await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+            await section.locator(".integration-reference-maps .concept-canvas.is-read-only").waitFor();
             await section.locator(":scope > .concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
             await checkIntegrationCanvas(section, "main-fit");
             await section.getByRole("button", { name: "マップを拡大", exact: true }).click();
@@ -438,7 +446,7 @@ try {
             await page.unroute(submitPath);
             await page.unroute(mapPath);
             await section.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)").waitFor();
-            await section.locator(".integration-reference-maps .concept-canvas").nth(1).waitFor();
+            await section.locator(".integration-reference-maps .concept-canvas.is-read-only").waitFor();
             const recovered = await checkIntegrationCanvas(section, "main-submit-failed-recovered");
             assert.deepEqual(recovered.logical, beforeSubmit.logical);
             assert.deepEqual(recovered.scroll, beforeSubmit.scroll);

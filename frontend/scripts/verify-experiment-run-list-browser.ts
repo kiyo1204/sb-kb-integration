@@ -73,6 +73,10 @@ try {
       assert.equal(await tab(page, "リハーサル実施").evaluate((element) =>
         element === document.activeElement && getComputedStyle(element).outlineStyle !== "none"), true);
       await page.keyboard.press("Enter");
+      await count(page, 27);
+      assert.equal(await state(page).inputValue(), "all");
+      await row(page, fixture.rehearsal[4]!.id).waitFor();
+      await state(page).selectOption("active");
       await count(page, 4);
       await page.getByText(/終了済みの実施は、実施状態を/).waitFor();
       await row(page, fixture.rehearsal[0]!.id).getByText("統合マップ：手動提出", { exact: true }).waitFor();
@@ -139,13 +143,13 @@ try {
     const saved = exactHref(page);
     assert.equal(new URL(page.url()).searchParams.get("page"), "2");
     await tab(page, "リハーサル実施").click();
-    await count(page, 4);
+    await count(page, 27);
     assert.equal(await search(page).inputValue(), "");
     await page.goBack();
     await row(page, last.id).waitFor();
     assert.equal(exactHref(page), saved);
     await page.goForward();
-    await count(page, 4);
+    await count(page, 27);
     assert.equal(await search(page).inputValue(), "");
     await page.goBack();
     await row(page, last.id).waitFor();
@@ -193,7 +197,7 @@ try {
     assert.equal(new URL(page.url()).searchParams.has("page"), false);
     assert.equal(await state(page).inputValue(), "ended");
 
-    await page.goto(root + "?kind=rehearsal");
+    await page.goto(root + "?kind=rehearsal&state=active");
     const ending = fixture.rehearsal[1]!;
     await row(page, ending.id).getByRole("link", { name: "実施詳細" }).click();
     await page.getByRole("heading", { name: ending.name, exact: true }).waitFor();
@@ -260,6 +264,89 @@ try {
     results.push("Japanese, spaces, symbols, long fragment, reload, hash change and private HTTP targets/Referers PASS");
   } finally {
     await privacy.context.close();
+  }
+
+  const aggregation = await open(390, 844);
+  try {
+    const { page, fixture } = aggregation;
+    const selection = page.locator(".run-research-selection");
+    const selected = [fixture.normal[1]!, fixture.rehearsal[1]!];
+    let unexpectedScope = false;
+    const exports = new Set<string>();
+    const released: string[] = [];
+    let nextExport = 0;
+    const requests: string[][] = [];
+    await page.route("**/api/research/stage1/sessions?*", route => {
+      const ids = new URL(route.request().url()).searchParams.getAll("runId");
+      requests.push(ids);
+      const sessions = selected.filter(run => unexpectedScope || ids.includes(run.id))
+        .map((run, index) => ({ runId: run.id, runKind: run.runKind, id: "test-" + index, status: index ? "IN_PROGRESS" : "COMPLETED" }));
+      return route.fulfill({ json: { sessions } });
+    });
+    await page.route("**/api/research/event-exports", route => {
+      const ids = route.request().postDataJSON().filters.runIds;
+      requests.push(ids);
+      if (exports.size === 4) return route.fulfill({ status: 413 });
+      const exportId = "30000000-0000-4000-8000-" + String(++nextExport).padStart(12, "0");
+      exports.add(exportId);
+      return route.fulfill({ status: 201, json: { exportId, filters: { runIds: ids }, eventCount: 12, auditSaved: true } });
+    });
+    await page.route("**/api/research/event-exports/*", route => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1)!;
+      assert.equal(route.request().method(), "DELETE");
+      assert.ok(exports.delete(id));
+      released.push(id);
+      return route.fulfill({ json: { temporaryExportDeleted: true } });
+    });
+    await page.route("**/api/research/event-exports/*/bundle.zip", route => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
+      assert.ok(exports.has(id));
+      return route.fulfill({ contentType: "application/zip", body: Buffer.from("504b0506" + "00".repeat(18), "hex") });
+    });
+    await selection.locator("summary").click();
+    const preview = selection.getByRole("button", { name: "選択した実施を集計" });
+    const download = selection.getByRole("button", { name: /ZIPで保存/ });
+    const checkbox = (id: string) => selection.locator('input[value="' + id + '"]');
+    assert.equal(await preview.isDisabled(), true);
+    await checkbox(selected[1]!.id).check();
+    await preview.click();
+    await selection.getByText(/対象 1件の参加者Session/).waitFor();
+    await checkbox(selected[0]!.id).check();
+    await selection.getByText(/両方が集計と出力/).waitFor();
+    assert.equal(await download.count(), 0);
+    await preview.click();
+    await selection.getByText(/対象 2件の参加者Session .*活動完了 1件/).waitFor();
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const exportId = "30000000-0000-4000-8000-" + String(attempt).padStart(12, "0");
+      const [zip, cleanup] = await Promise.all([
+        page.waitForEvent("download"),
+        page.waitForResponse(response =>
+          response.request().method() === "DELETE" &&
+          new URL(response.url()).pathname === "/api/research/event-exports/" + exportId),
+        download.click(),
+      ]);
+      assert.equal(zip.suggestedFilename(), "research-events-" + exportId + ".zip");
+      assert.equal(await zip.failure(), null);
+      assert.equal(cleanup.ok(), true);
+    }
+    assert.equal(exports.size, 0);
+    assert.equal(new Set(released).size, 5);
+    const both = selected.map(run => run.id).sort();
+    assert.deepEqual(requests, [[selected[1]!.id], both, both, both, both, both, both]);
+    await checkbox(selected[1]!.id).uncheck();
+    assert.equal(await download.count(), 0);
+    unexpectedScope = true;
+    await preview.click();
+    await selection.getByText(/選択した実施のデータを確認できません/).waitFor();
+    assert.equal(await download.count(), 0);
+    await selection.getByRole("button", { name: "選択を解除" }).click();
+    assert.equal(await preview.isDisabled(), true);
+    await page.setViewportSize({ width: 320, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await shot(page, "research-selection");
+    results.push("Explicit run scope, mixed selection, five scoped ZIPs with cleanup, stale selection and foreign rows rejected PASS");
+  } finally {
+    await aggregation.context.close();
   }
 
   assert.deepEqual(errors, []);

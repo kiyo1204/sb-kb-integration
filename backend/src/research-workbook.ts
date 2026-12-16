@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { ZipFile } from "yazl";
 import type { SessionRawExport } from "./research-export.js";
 import { commonColumns, detailColumns, csvRows, type ExportEvent, type ExportFilters } from "./event-export-contract.js";
-import { extractionQuery, normaliseEvent, type RawExportRow, type RehearsalWorkbookScope } from "./event-export-query.js";
+import { extractionQuery, normaliseEvent, type RawExportRow } from "./event-export-query.js";
 
 const MAX_EVENTS = 20000;
 const MAX_WORKBOOK_XML_BYTES = 128 * 1024 * 1024;
@@ -26,14 +26,14 @@ export class ResearchWorkbookLimitError extends Error {
 export async function loadWorkbookEvents(
   client: PoolClient,
   sessionIds: string[],
-  scope?: RehearsalWorkbookScope,
+  runId?: string,
 ): Promise<ExportEvent[]> {
   if (!sessionIds.length) return []; // Empty run must never become an unfiltered global export.
   const filters: ExportFilters = {
-    sessionIds, learnerIds: [], groups: [], activities: [], eventTypes: [],
+    ...(runId ? { runIds: [runId] } : {}), sessionIds, learnerIds: [], groups: [], activities: [], eventTypes: [],
     outcomes: [], from: null, to: null,
   };
-  const query = extractionQuery(filters, scope);
+  const query = extractionQuery(filters);
   const events: ExportEvent[] = [];
   await client.query("DECLARE sbkb_workbook_events NO SCROLL CURSOR FOR " + query.text, query.values);
   try {
@@ -173,7 +173,8 @@ function sheetsFor(run: Record<string, unknown>, sessions: SessionRawExport[], e
   const overview = [
     ["outputContract", "sbkb-integration-research-v1"],
     ["protocolKey", "SBKB_INTEGRATION_V1"],
-    ["runId", run.id], ["runState", run.state],
+    ["runId", run.id], ["runState", run.state], ["runKind", run.runKind],
+    ["kbSkippedCount", sessions.filter((s) => s.experiment?.kbSkipped).length],
     ["materialVersionId", run.materialVersionId], ["sampledAt", sampledAt],
     ["integrationDeadlineMode", run.integrationDeadlineMode],
     ["sessionCount", sessions.length], ["eventCount", events.length],

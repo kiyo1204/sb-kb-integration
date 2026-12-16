@@ -1,3 +1,4 @@
+import { RunResearchSelection } from "./RunResearchSelection";
 import { RunDeletionRecoveryLink } from "./RunDeletionActions";
 import { integrationDeadlineLabel } from "./integration-deadline-label";
 import { newClientId } from "./client-identity";
@@ -489,7 +490,7 @@ function RunList() {
               ? "復元すると、すべての研究者の元の実施区分に表示されます。実施区分と状態は変わりません。"
               : "登録済み数は現在有効なSessionの数です。参加者登録や実施開始は実施詳細から行います。"}
           </p>
-          {location.view === "rehearsal" && location.state === "active" && (
+          {location.state === "active" && (
             <p className="material-muted">終了済みの実施は、実施状態を「終了済み」に切り替えると確認できます。</p>
           )}
           <div className="run-list-controls" aria-label="検索・絞り込み" role="group">
@@ -602,6 +603,9 @@ function RunList() {
             </nav>
           )}
         </section>
+        {!showHidden && !loading && !changing && !error && !!runs?.length && (
+          <RunResearchSelection runs={runs} />
+        )}
         <p className="material-footer">
           <a href="/">研究者トップへ</a> ·{" "}
           <a href="/research/materials">教材管理へ</a>

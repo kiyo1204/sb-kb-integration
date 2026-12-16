@@ -101,7 +101,7 @@ export function RunDeletionRecoveryLink({ returnHref }: { returnHref: string }) 
 export function RunDeletionRecoveryPage({ runId }: { runId?: string }) {
   const returnHref = runListHref(readRunListLocation(window.location.search, window.location.hash));
   return (
-    <main className="materials-page">
+    <main className="materials-page run-deletion-recovery">
       <div className="materials-content">
         <h1>実施の削除結果・発行履歴の照会</h1>
         <RunDeletionActions key={runId} runId={runId ?? ""} eligible={false}

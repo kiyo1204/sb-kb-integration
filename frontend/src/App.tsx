@@ -1,7 +1,8 @@
+import LearnerCommands from "./LearnerCommands";
 import ExperimentEndBoundary from "./ExperimentEndBoundary";
 import R05Page from "./R05Page";
 import ExperimentLearnerPage from "./ExperimentLearnerPage";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   apiFetch,
   clearAccessToken,
@@ -23,7 +24,9 @@ import ExperimentLearnerGate from "./ExperimentLearnerGate";
 type UIPrincipal = {runState?:string;role?:string;sessionId?:string;protocolKey?:string;flowMode?:string;flowAvailable?:boolean};
 
 export default function App() {
-  const [token, updateToken] = useState(getAccessToken());
+  const [token, updateToken] = useState(getAccessToken);
+  const pendingSignIn = useRef<AbortController | null>(null);
+  const validatedToken = useRef<string | null>(null);
   const [entry, setEntry] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [deletionRevocationMessage, setDeletionRevocationMessage] = useState("");
@@ -32,7 +35,7 @@ export default function App() {
   >(token ? undefined : null);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || validatedToken.current === token) return;
     let active = true;
     apiFetch("/api/me")
       .then(async (response) => {
@@ -80,7 +83,10 @@ export default function App() {
             ? `/sessions/${principal.sessionId}`
             : undefined
         }
-        onAccessCodeChange={setEntry}
+        onAccessCodeChange={(value) => {
+          pendingSignIn.current?.abort();
+          setEntry(value);
+        }}
         onAccessCodeSubmit={signIn}
       />
     );
@@ -90,19 +96,24 @@ export default function App() {
     event.preventDefault();
     if (entry.trim().length < 32) return;
     const candidate = entry.trim();
-    const response = await fetch("/api/me", {
+    pendingSignIn.current?.abort();
+    const controller = new AbortController();
+    pendingSignIn.current = controller;
+    const nextPrincipal = await fetch("/api/me", {
       headers: { Authorization: `Bearer ${candidate}` },
-    }).catch(() => null);
-    if (!response?.ok) {
+      signal: controller.signal,
+    })
+      .then(async response => response.ok ? (await response.json() as UIPrincipal) : null)
+      .catch(() => null);
+    if (pendingSignIn.current !== controller) return;
+    pendingSignIn.current = null;
+    if (controller.signal.aborted) return;
+    if (nextPrincipal?.role !== "learner" && nextPrincipal?.role !== "researcher") {
       setAuthError("コードを確認できませんでした。再入力してください。");
       return;
     }
-    const nextPrincipal = (await response.json()) as {
-      role: string;
-      sessionId?: string;
-      flowAvailable?: boolean;
-      protocolKey?: string;
-    };
+    // The entered code is already validated. The effect checks only restored codes.
+    validatedToken.current = candidate;
     setPrincipal(nextPrincipal);
     setAccessToken(candidate);
     updateToken(candidate);
@@ -130,6 +141,37 @@ export default function App() {
       </main>
     );
   }
+  function switchAccessCode() {
+    pendingSignIn.current?.abort();
+    validatedToken.current = null;
+    setAuthError(null);
+    setDeletionRevocationMessage("");
+    const revocation = clearAccessToken();
+    const revision = getAuthenticationRevision();
+    setPrincipal(null);
+    updateToken(null);
+    void revocation.then((result) => {
+      if (revision !== getAuthenticationRevision()) return;
+      if (result === "confirmed") setDeletionRevocationMessage("削除操作の資格失効をサーバーで確認しました。");
+      if (result === "unconfirmed") setDeletionRevocationMessage("タブ内の削除資格を破棄しました。サーバーでの資格失効は未確認です。");
+    });
+  }
+
+  if (principal?.protocolKey === "SBKB_INTEGRATION_V1") {
+    return (
+      <LearnerCommands key={token} onSwitch={() => {
+        // A new participant must not reopen the previous participant's map URL.
+        window.history.replaceState(null, "", "/");
+        switchAccessCode();
+      }}>
+        <ExperimentEndBoundary initialEnded={principal.runState === "ENDED"}>
+          {principal.flowAvailable && principal.sessionId
+            ? <ExperimentLearnerPage flowMode={principal.flowMode} sessionId={principal.sessionId} />
+            : <ExperimentLearnerGate />}
+        </ExperimentEndBoundary>
+      </LearnerCommands>
+    );
+  }
   return (
     <>
       <div
@@ -137,27 +179,16 @@ export default function App() {
       >
         <button
           type="button"
-          onClick={() => {
-            setDeletionRevocationMessage("");
-            const revocation = clearAccessToken();
-            const revision = getAuthenticationRevision();
-            setPrincipal(null);
-            updateToken(null);
-            void revocation.then((result) => {
-              if (revision !== getAuthenticationRevision()) return;
-              if (result === "confirmed") setDeletionRevocationMessage("削除操作の資格失効をサーバーで確認しました。");
-              if (result === "unconfirmed") setDeletionRevocationMessage("タブ内の削除資格を破棄しました。サーバーでの資格失効は未確認です。");
-            });
-          }}
+          onClick={switchAccessCode}
         >
           アクセスコードを切り替える
         </button>
       </div>
-      {principal?.protocolKey === "SBKB_INTEGRATION_V1" ? <ExperimentEndBoundary key={token} initialEnded={principal.runState==="ENDED"}>{principal.flowAvailable && principal.sessionId ? <ExperimentLearnerPage flowMode={principal.flowMode} sessionId={principal.sessionId} key={token}/> : <ExperimentLearnerGate key={token}/>}</ExperimentEndBoundary> : <AuthenticatedApp
+      <AuthenticatedApp
         homePage={renderHomePage()}
         principalRole={principal?.role}
         learnerSessionId={principal?.role === "learner" ? principal.sessionId : undefined}
-      />}
+      />
     </>
   );
 }

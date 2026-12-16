@@ -8,7 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "../../../frontend/node_modules/playwright/index.mjs";
 import { expect } from "../../../frontend/node_modules/playwright/test.mjs";
-import { preview } from "../../../frontend/node_modules/vite/dist/node/index.js";
+import { build, preview } from "../../../frontend/node_modules/vite/dist/node/index.js";
 import { snapshotRunDeletionData } from "./run-deletion-fixtures.ts";
 import { assertWorkbookApiConsistency, unzip } from "./research-workbook-api-checks.ts";
 
@@ -57,9 +57,20 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
   await http(api + "/" + withdrawnRun.id + "/participants/" + registered.sessionId + "/withdraw", {
     confirmed: true, expectedCredentialGeneration: registered.credentialGeneration,
   }, 200);
+  const frontend = resolve("../frontend");
+  const dist = join(dir, "app");
+  // A parallel local build can empty the shared dist while the browser is navigating.
+  const previousNodeEnv = globalThis.process.env.NODE_ENV;
+  try {
+    globalThis.process.env.NODE_ENV = "production";
+    await build({ root: frontend, build: { outDir: dist, emptyOutDir: false } });
+  } finally {
+    globalThis.process.env.NODE_ENV = previousNodeEnv;
+  }
   const site = await preview({
     configFile: false,
-    root: resolve("../frontend"),
+    root: frontend,
+    build: { outDir: dist },
     preview: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: origin } } },
   });
   const uiOrigin = "http://localhost:" + site.httpServer.address().port;
@@ -112,11 +123,20 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
   const modal = (page) => page.getByRole("dialog");
   const issuerField = (page) => modal(page).getByRole("textbox", { name: /^発行者ID/ });
   async function detail(page, run) {
-    const observed = page.waitForResponse((response) => response.url().endsWith(authPath + "availability"));
+    // More than one authorized tab is open during recovery. Activate the tab being operated.
+    await page.bringToFront();
     const href = detailHref(run);
-    if (page.url() === href) await page.reload();
-    else await page.goto(href);
-    const availability = await observed;
+    const [documentResponse, participants, availability] = await Promise.all([
+      page.url() === href ? page.reload() : page.goto(href),
+      page.waitForResponse((response) =>
+        new URL(response.url()).pathname === api + "/" + run.id + "/participants"),
+      page.waitForResponse((response) => new URL(response.url()).pathname === authPath + "availability"),
+    ]);
+    assert.equal(documentResponse?.status(), 200, "Run detail document");
+    assert.equal(participants.status(), 200, "Run detail data");
+    assert.equal((await participants.json()).run.id, run.id);
+    await expect(page).toHaveURL(href);
+    await expect(modal(page)).toHaveCount(0);
     assert.equal(availability.status(), 200, "Browser availability");
     assert.equal(typeof (await availability.json()).deletion, "boolean");
     await expect(lookupEntry(page)).toBeVisible();
@@ -124,6 +144,7 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
   async function enterDeletion(page, run, issuer) {
     await detail(page, run);
     await deletionEntry(page).click();
+    await expect(modal(page).getByText(run.id, { exact: true })).toBeVisible();
     await modal(page).getByLabel("削除理由").selectOption("created_by_mistake");
     await modal(page).getByLabel("実施名を再入力").fill(run.name);
     await issuerField(page).fill(issuer);
@@ -192,7 +213,27 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     await page.goto(detailHref(normalRun));
     assert.equal((await availability).status(), 404);
     await expect(deletionEntry(page)).toHaveCount(0);
-    report("Default-off detailed screen");
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+    async function setZoom(factor) {
+      await page.bringToFront();
+      await worker.evaluate(async (value) => {
+        const [tab] = await globalThis.chrome.tabs.query({ active: true, currentWindow: true });
+        await globalThis.chrome.tabs.setZoom(tab.id, value);
+      }, factor);
+      await page.waitForFunction((value) => Math.abs(globalThis.devicePixelRatio - value) < 0.02, factor);
+    }
+    const defaultOffRecovery = await page.goto(uiOrigin + runPath + "/deletion-results");
+    assert.equal(defaultOffRecovery?.status(), 200);
+    await expect(page.getByRole("heading", { name: "実施の削除結果・発行履歴の照会" })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 850 });
+    await setZoom(2);
+    assert.equal(await page.evaluate(() =>
+      globalThis.document.documentElement.scrollWidth - globalThis.document.documentElement.clientWidth), 0);
+    await expect(deletionEntry(page)).toHaveCount(0);
+    await expect(lookupEntry(page)).toHaveCount(0);
+    await setZoom(1);
+    await page.setViewportSize({ width: 1366, height: 900 });
+    report("Default-off detailed screen and narrow recovery route");
 
     await restart(true);
     assert.deepEqual(await http(authPath + "availability", {}, 200, { requestOrigin: uiOrigin }), { deletion: false });
@@ -204,16 +245,10 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     await detail(page, normalRun);
     await expect(deletionEntry(page)).toBeVisible();
     const owner = await issuerFor(page, ["DELETE"]);
-    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
     await capture(page, "detail-1366");
     await deletionEntry(page).click();
     for (const factor of factors) {
-      await page.bringToFront();
-      await worker.evaluate(async (value) => {
-        const [tab] = await globalThis.chrome.tabs.query({ active: true, currentWindow: true });
-        await globalThis.chrome.tabs.setZoom(tab.id, value);
-      }, factor);
-      await page.waitForFunction((value) => Math.abs(globalThis.devicePixelRatio - value) < 0.02, factor);
+      await setZoom(factor);
       for (const width of widths) {
         await page.setViewportSize({ width, height: 850 });
         const size = await modal(page).evaluate((dialog) => ({
@@ -226,10 +261,7 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
         await capture(page, "dialog-" + width + "-" + Math.round(factor * 100));
       }
     }
-    await worker.evaluate(async () => {
-      const [tab] = await globalThis.chrome.tabs.query({ active: true, currentWindow: true });
-      await globalThis.chrome.tabs.setZoom(tab.id, 1);
-    });
+    await setZoom(1);
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.keyboard.press("Escape");
     await expect(deletionEntry(page)).toBeFocused();
@@ -266,7 +298,21 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     assert.equal(listHref.searchParams.get("state"), "preparing");
     assert.equal(listHref.searchParams.get("page"), "2");
     assert.equal(new URLSearchParams(listHref.hash.slice(1)).get("q"), sameName);
-    report("Normal deletion, same-name isolation, double action, scope of data changes and four research exports");
+    const [listData] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === api),
+      modal(page).getByRole("link", { name: "実施一覧へ戻る" }).click(),
+    ]);
+    assert.equal(listData.status(), 200, "Refetch the run list after deletion");
+    await expect(page.getByRole("searchbox", { name: "実施名・教材名・実施IDを検索" })).toHaveValue(sameName);
+    await expect(page.locator("#run-state-filter")).toHaveValue("preparing");
+    await expect(page.locator(".run-result-count")).toHaveText("1件");
+    await expect(page.locator('[data-run-id="' + peerRun.id + '"]')).toBeVisible();
+    await expect(page.locator('[data-run-id="' + normalRun.id + '"]')).toHaveCount(0);
+    listHref.searchParams.delete("page");
+    await expect(page).toHaveURL((url) =>
+      url.pathname === listHref.pathname && url.search === listHref.search &&
+      new URLSearchParams(url.hash.slice(1)).get("q") === sameName);
+    report("Normal deletion, same-name isolation, double action, list return and four research exports");
 
     await detail(page, withdrawnRun);
     await expect(deletionEntry(page)).toHaveCount(0);
@@ -279,8 +325,15 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     assert.equal((await status(raceRun.id)).attempt, null);
     report("Registration racing deletion, and previously withdrawn participation protection");
 
-    await page.goto(uiOrigin + runPath + "#q=" + encodeURIComponent(visibilityRun.id));
-    const hide = page.getByRole("row").filter({ hasText: visibilityRun.name })
+    const visibilityUrl = uiOrigin + runPath + "#q=" + encodeURIComponent(visibilityRun.id);
+    const [visibilityDocument, visibilityData] = await Promise.all([
+      page.goto(visibilityUrl),
+      page.waitForResponse((response) => new URL(response.url()).pathname === api),
+    ]);
+    assert.equal(visibilityDocument?.status(), 200, "Run list document");
+    assert.equal(visibilityData.status(), 200, "Run list data");
+    await expect(page).toHaveURL(visibilityUrl);
+    const hide = page.locator('[data-run-id="' + visibilityRun.id + '"]')
       .getByRole("button", { name: "非表示にする", exact: true });
     const warning = page.waitForEvent("dialog").then(async (dialog) => {
       const message = dialog.message();
@@ -372,6 +425,7 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     await issuerField(handoff).fill(successor.issuer);
     await modal(handoff).getByRole("button", { name: "パスキーで発行履歴を照会", exact: true }).click();
     await modal(handoff).getByRole("link", { name: "実施 " + lostRun.id, exact: true }).click();
+    await expect(handoff.getByLabel("照会する実施ID")).toHaveValue(lostRun.id);
     await expect(deletionEntry(handoff)).toHaveCount(0);
     await lookupEntry(handoff).click();
     await issuerField(handoff).fill(successor.issuer);
@@ -456,6 +510,8 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     await expect(modal(page).getByRole("alert")).toHaveText(/実施の情報が更新されました/);
     await expect(finalButton(page)).toBeDisabled();
     await page.unroute(previewRoute);
+    await modal(page).getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(deletionEntry(page)).toBeFocused();
 
     await prepare(page, peerRun, nextOwner.issuer);
     await modal(page).getByLabel("実施名を再入力").fill("異なる実施名");

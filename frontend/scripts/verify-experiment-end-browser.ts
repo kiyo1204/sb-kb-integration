@@ -187,9 +187,12 @@ try {
       .then((r) => r.status);
   });
   await reached;
-  await page
-    .getByRole("button", { name: "アクセスコードを切り替える", exact: true })
-    .click();
+  assert.equal(await page.getByRole("button", { name: "アクセスコードを切り替える" }).count(), 0);
+  await page.keyboard.press("Alt+Shift+k");
+  const command = page.getByLabel("操作コード", { exact: true });
+  await command.fill("switch-code");
+  page.once("dialog", dialog => void dialog.accept());
+  await command.press("Enter");
   await page
     .locator("#home-access-code")
     .fill(process.env.EXPERIMENT_BROWSER_B_TOKEN!);

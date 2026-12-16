@@ -27,7 +27,7 @@
 
 ## 研究出力
 
-個別JSONの `experiment.integrationSeconds` と実施JSONの `sessions[].experiment.integrationSeconds` は正の整数またはnull。実施単位のモードは `run.integrationDeadlineMode`、個別では `experiment.integrationDeadlineMode` を参照する。判定はモードを先に評価する。値付き旧教材による `manual_only` も存在し、nullは制限時間外や0秒に換算しない。既存のCSV18列、研究Excel11シート、閲覧用操作ログExcel、由来 `CLONED_FROM` と `IMPORTED_FROM`、リハーサルの研究出力除外を維持する。
+個別JSONの `experiment.integrationSeconds` と実施JSONの `sessions[].experiment.integrationSeconds` は正の整数またはnull。実施単位のモードは `run.integrationDeadlineMode`、個別では `experiment.integrationDeadlineMode` を参照する。判定はモードを先に評価する。値付き旧教材による `manual_only` も存在し、nullは制限時間外や0秒に換算しない。既存のCSV18列、研究Excel11シート、閲覧用操作ログExcel、由来 `CLONED_FROM` と `IMPORTED_FROM`、対象を指定しない既存集計でのリハーサル除外を維持する。
 
 合成人工例の抜粋。実データの移送を必要としない。
 

@@ -1,3 +1,4 @@
+import { useCommandGuard } from "./learner-commands";
 import { useEffect, useState } from "react";
 import { apiFetch, apiErrorMessage } from "./auth-client";
 export type SurveyQuestion = {
@@ -209,6 +210,9 @@ export function Survey({
     [busy, setBusy] = useState(false),
     [loaded, setLoaded] = useState(false),
     [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useCommandGuard(() => busy ? "アンケートの送信が終わるまでお待ちください。"
+    : dirty ? "アンケートの回答を保存してから操作してください。" : null);
   useEffect(() => {
     let active = true;
     void apiFetch(`/api/session-stages/${stageId}/survey`)
@@ -280,6 +284,7 @@ export function Survey({
           data.message ?? "回答を保存できません。入力内容は保持しています。",
         );
       }
+      setDirty(false);
       if (submit) await onSubmitted();
       else setSaved(true);
     } catch (e) {
@@ -293,7 +298,7 @@ export function Survey({
     }
   }
   return (
-    <section className="stage1-form learner-survey" aria-label="アンケート">
+    <section className="stage1-form learner-survey" aria-label="アンケート" onChange={() => { setDirty(true); setSaved(false); }}>
       <p>
         各設問に回答し、最後に提出してください。任意の設問は空欄でも提出できます。
       </p>

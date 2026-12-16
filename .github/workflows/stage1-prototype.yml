@@ -119,6 +119,20 @@ jobs:
         run: |
           export RUN_LIST_SCREENSHOT_DIR="$RUNNER_TEMP/run-list-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           npm run test:experiment-run-list-browser
+      - name: Submitted map comparison and image exports (Chromium zoom)
+        working-directory: frontend
+        run: |
+          export SUBMITTED_MAP_OUTPUT_DIR="$RUNNER_TEMP/submitted-exports-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          export SUBMITTED_MAP_ZOOM_EXTENSION="${SUBMITTED_MAP_OUTPUT_DIR}-zoom"
+          mkdir -- "$SUBMITTED_MAP_ZOOM_EXTENSION"
+          printf '%s\n' '{"manifest_version":3,"name":"Submitted map regression zoom","version":"1","permissions":["tabs"],"background":{"service_worker":"zoom.js"}}' > "$SUBMITTED_MAP_ZOOM_EXTENSION/manifest.json"
+          printf '%s\n' 'chrome.runtime.onInstalled.addListener(() => {});' > "$SUBMITTED_MAP_ZOOM_EXTENSION/zoom.js"
+          npm run test:submitted-map-exports-browser
+      - name: Learner commands (synthetic API)
+        working-directory: frontend
+        run: |
+          export LEARNER_COMMANDS_OUTPUT="$RUNNER_TEMP/learner-commands-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          node --import tsx scripts/verify-learner-commands-browser.ts
       - name: Map submission results (synthetic API, 150 cases)
         working-directory: frontend
         env:

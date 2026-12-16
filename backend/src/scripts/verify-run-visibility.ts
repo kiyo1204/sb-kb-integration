@@ -1,6 +1,8 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { parse } from "csv-parse/sync";
+import { recordAudit } from "../server-audit.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { Pool } from "pg";
 import { verifyMockTestUrl } from "./mock-db.js";
@@ -198,9 +200,79 @@ try {
   assert.equal((await inspect(running)).state, "ENDED");
 
   const rehearsal = runs.get("rehearsal")!;
-  await register(rehearsal);
+  const rehearsalParticipant = await register(rehearsal);
   assert.equal((await inspect(rehearsal)).registeredSessions, 1);
+  const rehearsalOutput = await json(root + "/" + rehearsal + "/research.json");
+  assert.equal(rehearsalOutput.run.runKind, "rehearsal");
+  assert.equal(rehearsalOutput.run.registeredSessions, 1);
+  assert.deepEqual(rehearsalOutput.sessions.map((entry: { session: { id: string } }) => entry.session.id),
+    [rehearsalParticipant.sessionId]);
+  await json(root + "/" + rehearsal + "/participants/" + rehearsalParticipant.sessionId + "/withdraw", "POST",
+    { confirmed: true, expectedCredentialGeneration: rehearsalParticipant.credentialGeneration });
+  await json("/research/sessions/" + rehearsalParticipant.sessionId + "/export", "GET", undefined, 404);
+  assert.deepEqual((await json("/research/stage1/sessions?runId=" + rehearsal)).sessions, []);
   assert.deepEqual((await json(root + "/" + rehearsal + "/research.json")).sessions, []);
+
+  const cohorts: { runId: string; runKind: Kind; sessionId: string; code: string }[] = [];
+  for (const runKind of ["normal", "rehearsal", "normal", "rehearsal"] as const) {
+    const named = await json(root, "POST", {
+      name: "TEST ONLY same name", catalogVersionId: material.id, plannedParticipants: 1, runKind,
+    }, 201);
+    const member = await register(named.id);
+    assert.equal(await recordAudit(pool, { eventType: "RESEARCH_EXPORT", sessionId: member.sessionId }, "RESEARCHER", "SUCCESS"), true);
+    cohorts.push({ runId: named.id as string, runKind, sessionId: member.sessionId as string, code: member.issuedCode as string });
+  }
+  const withdrawnId = rehearsalParticipant.sessionId as string;
+  assert.equal(await recordAudit(pool, { eventType: "RESEARCH_EXPORT", sessionId: withdrawnId }, "RESEARCHER", "SUCCESS"), true);
+  const emptyId = (await create("rehearsal")).id as string;
+  const exportRoot = "/research/event-exports";
+  const runIds = cohorts.map((member) => member.runId);
+  const cases = [
+    [runIds[0]!], [runIds[1]!], [runIds[0]!, runIds[2]!], [runIds[1]!, runIds[3]!],
+    runIds, [runIds[0]!, runIds[1]!, runIds[0]!], [emptyId, randomUUID()], [rehearsal],
+  ];
+  async function checkZip(filters: {runIds?: string[]; sessionIds?: string[]}, expected: string[]) {
+    const job = await json(exportRoot, "POST", { filters: { ...filters, eventTypes: ["RESEARCH_EXPORT"] } }, 201);
+    assert.equal(job.auditSaved, true);
+    const path = exportRoot + "/" + job.exportId;
+    try {
+      const bundle = await request(path + "/bundle.zip");
+      assert.equal(bundle.status, 200);
+      const files = await unzip(Buffer.from(await bundle.arrayBuffer()));
+      const csv = files.get("events.csv");
+      assert.ok(csv);
+      const rows = parse(csv, { columns: true, bom: true }) as { session_id: string }[];
+      const ids = [...new Set(rows.map((row) => row.session_id))].sort();
+      assert.deepEqual(filters.runIds ? ids : ids.filter((id) => cohorts.some((member) => member.sessionId === id)), expected);
+      assert.ok(!ids.includes(withdrawnId));
+      assert.equal(rows.length, job.eventCount);
+      assert.ok(![...files.values()].some((contents) =>
+        contents.includes(researcher) || cohorts.some((member) => contents.includes(member.code)),
+      ));
+    } finally {
+      assert.equal((await json(path, "DELETE")).temporaryExportDeleted, true);
+    }
+  }
+  for (const picks of cases) {
+    const expected = cohorts.filter((member) => picks.includes(member.runId));
+    const params = new URLSearchParams(picks.map((id) => ["runId", id]));
+    const result = await json("/research/stage1/sessions?" + params);
+    assert.deepEqual(
+      result.sessions.map((row: { id: string; runId: string; runKind: Kind }) =>
+        [row.id, row.runId, row.runKind].join()).sort(),
+      expected.map((member) => [member.sessionId, member.runId, member.runKind].join()).sort(),
+    );
+    await checkZip({runIds: picks}, expected.map((member) => member.sessionId).sort());
+  }
+  await checkZip({runIds: [runIds[0]!], sessionIds: [cohorts[1]!.sessionId]}, []);
+  const allSessions = (await json("/research/stage1/sessions")).sessions as { id: string }[];
+  assert.ok(cohorts.every((member) =>
+    allSessions.some((session) => session.id === member.sessionId) === (member.runKind === "normal"),
+  ));
+  await checkZip({}, cohorts.filter((member) => member.runKind === "normal").map((member) => member.sessionId).sort());
+  await json(exportRoot, "POST", { filters: { runIds: ["invalid"] } }, 400);
+  await json(exportRoot, "POST", { filters: { runIds: [] } }, 400);
+  console.log("Run aggregation and repeat ZIP: both kinds, same names, explicit scopes, empty, duplicate, withdrawn, invalid and unscoped PASS");
 
   const registeredFirst = (await create()).id;
   const hideSql = "SELECT r.id FROM experiment_runs r JOIN experiment_run_catalog";

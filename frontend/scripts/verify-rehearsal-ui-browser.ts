@@ -2499,24 +2499,17 @@ try {
     const sources = activeTutorialPanel.getByRole("region", { name: "統合に使う資料" });
     assert.equal(await sources.getByRole("heading", { name: "統合に使う資料", exact: true }).count(), 0,
       "the materials region retains its accessible name without a visible heading");
-    const referencesButton = sources.getByRole("button", { name: "参照マップ", exact: true });
+    const referencesButton = sources.getByRole("button", { name: "KBマップを参照", exact: true });
     assert.equal(await sources.getByRole("button", { name: "キット一覧", exact: true }).getAttribute("aria-pressed"), "true");
     await referencesButton.focus();
     await referencesButton.press("Enter");
-    await sbReference.waitFor();
-    await assertReferenceMapFits(sbReference, "practice Scratch-Build reference at 100%");
-    assert.deepEqual(await readNodes(sbReference.locator(".concept-node")), allSbNodes);
-    const referenceSbLink = sbReference.locator(`.link-connector[data-connector-id="${sbLinkId}"]`);
-    await referenceSbLink.waitFor({ state: "attached" });
-    assert.equal(await referenceSbLink.locator(".link-connector-label").innerText(), "合成リンク");
+    await expect(sbReference).toHaveCount(0);
+    await expect(sources.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ })).toHaveCount(0);
     await practiceReference.waitFor();
     await expect(practiceReference.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
-    await expect(sbReference.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
+    await expect(practiceReference.locator(".concept-canvas.is-read-only")).toBeVisible();
     await assertReferenceMapFits(practiceReference, "practice Kit-Build reference at 100%");
-    const leftReference = await sbReference.boundingBox();
-    const rightReference = await practiceReference.boundingBox();
-    assert.ok(leftReference && rightReference);
-    assert.ok(leftReference.y + leftReference.height <= rightReference.y);
+    await expect(sources.locator(".map-study-preview")).toHaveCount(1);
     const materialsBounds = await sources.boundingBox();
     const integrationSection = activeTutorialPanel.locator(".has-integration-sources");
     const standardEdit = await checkIntegrationCanvas(integrationSection, "practice-reference-standard", directory);
@@ -2527,7 +2520,7 @@ try {
     const materialSize = sources.getByRole("slider", { name: "資料の表示サイズ" });
     assert.equal(await materialSize.getAttribute("aria-valuetext"), "3 / 5",
       "practice reference materials start at the third of five sizes");
-    const referenceViewport = sbReference.locator(".concept-canvas-viewport");
+    const referenceViewport = practiceReference.locator(".concept-canvas-viewport");
     const initialReferenceBounds = await referenceViewport.boundingBox();
     await materialSize.press("End");
     const widerMaterials = await sources.boundingBox();
@@ -2537,29 +2530,21 @@ try {
     assert.ok(tallerReference.height > initialReferenceBounds.height);
     const maxEdit = await checkIntegrationCanvas(integrationSection, "practice-reference-max", directory);
     assert.ok(maxEdit.frame.height > standardEdit.frame.height);
-    await assertReferenceMapFits(sbReference, "enlarged practice Scratch-Build reference at 100%");
     await assertReferenceMapFits(practiceReference, "enlarged practice Kit-Build reference at 100%");
-    for (const [reference, title] of [[sbReference, "Scratch-Build"], [practiceReference, "Kit-Build"]] as const) {
-      const controls = reference.locator(".map-study-controls");
-      await controls.getByRole("button", { name: "全体表示", exact: true }).click();
-      await controls.getByText("100%", { exact: true }).waitFor();
-      await assertReferenceMapFits(reference, `enlarged practice ${title} reference after fit`);
-    }
+    const referenceControls = practiceReference.locator(".map-study-controls");
+    await referenceControls.getByRole("button", { name: "全体表示", exact: true }).click();
+    await referenceControls.getByText("100%", { exact: true }).waitFor();
+    await assertReferenceMapFits(practiceReference, "enlarged practice Kit-Build reference after fit");
     await materialSize.press("Home");
     const minEdit = await checkIntegrationCanvas(integrationSection, "practice-reference-min");
     assert.ok(minEdit.frame.height < maxEdit.frame.height);
     await tutorialPage.setViewportSize({ width: 390, height: 844 });
     const openMaterials = sources.getByRole("button", { name: "資料を開く" });
     await openMaterials.waitFor();
-    assert.equal(await sbReference.isVisible(), false, "materials start collapsed on mobile");
+    assert.equal(await practiceReference.isVisible(), false, "materials start collapsed on mobile");
     await openMaterials.focus();
     await openMaterials.press("Enter");
-    await assertReferenceMapFits(sbReference, "stacked practice Scratch-Build reference at 100%");
     await assertReferenceMapFits(practiceReference, "stacked practice Kit-Build reference at 100%");
-    const stackedSbReference = await sbReference.boundingBox();
-    const stackedKbReference = await practiceReference.boundingBox();
-    assert.ok(stackedSbReference && stackedKbReference);
-    assert.ok(stackedSbReference.y + stackedSbReference.height <= stackedKbReference.y);
     const mobileReferenceBounds = await referenceViewport.boundingBox();
     await materialSize.press("End");
     const enlargedMobileReference = await referenceViewport.boundingBox();
@@ -2581,6 +2566,11 @@ try {
     assert.deepEqual(await readKitLinkPosition(practiceRequiredLink), kitPositionAfterReconnect);
     assert.equal(await practiceReference.locator(".concept-node").count(), 3);
     assert.equal(await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).count(), 0);
+    await referenceZoom.getByRole("button", { name: "全体表示", exact: true }).press("Escape");
+    await expect(referencesButton).toBeFocused();
+    await expect(practiceReference).toHaveCount(0);
+    await referencesButton.press("Enter");
+    await expect(practiceReference).toBeVisible();
     await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
     await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
     await checkIntegrationCanvas(integrationSection, "practice-kit", directory);
@@ -2931,7 +2921,7 @@ try {
       await tutorialPage.getByRole("button", { name: /練習を開く/ }).click();
       await tutorialPage.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
       assert.equal(await tutorialPage.getByRole("button", { name: "統合マップの練習", exact: true }).getAttribute("aria-pressed"), "true", "P02 resumes the unfinished integration mode");
-      await activeTutorialPanel.getByRole("button", { name: "参照マップ", exact: true }).click();
+      await activeTutorialPanel.getByRole("button", { name: "KBマップを参照", exact: true }).click();
       await activeTutorialPanel.getByRole("region", { name: "本人のKit-Build練習マップ" }).waitFor();
       await activeTutorialPanel.getByRole("button", { name: "キット一覧", exact: true }).click();
       await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
@@ -3568,7 +3558,7 @@ try {
           await page.getByRole("button", { name: "統合マップの練習", exact: true }).click();
           const panel = page.locator(".tutorial-practice-panel:not([hidden])");
           await panel.getByRole("heading", { name: "統合マップの練習" }).waitFor();
-          await panel.getByRole("button", { name: "参照マップ", exact: true }).click();
+          await panel.getByRole("button", { name: "KBマップを参照", exact: true }).click();
           await panel.getByRole("region", { name: "本人のKit-Build練習マップ" }).waitFor();
           await panel.getByRole("button", { name: "キット一覧", exact: true }).click();
           await panel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
@@ -3638,7 +3628,7 @@ try {
           const submitted = (await readRecord())!;
           await page.getByRole("button", { name: "練習を終了", exact: true }).click();
           await open.click();
-          await panel.getByRole("button", { name: "参照マップ", exact: true }).click();
+          await panel.getByRole("button", { name: "KBマップを参照", exact: true }).click();
           await panel.getByRole("region", { name: "本人のKit-Build練習マップ" }).waitFor();
           await panel.getByRole("button", { name: "キット一覧", exact: true }).click();
           await panel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();

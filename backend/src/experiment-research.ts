@@ -1,3 +1,4 @@
+import { researchSessionEligible } from "./research-session-scope.js";
 import type { Express } from "express";
 import type { Pool, PoolClient } from "pg";
 import { principalOf } from "./access-control.js";
@@ -34,7 +35,7 @@ export function experimentStateRows(raw: SessionRawExport) {
     mapType: map.type,
     point: "SAVED_AT_READ",
     status: "AVAILABLE",
-    reason: null,
+    reason: map.type === "KB" && raw.experiment?.kbSkipped ? "KB_SKIPPED" : null,
     recordedAt: raw.exportedAt,
     submissionEventId: null,
     state: savedMapState(map),
@@ -144,24 +145,27 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             await writeRunAudit(pool, "READ", runId, 404, "not_found");
             return res.status(404).json({ error: "not_found" });
           }
-          // Only the readable workbook for a server-verified rehearsal run includes rehearsal events.
-          const { runKind, ...run } = runRow;
+          const run = runRow;
           const readable = suffix === "operation-log.xlsx";
-          const rehearsalWorkbook = readable && runKind === "rehearsal";
+          const rehearsalWorkbook = readable && run.runKind === "rehearsal";
           const ids = (
             await client.query(
-              "SELECT p.session_id FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) AND ($2::boolean OR NOT research_session_excluded(p.session_id)) ORDER BY p.registered_at,p.session_id",
-              [runId, rehearsalWorkbook],
+              `SELECT p.session_id FROM experiment_run_sessions p
+               WHERE p.run_id=$1 AND ${researchSessionEligible("p.session_id", true)}
+               ORDER BY p.registered_at,p.session_id`,
+              [runId],
             )
           ).rows;
           const sessions: SessionRawExport[] = [];
-          // Rehearsal workbooks are event-only. Raw exports retain their research exclusion.
-          for (const row of rehearsalWorkbook ? [] : ids) {
-            const result = await buildSessionRawExport(client, row.session_id);
+          // Check membership and pinned material before serving either workbook.
+          for (const row of ids) {
+            const result = await buildSessionRawExport(client, row.session_id, runId);
             if (
               result.kind !== "exported" ||
               result.value.session.protocolKey !== "SBKB_INTEGRATION_V1" ||
-              result.value.experiment?.runId !== runId
+              result.value.session.id !== row.session_id ||
+              result.value.experiment?.runId !== runId ||
+              result.value.experiment.runKind !== run.runKind
             ) {
               await rollbackAndRelease();
               await writeRunAudit(
@@ -179,7 +183,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
                     "所属または保存データに不整合があります。対象Sessionを確認してください。",
                 });
             }
-            sessions.push(result.value);
+            if (!readable) sessions.push(result.value);
           }
           const data = await redactResearchOutput(
             {
@@ -197,9 +201,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               "SELECT id, participant_code AS label FROM sessions WHERE id=ANY($1::uuid[])",
               [sessionIds],
             )).rows, client);
-            const events = await loadWorkbookEvents(client, sessionIds,
-              rehearsalWorkbook ? { rehearsalWorkbookRunId: runId } : undefined,
-            );
+            const events = await loadWorkbookEvents(client, sessionIds, runId);
             operationWorkbook = await buildWorkbook(readableOperationSheets(
               events, new Map(labels.map(({ id, label }) => [id, label])),
             ));
@@ -209,7 +211,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
                 run: data.run,
                 sessions: data.sessions,
                 stateRows: data.sessions.flatMap(experimentStateRows),
-                events: await loadWorkbookEvents(client, ids.map((row) => String(row.session_id))),
+                events: await loadWorkbookEvents(client, ids.map((row) => String(row.session_id)), runId),
                 sampledAt: (await client.query<{ snapshotAt: Date }>(
                   'SELECT transaction_timestamp() AS "snapshotAt"',
                 )).rows[0]!.snapshotAt.toISOString(),

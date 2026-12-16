@@ -23,10 +23,15 @@ try {
   );
   await page.goto(vite.resolvedUrls!.local[0] + "research/experiment-runs/" + runId);
   const actions = page.getByRole("group", { name: "研究用出力" });
-  await page.getByText("リハーサル実施は研究用出力・集計の対象外です。", { exact: false }).waitFor();
+  for (const name of ["実施の研究用JSON", "実施のMap状態CSV", "実施の研究用Excel（11シート）"]) {
+    await actions.getByRole("button", { name, exact: true }).waitFor();
+  }
+  const links = page.getByRole("link", { name: "保存Map・履歴・研究用出力", exact: true });
+  await links.first().waitFor();
+  assert.equal(await links.count(), 3, "each rehearsal participant has a research link");
   const button = actions.getByRole("button", { name: "操作ログ（閲覧用）", exact: true });
   await button.waitFor();
-  assert.equal(await actions.getByRole("button").count(), 1);
+  assert.equal(await actions.getByRole("button").count(), 4);
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   assert.equal(download.suggestedFilename(), `run-${runId}-リハーサル-operation-log.xlsx`);
   await download.saveAs(output);

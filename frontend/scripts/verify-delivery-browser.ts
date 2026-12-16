@@ -381,6 +381,32 @@ try {
     return key;
   });
   assert.equal(recoveredKey, unknown.key);
+  const completion = await page.evaluate(async () => {
+    const keys: string[] = [];
+    const responses = [
+      Response.json({ error: "session_stage_cannot_complete", status: "IN_PROGRESS" }, { status: 409 }),
+      Response.json({ status: "COMPLETED" }),
+      Response.json({ error: "session_stage_cannot_complete", status: "COMPLETED" }, { status: 409 }),
+      Response.json({ status: "COMPLETED" }),
+    ];
+    const results: Response[] = [];
+    for (const response of responses) {
+      results.push(await (window as any).operations.reliableFetch(
+        "/api/session-stages/test-stage/complete",
+        { method: "POST", body: "{}" },
+        async (_: unknown, init: RequestInit) => {
+          keys.push(new Headers(init.headers).get("Idempotency-Key")!);
+          return response;
+        },
+      ));
+    }
+    return { keys, statuses: results.map((response) => response.status), reason: (await results[0]!.json()).error };
+  });
+  assert.deepEqual(completion.statuses, [409, 200, 409, 200]);
+  assert.equal(completion.reason, "session_stage_cannot_complete");
+  assert.equal(completion.keys[0], completion.keys[1], "clock rejection keeps the request key");
+  assert.notEqual(completion.keys[1], completion.keys[2], "success acknowledges the request key");
+  assert.notEqual(completion.keys[2], completion.keys[3], "ordinary conflict acknowledges the request key");
   // Storage failure is observable, reported numerically, and never converted to successful ACK.
   await page.evaluate(
     async (args) => {
