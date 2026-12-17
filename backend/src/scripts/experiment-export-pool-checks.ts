@@ -11,14 +11,25 @@ export async function checkExportPool(runId: string, foreignSession: string) {
   const pool=new Pool({connectionString:process.env.DATABASE_URL,max:1,connectionTimeoutMillis:300});
   const connect=pool.connect.bind(pool);
   let mode="normal";
+  let foreignReads=0;
+  let foreignStageReads=0;
+  let connectionFailures=0;
   pool.connect=((callback?: Parameters<Pool["connect"]>[0])=>{
     if(typeof callback==="function")return connect(callback);
     return (async()=>{
-    const client=await connect();const query=client.query.bind(client);
+    const client=await connect().catch((error: unknown)=>{
+      connectionFailures++;
+      throw error;
+    });
+    const query=client.query.bind(client);
     client.query=((...args:unknown[])=>{
       const sql=args[0];
-      if(typeof sql==="string"&&/^SELECT (?:p\.)?session_id FROM experiment_run_sessions(?: p)? WHERE /.test(sql)&&mode==="foreign")
+      if(typeof sql==="string"&&/^SELECT\s+(?:p\.)?session_id\s+FROM\s+experiment_run_sessions(?:\s+p)?\s+WHERE\s+(?:p\.)?run_id\s*=\s*\$1\b/.test(sql)&&mode==="foreign"){
+        foreignReads++;
         return query('SELECT $1::uuid AS session_id',[foreignSession]);
+      }
+      if(typeof sql==="string"&&mode==="foreign"&&/\bFROM\s+session_stages\s+WHERE\s+session_id\s*=/.test(sql))
+        foreignStageReads++;
       if(typeof sql==="string"&&/\bFROM experiment_runs r\s+LEFT JOIN experiment_run_catalog c\b/.test(sql)&&mode==="sql-fault")
         return query('SELECT test_only_missing_column FROM experiment_runs');
       return Reflect.apply(query,client,args);
@@ -35,7 +46,17 @@ export async function checkExportPool(runId: string, foreignSession: string) {
   try {
     for(const [testMode,status,code,id] of [["normal",404,"not_found",randomUUID()],["foreign",409,"research_data_inconsistent",runId],["sql-fault",503,"research_unavailable",runId]] as const){
       mode=testMode;
+      connectionFailures=0;
+      const started=performance.now();
       const responses=await Promise.all(Array.from({length:4},()=>request(id)));
+      if(testMode==="foreign"){
+        const outcomes=responses.map(response=>response.status);
+        const diagnostic={check:"foreign-export-scope", foreignReads, foreignStageReads,
+          connectionFailures, outcomes, elapsedMs:Math.round(performance.now()-started)};
+        console.log(JSON.stringify(diagnostic));
+        assert.equal(foreignReads,4,"every foreign request substitutes the membership row");
+        assert.equal(foreignStageReads,0,"foreign requests must stop before stage or map reads");
+      }
       for(const response of responses){assert.equal(response.status,status,testMode+" HTTP");const body=await response.text();assert.equal(JSON.parse(body).error,code);assert.ok(!body.includes("test_only_missing_column"));}
       mode="normal";
       const audit=await pool.query("SELECT http_status,outcome,reason,reason_code FROM experiment_run_audit WHERE target_id=$1 ORDER BY server_timestamp DESC LIMIT 4",[id]);

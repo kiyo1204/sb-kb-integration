@@ -1,0 +1,47 @@
+.learner-commands .learner-command-trigger {
+  display: none;
+}
+
+@media (any-pointer: coarse) {
+  .learner-commands .learner-command-trigger {
+    display: block;
+    margin-inline-start: auto;
+  }
+}
+
+.learner-commands form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  background: #f3f6f9;
+  color: #000;
+}
+
+.learner-commands label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.learner-commands input {
+  min-width: 0;
+  width: min(18ch, 100%);
+  font-size: 16px;
+}
+
+.learner-commands button,
+.learner-commands input {
+  min-height: 40px;
+}
+
+.learner-commands [role="alert"] {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: center;
+  color: #79352e;
+}

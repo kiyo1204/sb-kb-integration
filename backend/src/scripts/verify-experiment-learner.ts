@@ -27,7 +27,9 @@ import { Pool } from "pg";
 import { writeFile } from "node:fs/promises";
 import { verifyMockTestUrl, verificationReportPath } from "./mock-db.js";
 import { createExperimentRunInTransaction } from "../experiment-foundation.js";
-import { assertPracticeLabelsAbsentFromWorkbook, unzip } from "./research-workbook-api-checks.js";
+import { parse } from "csv-parse/sync";
+import type { SessionRawExport } from "../research-export.js";
+import { assertPracticeLabelsAbsentFromWorkbook, assertWorkbookApiConsistency, unzip } from "./research-workbook-api-checks.js";
 import { legacySixFixture } from "./legacy-session-fixture.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
@@ -215,6 +217,200 @@ async function waitPastOldIntegrationDeadline(stageId: string) {
   await sleep(Math.max(0, deadline.rows[0]!.until) + 2200);
 }
 
+async function verifyStageCompletionClock(materialVersionId: string, kitId: string) {
+  const run = (await research(root, "POST", {
+    name: "TEST ONLY stage completion clock", catalogVersionId: materialVersionId, plannedParticipants: 0,
+  }, 201)).data;
+  const participants = await Promise.all(["natural", "equal", "rollback"].map(async label =>
+    (await research(`${root}/${run.id}/participants`, "POST", { participantLabel: "TEST ONLY " + label }, 201)).data));
+  await research(`${root}/${run.id}/start`, "POST", {});
+  async function startLesson(participant: { sessionId: string; issuedCode: string }) {
+    await claim(participant.issuedCode);
+    await call(`/sessions/${participant.sessionId}/start`, "POST", {});
+    const { currentStage } = (await call(`/sessions/${participant.sessionId}/flow`)).data;
+    assert.equal(currentStage.stageType, "LESSON");
+    const stageId = currentStage.id as string;
+    await call(`/session-stages/${stageId}/start`, "POST", {});
+    return stageId;
+  }
+  const gate = join(readGateDir, "gate.json");
+  const constraintTrace = join(readGateDir, "completion-clock-error");
+  const setSample = (stageId: string, offsetUs: number, mode = "completion_clock") =>
+    writeFile(gate, JSON.stringify({ mode, stageId, offsetUs }));
+  const clearSample = () => rm(gate, { force: true });
+  const complete = (stageId: string) => `/session-stages/${stageId}/complete`;
+  const sendComplete = (stageId: string, key: string) => fetch(base + "/api" + complete(stageId), {
+    method: "POST", headers: { Authorization: "Bearer " + auth, "Content-Type": "application/json",
+      "Idempotency-Key": key, ...extra }, body: "{}",
+  });
+  const stageEvidence = async (stageId: string, key: string) =>
+    (await pool.query<{
+      status: string; completed: boolean; elapsed_us: number | null;
+      successes: number; receipt: number; ordered_events: boolean;
+    }>(`SELECT st.status, st.completed_at IS NOT NULL AS completed,
+             (EXTRACT(EPOCH FROM (st.completed_at-st.started_at))*1000000)::float8 AS elapsed_us,
+             (SELECT count(*)::int FROM research_events e WHERE e.stage_id=st.id
+                AND e.event_type='STAGE_COMPLETE' AND e.outcome='SUCCESS') AS successes,
+             (SELECT count(*)::int FROM operation_receipts r
+                WHERE r.principal_scope='LEARNER:' || st.session_id::text AND r.operation_key=$2) AS receipt,
+             NOT EXISTS (SELECT 1 FROM research_events e WHERE e.stage_id=st.id
+                AND e.event_type='STAGE_COMPLETE' AND e.outcome='SUCCESS'
+                AND e.server_timestamp<st.completed_at) AS ordered_events
+           FROM session_stages st WHERE id=$1`, [stageId, key])).rows[0]!;
+  async function exportStage(sessionId: string, stageId: string) {
+    const output = (await research(`${root}/${run.id}/research.json`)).data;
+    const raw = (output.sessions as SessionRawExport[]).find(entry => entry.session.id === sessionId);
+    const stage = raw?.stages.find(item => item.id === stageId);
+    assert.ok(stage);
+    return { status: stage.status, startedAt: stage.startedAt, completedAt: stage.completedAt };
+  }
+  const healthy = await startLesson(participants[0]);
+  const healthyKey = randomUUID();
+  await call(complete(healthy), "POST", {}, 200, healthyKey);
+  const healthyState = await stageEvidence(healthy, healthyKey);
+  assert.equal(healthyState.status, "COMPLETED");
+  assert.ok(healthyState.elapsed_us !== null && healthyState.elapsed_us >= 0);
+  assert.equal(healthyState.ordered_events, true);
+
+  const equal = await startLesson(participants[1]);
+  const equalKey = randomUUID();
+  await setSample(equal, 0);
+  try {
+    await call(complete(equal), "POST", {}, 200, equalKey);
+    assert.deepEqual(await stageEvidence(equal, equalKey), {
+      status: "COMPLETED", completed: true, elapsed_us: 0, successes: 1, receipt: 1, ordered_events: true,
+    });
+  } finally { await clearSample(); }
+
+  const stageId = await startLesson(participants[2]);
+  const key = randomUUID();
+  const exportedBefore = await exportStage(participants[2].sessionId, stageId);
+  const beforeConstraintFailure = await stageEvidence(stageId, key);
+  const orderConstraintTrace = join(readGateDir, "completion-order-error");
+  await writeFile(gate, JSON.stringify({ mode: "completion_order_constraint", stageId }));
+  try {
+    const response = await sendComplete(stageId, key);
+    const failure = await response.json();
+    assert.equal(response.status, 500);
+    assert.equal(failure.error, "session_stage_complete_failed");
+    assert.equal(response.headers.get("X-Operation-Recorded"), null);
+    assert.equal(await readFile(orderConstraintTrace, "utf8"), "experiment_stage_transition_invalid");
+    assert.deepEqual(await stageEvidence(stageId, key), beforeConstraintFailure);
+    assert.deepEqual(await exportStage(participants[2].sessionId, stageId), exportedBefore);
+  } finally { await clearSample(); }
+
+  const rejected = [];
+  try {
+    // Keep the same key across all rejected requests and eventual recovery.
+    for (const offsetUs of [-323323, -1, -1000, -100000, -1100000, 60000000]) {
+      await setSample(stageId, offsetUs);
+      const response = await sendComplete(stageId, key);
+      const failure = await response.json();
+      const stage = await stageEvidence(stageId, key);
+      const constraint = await readFile(constraintTrace, "utf8").catch(() => null);
+      console.log(JSON.stringify({ check: "stage-completion-clock", offsetUs, status: response.status,
+        error: failure.error, sqlstate: constraint ? "23514" : null, constraint, stage }));
+      assert.equal(response.status, 409);
+      assert.equal(failure.error, "session_stage_cannot_complete");
+      assert.equal(failure.status, "IN_PROGRESS");
+      assert.equal(response.headers.get("X-Operation-Recorded"), null);
+      assert.equal(constraint, null);
+      assert.deepEqual(stage, {
+        status: "IN_PROGRESS", completed: false, elapsed_us: null, successes: 0, receipt: 0, ordered_events: true,
+      });
+      assert.deepEqual(await exportStage(participants[2].sessionId, stageId), exportedBefore);
+      const { data: flow } = await call(`/sessions/${participants[2].sessionId}/flow`);
+      assert.equal(flow.currentStage.id, stageId);
+      rejected.push({ offsetUs, status: response.status });
+    }
+  } finally { await clearSample(); }
+
+  const path = complete(stageId);
+  const lostResponse = async () => {
+    const response = await sendComplete(stageId, key);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("X-Operation-Recorded"), "true");
+    await response.body?.cancel();
+  };
+  const blocker = await pool.connect();
+  await blocker.query("BEGIN");
+  try {
+    const { rows: [holder] } = await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+      ["LEARNER:" + participants[2].sessionId + ":" + key]);
+    await setSample(stageId, -323323);
+    const recovery = Promise.all([lostResponse(), call(path, "POST", {}, 200, key)]);
+    void recovery.catch(() => undefined);
+    let waiting = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const lock = await pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event='advisory'",
+        [holder!.pid],
+      );
+      if (lock.rowCount) { waiting = true; break; }
+      await sleep(20);
+    }
+    assert.ok(waiting, "the recovery request is waiting before sampling the clock");
+    await clearSample();
+    await blocker.query("COMMIT");
+    const [, concurrent] = await recovery;
+    const replay = await call(path, "POST", {}, 200, key);
+    assert.equal(replay.response.headers.get("X-Operation-Replayed"), "true");
+    assert.deepEqual(replay.data, concurrent.data);
+  } finally {
+    await clearSample();
+    await blocker.query("ROLLBACK").catch(() => undefined);
+    blocker.release();
+  }
+  const replay = await call(path, "POST", {}, 200, key);
+  await call(path, "POST", {}, 409, randomUUID());
+  const recovered = await stageEvidence(stageId, key);
+  assert.ok(recovered.completed && recovered.ordered_events && recovered.elapsed_us !== null && recovered.elapsed_us >= 0);
+  assert.equal(recovered.successes, 1);
+  assert.equal(recovered.receipt, 1);
+  const exportedAfter = await exportStage(participants[2].sessionId, stageId);
+  assert.equal(exportedAfter.status, "COMPLETED");
+  assert.equal(exportedAfter.startedAt, exportedBefore.startedAt);
+  assert.equal(exportedAfter.completedAt, replay.data.completedAt);
+  const deadlineChecks = [];
+  for (const offsetUs of [-1, 0, 1]) {
+    const { rows: [legacy] } = await pool.query<{ stage_id: string }>(
+      `WITH owner AS (
+          INSERT INTO sessions (status,started_at,protocol_key,participant_code,lesson_video_url,research_kit_definition_id,study_group,group_activity_seconds)
+          VALUES ('IN_PROGRESS',clock_timestamp()-interval '2 minutes','STAGE1_6',$1,'/test.mp4',$2,'EXPERIMENTAL',1)
+          RETURNING id
+        ), stage AS (
+          INSERT INTO session_stages (session_id,stage_type,order_index,status,started_at)
+          SELECT id,'INTEGRATION_MAP',0,'IN_PROGRESS',clock_timestamp()-interval '1 minute' FROM owner
+          RETURNING id
+        )
+        INSERT INTO maps (type,status,submitted_at,auto_submitted_at,session_stage_id,kit_definition_id)
+        SELECT 'INTEGRATION','SUBMITTED',statement_timestamp()-interval '30 seconds',statement_timestamp()-interval '30 seconds',id,$2 FROM stage
+        RETURNING session_stage_id AS stage_id`, ["TEST ONLY deadline " + randomUUID(), kitId],
+    );
+    const stage = legacy!.stage_id;
+    await setSample(stage, offsetUs, "completion_deadline");
+    try {
+      const expected = offsetUs < 0 ? 409 : 200;
+      const response = await research(complete(stage), "POST", {}, expected);
+      if (expected === 409) assert.equal(response.data.error, "timed_incomplete");
+      else assert.equal(response.data.status, "COMPLETED");
+      const state = await stageEvidence(stage, randomUUID());
+      assert.equal(state.completed, expected === 200);
+      assert.equal(state.successes, expected === 200 ? 1 : 0);
+      deadlineChecks.push({ offsetUs, status: response.response.status });
+    } finally { await clearSample(); }
+  }
+  const report = {
+    healthy: healthyState, equalityAccepted: true, rejected, recovered, replayed: true,
+    exportConsistent: true, deadlineChecks,
+    unrelatedConstraint: { status: 500, sqlstate: "23514", guard: "experiment_stage_transition_invalid" },
+  };
+  const output = verificationReportPath("invariants").replace(/invariants\.json$/, "stage-completion-clock.json");
+  await writeFile(output, JSON.stringify(report, null, 2) + "\n");
+  console.log("Stage completion clock: exact offsets, event rollback, concurrent recovery, replay and research export PASS");
+}
+
 async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   async function fixtureRun(label: string, rehearsal = true) {
     return (await research(root, "POST", {
@@ -241,21 +437,18 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
 
 
   await research(`${root}/${skipRun}/start`, "POST", {});
-  async function verifyRehearsalReissueDuringSave(participant: typeof skipped, mapId: string) {
-    const concept = (await call(`/maps/${mapId}/concepts`, "POST", {
-      label: "TEST ONLY ordinary", positionX: 100, positionY: 100,
-    }, 201)).data;
+  async function verifyReissueDuringSave(runId: string, participant: typeof skipped, mapId: string, conceptId: string) {
+    const before = (await call(`/maps/${mapId}`)).data;
     const blocker = await pool.connect();
     await blocker.query("BEGIN");
     await blocker.query(
       "SELECT * FROM experiment_participant_access WHERE session_id=$1 FOR UPDATE",
       [participant.sessionId],
     );
-    const rotation = research(
-      `${root}/${skipRun}/participants/${participant.sessionId}/code/reissue`,
-      "POST",
-      { expectedCredentialGeneration: 1 },
-    );
+    const reissuePath = `${root}/${runId}/participants/${participant.sessionId}/code/reissue`;
+    const requestKey = randomUUID();
+    const body = { expectedCredentialGeneration: 1 };
+    const rotation = research(reissuePath, "POST", body, 200, requestKey);
     const waiters = async () =>
       Number(
         (
@@ -268,7 +461,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
       for (let i = 0; i < 100 && (await waiters()) < 1; i++) await sleep(20);
       assert.ok((await waiters()) >= 1);
       const stale = call(
-        `/concepts/${concept.id}/label`,
+        `/concepts/${conceptId}/label`,
         "PATCH",
         { label: "TEST ONLY must not commit" },
         401,
@@ -278,44 +471,134 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
       await blocker.query("COMMIT");
       const re = (await rotation).data;
       await stale;
+      assert.equal(re.sessionId, participant.sessionId);
+      assert.equal(re.credentialGeneration, 2);
+      const replay = (await research(reissuePath, "POST", body, 200, requestKey)).data;
+      assert.equal(replay.sessionId, participant.sessionId);
+      assert.equal(replay.credentialGeneration, 2);
+      assert.equal(replay.codeDelivery, "NOT_REPLAYED");
+      assert.equal(replay.issuedCode, null);
+      const evidence = (await pool.query(
+        `SELECT (SELECT count(*)::int FROM experiment_access_audit WHERE session_id=$1 AND action='REISSUE' AND outcome='SUCCESS') AS audits,
+                (SELECT count(*)::int FROM experiment_access_operations WHERE session_id=$1 AND action='REISSUE') AS receipts,
+                (SELECT count(*)::int FROM experiment_retired_credentials WHERE session_id=$1) AS retired`,
+        [participant.sessionId],
+      )).rows[0];
+      assert.deepEqual(evidence, { audits: 1, receipts: 1, retired: 1 });
       await call("/me", "GET", undefined, 401, randomUUID(), participant.issuedCode);
       participant.issuedCode = re.issuedCode;
       assert.equal((await call("/me", "GET", undefined, 200, randomUUID(), participant.issuedCode)).data.sessionId,
         participant.sessionId);
       await call(`/maps/${mapId}`, "GET", undefined, 409, randomUUID(), participant.issuedCode);
       await claim(participant.issuedCode);
-      assert.equal((await call(`/maps/${mapId}`)).data.id, mapId);
-      assert.equal(
-        (await pool.query("SELECT label FROM concepts WHERE id=$1", [concept.id]))
-          .rows[0].label,
-        "TEST ONLY ordinary",
-      );
+      const after = (await call(`/maps/${mapId}`)).data;
+      assert.equal(after.id, mapId);
+      assert.deepEqual(after.concepts, before.concepts);
+      assert.deepEqual(after.links, before.links);
     } finally {
       await blocker.query("ROLLBACK").catch(() => undefined);
       blocker.release();
     }
-    console.log("Rehearsal run reissue: stale in-flight save refused and same map preserved PASS");
   }
-  async function prepareScratch(participant: typeof skipped, raceReissue = false) {
+  async function verifyLessonCompletionAfterLockWait(sessionId: string, stageId: string) {
+    const path = `/session-stages/${stageId}`;
+    const key = randomUUID();
+    const blocker = await pool.connect();
+    try {
+      // TEST ONLY: hold the receipt lock for one request on the guarded mock DB.
+      // Publish a stage start with a later transaction timestamp while it waits.
+      await blocker.query("BEGIN");
+      const { rows: [owner] } = await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      await blocker.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["LEARNER:" + sessionId + ":" + key]);
+      const completion = call(path + "/complete", "POST", {}, 200, key).then(
+        result => ({ result }),
+        error => ({ error: error as Error }),
+      );
+      const waitingTransaction = async () =>
+        (await pool.query<{ started: string }>(
+          `SELECT xact_start::text AS started FROM pg_stat_activity
+           WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event = 'advisory'`,
+          [owner!.pid],
+        )).rows[0]?.started;
+      let transactionStarted: string | undefined;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        transactionStarted = await waitingTransaction();
+        if (transactionStarted) break;
+        await sleep(20);
+      }
+      assert.ok(transactionStarted, "completion transaction is waiting on its receipt lock");
+      const started = await pool.query(
+        "UPDATE session_stages SET status='IN_PROGRESS', started_at=now() WHERE id=$1 AND status='PENDING'",
+        [stageId],
+      );
+      assert.equal(started.rowCount, 1);
+      const { rows: [before] } = await pool.query<{ transaction_precedes_start: boolean; offset_ms: string }>(
+        `SELECT $2::timestamptz < started_at AS transaction_precedes_start,
+                 EXTRACT(EPOCH FROM (started_at - $2::timestamptz)) * 1000 AS offset_ms
+           FROM session_stages WHERE id=$1 AND status='IN_PROGRESS'`,
+        [stageId, transactionStarted],
+      );
+      assert.equal(before?.transaction_precedes_start, true);
+      console.log("Lesson completion lock wait: transaction began " + before.offset_ms + " ms before stage start");
+      await blocker.query("COMMIT");
+      const outcome = await completion;
+      if ("error" in outcome) throw outcome.error;
+      assert.equal(outcome.result.data.status, "COMPLETED");
+      assert.equal(outcome.result.data.logSaved, true);
+      const { rows: [after] } = await pool.query<{ valid: boolean; events: number }>(
+        `SELECT completed_at >= started_at AS valid,
+                 (SELECT count(*)::int FROM research_events e
+                  WHERE e.stage_id=st.id AND e.event_type='STAGE_COMPLETE' AND e.outcome='SUCCESS') AS events
+           FROM session_stages st WHERE id=$1 AND status='COMPLETED'`,
+        [stageId],
+      );
+      assert.deepEqual(after, { valid: true, events: 1 });
+      console.log("Lesson completion lock wait: ordered timestamps, one successful STAGE_COMPLETE");
+    } finally {
+      await blocker.query("ROLLBACK").catch(() => undefined);
+      blocker.release();
+    }
+  }
+  async function prepareScratch(participant: typeof skipped, rotateInRun?: string) {
     await claim(participant.issuedCode);
     const path = `/sessions/${participant.sessionId}/flow`;
     const before = (await call(path)).data;
     const stage = (type: string) => before.stages.find((entry: { stageType: string }) => entry.stageType === type).id as string;
     await call(`/sessions/${participant.sessionId}/start`, "POST", {});
-    await call(`/session-stages/${stage("LESSON")}/start`, "POST", {});
-    await call(`/session-stages/${stage("LESSON")}/complete`, "POST", {});
+    if (participant === skipped) {
+      await verifyLessonCompletionAfterLockWait(participant.sessionId, stage("LESSON"));
+    } else {
+      await call(`/session-stages/${stage("LESSON")}/start`, "POST", {});
+      await call(`/session-stages/${stage("LESSON")}/complete`, "POST", {});
+    }
     await call(`/session-stages/${stage("PRIOR_MAP")}/start`, "POST", {});
     const sb = (await call(`/session-stages/${stage("PRIOR_MAP")}/prior-map`, "POST", {}, 201)).data.id as string;
-    if (raceReissue) await verifyRehearsalReissueDuringSave(participant, sb);
+    const first = (await call(`/maps/${sb}/concepts`, "POST", {
+      label: "TEST ONLY parity source", positionX: 100, positionY: 100,
+    }, 201)).data.id as string;
+    const second = (await call(`/maps/${sb}/concepts`, "POST", {
+      label: "TEST ONLY parity target", positionX: 350, positionY: 100,
+    }, 201)).data.id as string;
+    await call(`/maps/${sb}/links`, "POST", {
+      sourceConceptId: first, targetConceptId: second, label: "TEST ONLY parity relation",
+    }, 201);
+    if (rotateInRun) await verifyReissueDuringSave(rotateInRun, participant, sb, first);
     await call(`/maps/${sb}/submit`, "POST", {});
+    const { rows: [submission] } = await pool.query<{ valid: boolean }>(
+      `SELECT st.completed_at = m.submitted_at AND st.started_at <= m.submitted_at AS valid
+         FROM maps m JOIN session_stages st ON st.id=m.session_stage_id
+         WHERE m.id=$1 AND m.status='SUBMITTED' AND st.status='COMPLETED'`,
+      [sb],
+    );
+    assert.equal(submission?.valid, true);
     return { path, sb, kb: stage("KB_MAP"), integration: stage("INTEGRATION_MAP") };
   }
   async function openDraft(kb: string) {
     await call(`/session-stages/${kb}/start`, "POST", {});
     return (await call(`/kits/${kitId}/kb-map`, "POST", { sessionStageId: kb }, 201)).data.id as string;
   }
-  const normal = await prepareScratch(ordinary);
-  await openDraft(normal.kb);
+  const normal = await prepareScratch(ordinary, normalRun);
+  const normalKbMap = await openDraft(normal.kb);
   assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
 
@@ -349,7 +632,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     legacyDb.release();
   }
 
-  const alreadyStarted = await prepareScratch(started, true);
+  const alreadyStarted = await prepareScratch(started, skipRun);
   assert.equal((await call(alreadyStarted.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${alreadyStarted.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 409);
   await call(`/session-stages/${alreadyStarted.kb}/start`, "POST", {});
@@ -363,7 +646,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   async function placeMatchingKit(mapId: string) {
     const nodes = new Map<string, string>();
     for (const part of (await pool.query(
-      "SELECT id,source_concept_id AS source FROM kit_concept_items WHERE kit_definition_id=$1", [kitId],
+      "SELECT id,source_concept_id AS source FROM kit_concept_items WHERE kit_definition_id=$1 ORDER BY id", [kitId],
     )).rows) {
       const node = (await call(`/maps/${mapId}/kit-concepts/${part.id}/import`, "POST", {
         positionX: 100 + nodes.size * 250, positionY: 100,
@@ -379,17 +662,53 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
     }, 201);
     assert.equal((await call(`/maps/${mapId}/kit-feedback`)).data.matched, true);
   }
-  await placeMatchingKit(submittedKbMap);
-  await call(`/maps/${submittedKbMap}/submit`, "POST", {});
+  async function finishMatchingPath(participant: typeof ordinary, flow: typeof normal, kbMapId: string) {
+    await claim(participant.issuedCode);
+    await placeMatchingKit(kbMapId);
+    await call(`/maps/${kbMapId}/submit`, "POST", {});
+    await call(`/session-stages/${flow.integration}/start`, "POST", {});
+    const integration = (await call(
+      `/session-stages/${flow.integration}/integration-map`, "POST", undefined, 201,
+    )).data.id as string;
+    const integrationMap = (await call(`/maps/${integration}`)).data;
+    if (!integrationMap.kitDefinitionId)
+      await call(`/maps/${integration}/kit-definition`, "PATCH", { kitDefinitionId: kitId });
+    assert.equal((await call(`/sessions/${participant.sessionId}/integration-kb-reference`)).data.mapId, kbMapId);
+    await call(`/maps/${integration}/concepts`, "POST", {
+      label: "TEST ONLY integrated parity", positionX: 150, positionY: 150,
+    }, 201);
+    await call(`/maps/${integration}/submit`, "POST", {});
+    await call(`/session-stages/${flow.integration}/complete`, "POST", {});
+    assert.equal((await call(flow.path)).data.session.status, "COMPLETED");
+    const maps = (await call(`/sessions/${participant.sessionId}/completed-maps`)).data.maps;
+    assert.deepEqual(Object.fromEntries(maps.map(
+      (map: { mapType: string; status: string }) => [map.mapType, map.status],
+    )), { PRIOR: "submitted", KB: "submitted", INTEGRATION: "submitted" });
+    return integration;
+  }
+  const rehearsalIntegration = await finishMatchingPath(started, alreadyStarted, submittedKbMap);
+  const normalIntegration = await finishMatchingPath(ordinary, normal, normalKbMap);
   const race = await prepareScratch(racing);
   const raceMap = await openDraft(race.kb);
   await placeMatchingKit(raceMap);
-  const raceResults = await Promise.all([
+  const movable = (await call(`/maps/${raceMap}`)).data.concepts[0];
+  const newX = movable.positionX + 17;
+  const [submitRace, skipRace, saveRace] = await Promise.all([
     call(`/maps/${raceMap}/submit`, "POST", {}, [200, 409, 404]),
     call(`/session-stages/${race.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, [200, 409]),
+    call(`/concepts/${movable.id}/position`, "PATCH", {
+      positionX: newX, positionY: movable.positionY,
+    }, [200, 404, 409]),
   ]);
-  assert.equal(raceResults.filter(({response}) => response.ok).length, 1);
-  const finalWon = raceResults[0].response.ok;
+  assert.equal([submitRace, skipRace].filter(({ response }) => response.ok).length, 1);
+  const position = (await pool.query(
+    "SELECT position_x, position_y FROM concepts WHERE id=$1", [movable.id],
+  )).rows[0];
+  assert.deepEqual(position, {
+    position_x: saveRace.response.ok ? newX : movable.positionX,
+    position_y: movable.positionY,
+  });
+  const finalWon = submitRace.response.ok;
   const raceState = (await pool.query(
     `SELECT m.status, EXISTS(SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=m.id) AS skipped
      FROM maps m WHERE m.id=$1`, [raceMap],
@@ -398,6 +717,12 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
 
   const target = await prepareScratch(skipped);
   const draftId = await openDraft(target.kb);
+  const part = (await pool.query<{ id: string }>(
+    "SELECT id FROM kit_concept_items WHERE kit_definition_id=$1 ORDER BY id LIMIT 1", [kitId],
+  )).rows[0]!;
+  const draftConcept = (await call(`/maps/${draftId}/kit-concepts/${part.id}/import`, "POST", {
+    positionX: 230, positionY: 170,
+  }, 201)).data.id as string;
   assert.equal((await call(target.path)).data.canSkipKitBuild, true);
   await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
   await assert.rejects(pool.query(
@@ -409,20 +734,52 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   ), /experiment_stage_transition_invalid/);
   const skip = `/session-stages/${target.kb}/skip-rehearsal-kb`;
   const key = randomUUID();
-  await Promise.all([
-    call(skip, "POST", { requestKey: key }),
+  const [discarded, sameKey, otherKey] = await Promise.all([
+    fetch(base + "/api" + skip, {
+      method: "POST",
+      headers: { ...extra, Authorization: "Bearer " + auth, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+      body: JSON.stringify({ requestKey: key }),
+    }),
     call(skip, "POST", { requestKey: key }),
     call(skip, "POST", { requestKey: randomUUID() }),
   ]);
+  assert.equal(discarded.status, 200);
+  await discarded.body?.cancel();
+  assert.deepEqual(sameKey.data, { kitBuildSkipped: true });
+  assert.deepEqual(otherKey.data, sameKey.data);
+  assert.deepEqual((await call(skip, "POST", { requestKey: key })).data, sameKey.data);
+  const skipDevice = extra;
+  extra = { ...skipDevice, "X-Experiment-Generation": String(Number(skipDevice["X-Experiment-Generation"]) - 1) };
+  try {
+    assert.equal((await call(skip, "POST", { requestKey: key }, 409)).data.error, "experiment_client_stale");
+  } finally {
+    extra = skipDevice;
+  }
+  await claim(ordinary.issuedCode);
+  await call(skip, "POST", { requestKey: key }, 404);
+  await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: key }, 404);
+  await claim(skipped.issuedCode);
+  console.log("KB skip replay: discarded response, same and different keys, stale generation, foreign Session, and save/submit collision PASS");
   if (process.env.RESEARCH_BROWSER_CHECKS === "1") {
-    const child = spawn(process.execPath, [process.env.npm_execpath!, "run", "test:experiment-learner-browser"], {
-      cwd: "../frontend",
-      env: { ...process.env, API_BASE_URL: base, VERIFY_REHEARSAL_KB_SKIP_BROWSER: "1",
-        EXPERIMENT_BROWSER_MATERIAL: materialVersionId,
-        EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString() },
-      stdio: "inherit", windowsHide: true,
-    });
-    assert.equal((await once(child, "exit"))[0], 0, "rehearsal skip browser");
+    const selectedPath = process.env.VERIFY_REHEARSAL_BROWSER_PATH;
+    assert.ok(!selectedPath || !process.env.GITHUB_ACTIONS, "CI verifies both rehearsal browser paths");
+    const paths = ["submit", "skip"].filter(path => !selectedPath || selectedPath === path);
+    assert.ok(paths.length, "Unknown rehearsal browser path");
+    const browserResults: { path: string; code: unknown }[] = [];
+    for (const path of paths) {
+      const child = spawn(process.execPath, [process.env.npm_execpath!, "run", "test:experiment-learner-browser"], {
+        cwd: "../frontend",
+        env: { ...process.env, API_BASE_URL: base,
+          VERIFY_REHEARSAL_KB_SUBMIT_BROWSER: path === "submit" ? "1" : "0",
+          VERIFY_REHEARSAL_KB_SKIP_BROWSER: path === "skip" ? "1" : "0",
+          EXPERIMENT_BROWSER_MATERIAL: materialVersionId,
+          EXPERIMENT_PRACTICE_OBSERVATION_TIMESTAMP: new Date().toISOString() },
+        stdio: "inherit", windowsHide: true,
+      });
+      browserResults.push({ path, code: (await once(child, "exit"))[0] });
+    }
+    console.log("Rehearsal integration browser exits:", JSON.stringify(browserResults));
+    assert.deepEqual(browserResults, paths.map(path => ({ path, code: 0 })));
   }
 
   await restartApi();
@@ -503,63 +860,236 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   )).rows[0];
   assert.deepEqual({ ...counts, retained_events: counts.retained_events > 0 },
     { skips: 1, kb_maps: 1, integrations: 1, kb_events: 0, retained_events: true });
-  await research(`/research/sessions/${skipped.sessionId}/export`, "GET", undefined, 404);
   const output = (await research(`${root}/${skipRun}/research.json`)).data;
-  assert.deepEqual(output.sessions, []);
+  const rehearsalIds = [skipped.sessionId, started.sessionId, racing.sessionId].sort();
+  const selectedIds = [...rehearsalIds, ordinary.sessionId].sort();
+  const sessions: SessionRawExport[] = output.sessions;
   assert.equal(output.run.integrationDeadlineMode, "manual_only");
-  assert.equal(output.run.registeredSessions, 0);
-  const normalOutput = (await research(`${root}/${normalRun}/research.json`)).data;
-  assert.deepEqual(normalOutput.sessions.map((entry: { session: { id: string } }) => entry.session.id),
-    [ordinary.sessionId]);
-  assert.equal(normalOutput.run.registeredSessions, 1);
-  for (const sessionId of [skipped.sessionId, started.sessionId]) {
-    await research(`/research/sessions/${sessionId}/export`, "GET", undefined, 404);
-    await research(`/research/sessions/${sessionId}/events`, "GET", undefined, 404);
-    for (const suffix of ["analysis", "map-states.csv", "operations.csv", "survey-answers.csv"]) {
-      await research(`/research/stage1/sessions/${sessionId}/${suffix}`, "GET", undefined, 404);
-    }
+  assert.equal(output.run.runKind, "rehearsal");
+  assert.equal(output.run.registeredSessions, 3);
+  assert.deepEqual(sessions.map((entry) => entry.session.id).sort(), rehearsalIds);
+  for (const entry of sessions) {
+    assert.equal(entry.experiment?.runKind, "rehearsal");
+    assert.equal(entry.experiment?.runId, skipRun);
+    const wasSkipped = entry.session.id === skipped.sessionId ||
+      (entry.session.id === racing.sessionId && !finalWon);
+    assert.equal(entry.experiment?.kbSkipped, wasSkipped);
+    const kbMap = entry.maps.find((map) => map.type === "KB");
+    assert.equal(kbMap?.status, wasSkipped ? "DRAFT" : "SUBMITTED");
+    assert.equal(kbMap?.submittedAt === null, wasSkipped);
   }
-  const included = (await research("/research/stage1/sessions")).data.sessions
-    .map((entry: { id: string }) => entry.id);
+  const normalOutput = (await research(`${root}/${normalRun}/research.json`)).data;
+  assert.deepEqual(normalOutput.sessions.map((entry: SessionRawExport) => entry.session.id),
+    [ordinary.sessionId]);
+  assert.equal(normalOutput.run.runKind, "normal");
+  assert.equal(normalOutput.run.registeredSessions, 1);
+  assert.equal(normalOutput.sessions[0].experiment.kbSkipped, false);
+  const matchingNormal: SessionRawExport = normalOutput.sessions[0];
+  const matchingRehearsal = sessions.find((session) => session.session.id === started.sessionId)!;
+  const skippedSession = sessions.find((session) => session.session.id === skipped.sessionId)!;
+  const skippedKbMap = skippedSession.maps.find((map) => map.id === draftId)!;
+  const savedDraftConcept = (skippedKbMap.concepts as Array<Record<string, unknown>>)
+    .find((concept) => concept.id === draftConcept);
+  assert.equal(savedDraftConcept?.positionX, 230);
+  assert.equal(savedDraftConcept?.positionY, 170);
+  type ExportElement = Record<string, unknown> & { provenance: { relationType: string }[] };
+  function savedShape(map: Record<string, unknown>) {
+    const concepts = new Map((map.concepts as ExportElement[]).map((concept) => [
+      concept.id,
+      [concept.label, concept.positionX, concept.positionY, concept.provenance.map((p) => p.relationType).sort()],
+    ]));
+    return {
+      concepts: [...concepts.values()].map((entry) => JSON.stringify(entry)).sort(),
+      links: (map.links as ExportElement[]).map((link) => JSON.stringify([
+        link.label, concepts.get(link.sourceConceptId), concepts.get(link.targetConceptId),
+        link.labelPositionX, link.labelPositionY, link.provenance.map((p) => p.relationType).sort(),
+      ])).sort(),
+    };
+  }
+  for (const kind of ["PRIOR", "KB", "INTEGRATION"]) {
+    const ordinaryMap = matchingNormal.maps.find((map) => map.type === kind)!;
+    const rehearsalMap = matchingRehearsal.maps.find((map) => map.type === kind)!;
+    assert.deepEqual(savedShape(ordinaryMap), savedShape(rehearsalMap), kind + " graph and provenance parity");
+    assert.equal(ordinaryMap.status, "SUBMITTED");
+    assert.equal(rehearsalMap.status, "SUBMITTED");
+  }
+  assert.deepEqual(
+    savedShape(skippedSession.maps.find((map) => map.type === "PRIOR")!),
+    savedShape(matchingNormal.maps.find((map) => map.type === "PRIOR")!),
+  );
+  const parityCases = [
+    { route: "N", runId: normalRun, entry: matchingNormal, kb: normalKbMap, integration: normalIntegration },
+    { route: "R1", runId: skipRun, entry: matchingRehearsal, kb: submittedKbMap, integration: rehearsalIntegration },
+    { route: "R2", runId: skipRun, entry: skippedSession, kb: draftId, integration: created.id as string },
+  ];
+  const submissionEvidence = [];
+  for (const { route, runId, entry, kb, integration } of parityCases) {
+    const state = entry.integrationStates!;
+    const result = state.submission;
+    const map = entry.maps.find((item) => item.id === integration)!;
+    assert.equal(entry.experiment?.runId, runId);
+    assert.equal(entry.experiment?.materialVersionId, matchingNormal.experiment?.materialVersionId);
+    assert.equal(entry.session.status, "COMPLETED");
+    assert.deepEqual(entry.stages.map((stage) => [stage.stageType, stage.status]), [
+      ["LESSON", "COMPLETED"], ["PRIOR_MAP", "COMPLETED"],
+      ["KB_MAP", "COMPLETED"], ["INTEGRATION_MAP", "COMPLETED"],
+    ]);
+    assert.equal(state.mapId, integration);
+    assert.equal(result.state?.mapId, integration);
+    assert.equal(result.status, "AVAILABLE");
+    assert.equal(result.eventType, "MAP_SUBMIT");
+    assert.equal(result.submittedAt, map.submittedAt);
+    assert.equal(map.autoSubmittedAt, null);
+    const event = (await pool.query(
+      `SELECT event_id AS "id", server_timestamp AS "timestamp" FROM research_events
+       WHERE session_id=$1 AND map_id=$2 AND event_type='MAP_SUBMIT' AND outcome='SUCCESS'`,
+      [entry.session.id, integration],
+    )).rows;
+    assert.equal(event.length, 1);
+    assert.equal(result.eventId, event[0].id);
+    assert.equal(result.serverTimestamp, event[0].timestamp.toISOString());
+    assert.ok(Date.parse(result.submittedAt!) <= Date.parse(result.serverTimestamp!));
+    submissionEvidence.push({
+      route, runId, sessionId: entry.session.id, kbMapId: kb, integrationMapId: integration,
+      sbMapId: entry.maps.find((item) => item.type === "PRIOR")!.id,
+      kbStatus: entry.maps.find((item) => item.id === kb)!.status,
+      kbSkipped: entry.experiment?.kbSkipped,
+      submittedAt: result.submittedAt, eventId: result.eventId, eventType: result.eventType,
+    });
+  }
+  for (const sessionId of [skipped.sessionId, started.sessionId, ordinary.sessionId]) {
+    const raw: SessionRawExport = (await research(`/research/sessions/${sessionId}/export`)).data;
+    const path = `/research/stage1/sessions/${sessionId}`;
+    const analysis = (await research(path + "/analysis")).data;
+    assert.equal(raw.session.id, sessionId);
+    assert.equal(raw.experiment?.kbSkipped, sessionId === skipped.sessionId);
+    assert.deepEqual(analysis.integrationStates, raw.integrationStates);
+    if (sessionId === skipped.sessionId) {
+      assert.equal(raw.integrationStates?.submission.status, "AVAILABLE");
+      const integration = raw.maps.find((map) => map.id === created.id);
+      assert.ok(integration && Array.isArray(integration.operationLogs));
+      const history = (await research(
+        `${path}/maps/${created.id}/history?sequenceNumber=${integration.operationLogs.length}`,
+      )).data;
+      assert.equal(history.status, "REPLAYABLE");
+      assert.deepEqual(history.afterState, raw.integrationStates.submission.state);
+    }
+    for (const suffix of ["map-states.csv", "operations.csv"]) {
+      const response = await fetch(base + "/api" + path + "/" + suffix, { headers: { Authorization: "Bearer " + researcher } });
+      assert.equal(response.status, 200);
+      const rows = parse(await response.text(), { columns: true, bom: true }) as Record<string, string>[];
+      assert.ok(rows.length > 0 && rows.every(row => row.sessionId === sessionId));
+    }
+    // Both run kinds retain the same existing protocol restrictions.
+    await research(`/research/sessions/${sessionId}/events`, "GET", undefined, 404);
+    await research(path + "/survey-answers.csv", "GET", undefined, 409);
+  }
+  const listIds = async (scope = ""): Promise<string[]> =>
+    (await research("/research/stage1/sessions" + scope)).data.sessions
+      .map((entry: { id: string }) => entry.id).sort();
+  const included = await listIds();
   assert.ok(included.includes(ordinary.sessionId));
   assert.ok([skipped, started, racing, legacy].every(({sessionId}) => !included.includes(sessionId)));
+  assert.deepEqual(await listIds(`?runId=${skipRun}`), rehearsalIds);
+  assert.deepEqual(await listIds(`?runId=${normalRun}`), [ordinary.sessionId]);
+  assert.deepEqual(await listIds(`?runId=${normalRun}&runId=${skipRun}`), selectedIds);
   const headers = { Authorization: "Bearer " + researcher };
   const csv = await fetch(base + `/api${root}/${skipRun}/research.csv`, { headers });
   assert.equal(csv.status, 200);
-  const csvText = await csv.text();
-  assert.ok(!csvText.includes(started.sessionId));
-  assert.ok(!csvText.includes(skipped.sessionId) && !csvText.includes(created.id));
+  const csvRows = parse(await csv.text(), { columns: true, bom: true }) as Record<string, string>[];
+  assert.deepEqual([...new Set(csvRows.map(row => row.sessionId))].sort(), rehearsalIds);
+  const skippedKb = csvRows.find(row => row.mapId === draftId && row.point === "SAVED_AT_READ");
+  assert.equal(skippedKb?.mapStatus, "DRAFT");
+  assert.equal(skippedKb?.reason, "KB_SKIPPED");
+  assert.equal(skippedKb?.mapSubmittedAt, "");
+  assert.equal(csvRows.find(row => row.mapId === submittedKbMap)?.mapStatus, "SUBMITTED");
+  const submission = csvRows.find(row => row.mapId === created.id && row.point === "ACCEPTED_SUBMISSION");
+  assert.equal(submission?.status, "AVAILABLE");
+  assert.deepEqual(JSON.parse(submission.state!), sessions.find(entry =>
+    entry.session.id === skipped.sessionId)?.integrationStates?.submission.state);
   const xlsx = await fetch(base + `/api${root}/${skipRun}/research.xlsx`, { headers });
   assert.equal(xlsx.status, 200);
-  await assertPracticeLabelsAbsentFromWorkbook(Buffer.from(await xlsx.arrayBuffer()),
-    [skipped.sessionId, started.sessionId, racing.sessionId, target.sb, created.id, draftId, "TEST ONLY after skip"]);
+  const workbook = Buffer.from(await xlsx.arrayBuffer());
+  await assertWorkbookApiConsistency(workbook, skipRun, sessions);
+  await assertPracticeLabelsAbsentFromWorkbook(workbook, [ordinary.sessionId, legacy.sessionId, skipped.issuedCode]);
   await checkRehearsalOperationWorkbook({
     pool, base, researcher, runId: skipRun, learner: skipped.issuedCode,
     submittedSessionId: started.sessionId, skippedSessionId: skipped.sessionId,
     submittedMapId: submittedKbMap,
   });
-  const sessionIds = [ordinary.sessionId, skipped.sessionId, started.sessionId, racing.sessionId, legacy.sessionId];
+  const sessionIds = [...selectedIds, legacy.sessionId];
+  const eventSessions = (rows: { session_id: string }[]) =>
+    [...new Set(rows.map(event => event.session_id))].sort();
   const filters = parseFilters({ sessionIds });
   assert.ok(filters);
   const exportedEvents = await pool.query(extractionQuery(filters));
-  assert.ok(exportedEvents.rows.length > 0);
-  assert.ok(exportedEvents.rows.every((event) => event.session_id === ordinary.sessionId));
-  const job = (await research("/research/event-exports", "POST", { filters: { sessionIds } }, 201)).data;
-  const eventPath = `/research/event-exports/${job.exportId}`;
-  try {
-    const { events, event_count } = (await research(eventPath + "/events.json")).data;
-    assert.equal(event_count, exportedEvents.rows.length);
-    assert.ok(events.every((event: { session_id: string }) => event.session_id === ordinary.sessionId));
-    const zip = await fetch(base + "/api" + eventPath + "/bundle.zip", { headers });
-    assert.equal(zip.status, 200);
-    const archive = await unzip(Buffer.from(await zip.arrayBuffer()));
-    const eventCsv = archive.get("events.csv");
-    assert.ok(eventCsv);
-    assert.ok(eventCsv.includes(ordinary.sessionId));
-    assert.ok([skipped, started, racing, legacy].every(({ sessionId }) => !eventCsv.includes(sessionId)));
-  } finally {
-    await research(eventPath, "DELETE", undefined, 200);
+  assert.deepEqual(eventSessions(exportedEvents.rows), selectedIds);
+  assert.equal(parseFilters({ runIds: [] }), null);
+  assert.equal(parseFilters({ runIds: [skipRun, "not-a-run"] }), null);
+  const defaults = parseFilters({});
+  assert.ok(defaults);
+  const unscoped = extractionQuery(defaults);
+  const defaultIds = await pool.query(
+    `SELECT DISTINCT session_id FROM (${unscoped.text}) e WHERE session_id = ANY($1::uuid[])`,
+    [sessionIds],
+  );
+  assert.deepEqual(eventSessions(defaultIds.rows), [ordinary.sessionId]);
+  for (const query of ["runId=invalid", "runId=", `runIds=${skipRun}`, `runId[]=${skipRun}`]) {
+    await research("/research/stage1/sessions?" + query, "GET", undefined, 400);
   }
+  for (const [selection, expected] of [
+    [{ sessionIds }, selectedIds],
+    [{ runIds: [skipRun] }, rehearsalIds],
+    [{ runIds: [normalRun, skipRun] }, selectedIds],
+    [{ runIds: [normalRun], sessionIds }, [ordinary.sessionId]],
+  ] as const) {
+    const job = (await research("/research/event-exports", "POST", { filters: selection }, 201)).data;
+    const eventPath = `/research/event-exports/${job.exportId}`;
+    try {
+      const { events, event_count } = (await research(eventPath + "/events.json")).data;
+      assert.equal(event_count, exportedEvents.rows.filter(row =>
+        (expected as readonly string[]).includes(row.session_id)).length);
+      assert.deepEqual(eventSessions(events), expected);
+      const zip = await fetch(base + "/api" + eventPath + "/bundle.zip", { headers });
+      assert.equal(zip.status, 200);
+      const archive = await unzip(Buffer.from(await zip.arrayBuffer()));
+      const eventCsv = archive.get("events.csv");
+      assert.ok(eventCsv);
+      const records = parse(eventCsv, { columns: true, bom: true }) as { session_id: string }[];
+      assert.equal(records.length, event_count);
+      assert.deepEqual(eventSessions(records), expected);
+    } finally {
+      await research(eventPath, "DELETE", undefined, 200);
+    }
+  }
+  for (const [runId, participant] of [[normalRun, ordinary], [skipRun, started]] as const) {
+    const reissue = `${root}/${runId}/participants/${participant.sessionId}/code/reissue`;
+    const exportPath = `/research/sessions/${participant.sessionId}/export`;
+    const before = (await research(exportPath)).data as SessionRawExport;
+    const reissues = await Promise.all([randomUUID(), randomUUID()].map((key) =>
+      call(reissue, "POST", { expectedCredentialGeneration: 2 }, [200, 409], key, researcher),
+    ));
+    assert.deepEqual(reissues.map(({ response }) => response.status).sort(), [200, 409]);
+    const rotated = reissues.find(({ response }) => response.ok)!.data;
+    assert.equal(rotated.sessionId, participant.sessionId);
+    assert.equal(rotated.credentialGeneration, 3);
+    assert.equal(reissues.find(({ response }) => !response.ok)!.data.issuedCode, undefined);
+    await call("/me", "GET", undefined, 401, randomUUID(), participant.issuedCode);
+    await claim(rotated.issuedCode);
+    await call(`/sessions/${participant.sessionId}/completed-maps/INTEGRATION`);
+    const after = (await research(exportPath)).data as SessionRawExport;
+    assert.deepEqual(after.session, before.session);
+    assert.deepEqual(after.stages, before.stages);
+    assert.deepEqual(after.maps, before.maps);
+    assert.deepEqual(after.integrationStates, before.integrationStates);
+    assert.ok(!JSON.stringify(after).includes(rotated.issuedCode));
+    await research(`${root}/${runId}/end`, "POST", { confirmed: true });
+    assert.equal((await research(`${root}/${runId}`)).data.state, "ENDED");
+    await research(reissue, "POST", { expectedCredentialGeneration: 3 }, 404);
+    assert.deepEqual((await research(exportPath)).data.integrationStates, after.integrationStates);
+  }
+  await writeFile(verificationReportPath("invariants").replace(/invariants\.json$/, "three-route-submission.json"),
+    JSON.stringify({ syntheticOnly: true, routes: submissionEvidence }, null, 2) + "\n");
   const record = (await pool.query(
     "SELECT stage_id, skipped_at, actor_type FROM experiment_rehearsal_kb_skips WHERE stage_id=$1", [target.kb],
   )).rows[0];
@@ -689,6 +1219,11 @@ learnerVerification: try {
     break learnerVerification;
   }
 
+  if (enabledVerification) {
+    await verifyStageCompletionClock(mat.id, goal.kitDefinitionId);
+    if (process.env.VERIFY_STAGE_COMPLETION_CLOCK_ONLY === "1" && !process.env.GITHUB_ACTIONS)
+      break learnerVerification;
+  }
   if (enabledVerification)
     await checkExperimentWithdrawalRaces({
       pool, base, token: researcher, materialVersionId: mat.id,
@@ -1005,7 +1540,7 @@ learnerVerification: try {
       const reissuePath = `${root}/${run.id}/participants/${sessionId}/code/reissue`;
       const request = { expectedCredentialGeneration: 1 };
       const replayKey = randomUUID();
-      // Register a receipt with the shape saved by the pre-policy server.
+      // A historical success can be replayed, but its secret must not be redisplayed.
       await pool.query(
         `INSERT INTO experiment_access_operations(request_key,action,run_id,session_id,request_hash,result)
          SELECT $1,'REISSUE',$2,$3,$4,jsonb_build_object(
@@ -1030,29 +1565,46 @@ learnerVerification: try {
         [sessionId, tokenHash(token)],
       )).rows[0];
       const beforeReissue = await snapshot();
+      const savedMap = (await call(`/maps/${sb.id}`)).data;
       assert.ok(beforeReissue.same_code && beforeReissue.candidates.includes(pending.clientId));
-      for (const requestKey of [randomUUID(), replayKey]) {
-        const denied = (await research(reissuePath, "POST", request, 404, requestKey)).data;
-        assert.equal(denied.error, "not_found");
-        assert.equal(Object.hasOwn(denied, "codeDelivery"), false);
-        assert.equal(Object.hasOwn(denied, "issuedCode"), false);
-        assert.deepEqual(await snapshot(), beforeReissue);
-      }
-      assert.equal((await pool.query(
-        `SELECT count(*)::int n FROM experiment_access_audit
-         WHERE session_id=$1 AND action='REISSUE' AND outcome='REJECTED'
-           AND reason_code='not_found' AND http_status=404`, [sessionId],
-      )).rows[0].n, 2);
-      assert.equal((await call("/me")).data.sessionId, sessionId);
+      const historical = (await research(reissuePath, "POST", request, 200, replayKey)).data;
+      assert.equal(historical.issuedCode, null);
+      assert.equal(historical.codeDelivery, "NOT_REPLAYED");
+      assert.deepEqual(await snapshot(), beforeReissue);
+      const rotateKey = randomUUID();
+      const rotated = (await research(reissuePath, "POST", request, 200, rotateKey)).data;
+      assert.equal(rotated.sessionId, sessionId);
+      assert.equal(rotated.credentialGeneration, 2);
+      assert.equal(rotated.deviceGeneration, beforeReissue.device_generation + 1);
+      assert.equal(rotated.activeClientId, null);
+      assert.ok(rotated.issuedCode && rotated.issuedCode !== token);
+      const afterReissue = await snapshot();
+      assert.equal(afterReissue.same_code, false);
+      assert.equal(afterReissue.retired, beforeReissue.retired + 1);
+      assert.equal(afterReissue.receipts, beforeReissue.receipts + 1);
+      assert.equal(afterReissue.successes, beforeReissue.successes + 1);
+      const duplicate = (await research(reissuePath, "POST", request, 200, rotateKey)).data;
+      assert.equal(duplicate.issuedCode, null);
+      assert.equal(duplicate.codeDelivery, "NOT_REPLAYED");
+      await research(reissuePath, "POST", request, 409);
+      assert.deepEqual(await snapshot(), afterReissue);
+      await call("/me", "GET", undefined, 401);
+      await call(`/maps/${sb.id}`, "GET", undefined, 409, randomUUID(), rotated.issuedCode);
+      token = rotated.issuedCode;
       const resumedClient = await claim(token);
-      assert.equal(resumedClient.clientId, beforeReissue.active_client_id);
-      assert.equal(resumedClient.deviceGeneration, beforeReissue.device_generation);
+      assert.notEqual(resumedClient.clientId, beforeReissue.active_client_id);
+      assert.equal(resumedClient.deviceGeneration, rotated.deviceGeneration);
+      assert.equal((await call("/me")).data.sessionId, sessionId);
       assert.equal((await call(`/sessions/${sessionId}/flow`)).data.currentStage.id, st("PRIOR_MAP"));
-      await call(`/concepts/${a.id}/label`, "PATCH", { label: "TEST ONLY saved after denial" });
+      const resumedMap = (await call(`/maps/${sb.id}`)).data;
+      assert.equal(resumedMap.id, savedMap.id);
+      assert.deepEqual(resumedMap.concepts, savedMap.concepts);
+      assert.deepEqual(resumedMap.links, savedMap.links);
+      await call(`/concepts/${a.id}/label`, "PATCH", { label: "TEST ONLY saved after reissue" });
       assert.ok((await call(`/maps/${sb.id}`)).data.concepts.some(
-        (concept: { id: string; label: string }) => concept.id === a.id && concept.label === "TEST ONLY saved after denial",
+        (concept: { id: string; label: string }) => concept.id === a.id && concept.label === "TEST ONLY saved after reissue",
       ));
-      console.log("Normal run reissue: new and historical requests rejected, credentials and screen preserved, resume/save PASS");
+      console.log("Normal run reissue: single rotation, replay without code, old credentials refused, resume/save PASS");
     }
 
     await call(`/maps/${sb.id}/submit`, "POST", {});
@@ -1397,69 +1949,73 @@ learnerVerification: try {
       link.targetConceptId === nodes.get(part.target)));
     await call(`/maps/${kb.id}`, "GET", undefined, 404);
     await call(`/maps/${int.id}/kit-feedback`, "GET", undefined, 404);
-    const ids = m.concepts
-      .filter(
-        (c: { mergedIntoConceptId: string | null }) => !c.mergedIntoConceptId,
-      )
-      .map((c: { id: string }) => c.id);
-    const conceptIds = ids.slice(0, 2);
-    const bridge = (await call(`/maps/${int.id}/links`, "POST", {
-      sourceConceptId: conceptIds[0], targetConceptId: conceptIds[1], label: "TEST ONLY bridge",
-    }, 201)).data;
-    const beforeMerge = (await call(`/maps/${int.id}`)).data;
-    await call(`/maps/${int.id}/concepts/merge`, "POST", { conceptIds, label: "blocked" }, 422);
-    const afterMerge = (await call(`/maps/${int.id}`)).data;
-    assert.deepEqual(afterMerge.concepts, beforeMerge.concepts);
-    assert.deepEqual(afterMerge.links, beforeMerge.links);
-    await undo(int.id);
-    assert.ok(!(await call(`/maps/${int.id}`)).data.links.some((link: { id: string }) => link.id === bridge.id));
-    const merged = (
-      await call(
-        `/maps/${int.id}/concepts/merge`,
-        "POST",
-        { conceptIds: ids.slice(0, 2), label: "TEST ONLY merge" },
-        201,
-      )
-    ).data;
-    const outerSource = (
-      await call(
-        `/maps/${int.id}/concepts`,
-        "POST",
-        { label: "TEST ONLY outer source", positionX: 700, positionY: 300 },
-        201,
-      )
-    ).data;
-    const outer = (
-      await call(
-        `/maps/${int.id}/concepts/merge`,
-        "POST",
-        {
-          conceptIds: [merged.concept.id, outerSource.id],
-          label: "TEST ONLY outer merge",
-        },
-        201,
-      )
-    ).data;
-    await call(`/concepts/${outer.concept.id}`, "DELETE", {});
-    const oneLevel = (await call(`/maps/${int.id}`)).data;
-    assert.ok(
-      oneLevel.concepts.some(
-        (c: { id: string; isMergeResult: boolean }) =>
-          c.id === merged.concept.id && c.isMergeResult,
-      ),
-    );
-    assert.ok(
-      ids
-        .slice(0, 2)
-        .every(
-          (id: string) =>
-            !oneLevel.concepts.some((c: { id: string }) => c.id === id),
+    // The old timed fixture has an eight-second window. Exercise the full graph
+    // history in the manual fixtures, then let the separate timed draft expire.
+    if (manual) {
+      const ids = m.concepts
+        .filter(
+          (c: { mergedIntoConceptId: string | null }) => !c.mergedIntoConceptId,
+        )
+        .map((c: { id: string }) => c.id);
+      const conceptIds = ids.slice(0, 2);
+      const bridge = (await call(`/maps/${int.id}/links`, "POST", {
+        sourceConceptId: conceptIds[0], targetConceptId: conceptIds[1], label: "TEST ONLY bridge",
+      }, 201)).data;
+      const beforeMerge = (await call(`/maps/${int.id}`)).data;
+      await call(`/maps/${int.id}/concepts/merge`, "POST", { conceptIds, label: "blocked" }, 422);
+      const afterMerge = (await call(`/maps/${int.id}`)).data;
+      assert.deepEqual(afterMerge.concepts, beforeMerge.concepts);
+      assert.deepEqual(afterMerge.links, beforeMerge.links);
+      await undo(int.id);
+      assert.ok(!(await call(`/maps/${int.id}`)).data.links.some((link: { id: string }) => link.id === bridge.id));
+      const merged = (
+        await call(
+          `/maps/${int.id}/concepts/merge`,
+          "POST",
+          { conceptIds: ids.slice(0, 2), label: "TEST ONLY merge" },
+          201,
+        )
+      ).data;
+      const outerSource = (
+        await call(
+          `/maps/${int.id}/concepts`,
+          "POST",
+          { label: "TEST ONLY outer source", positionX: 700, positionY: 300 },
+          201,
+        )
+      ).data;
+      const outer = (
+        await call(
+          `/maps/${int.id}/concepts/merge`,
+          "POST",
+          {
+            conceptIds: [merged.concept.id, outerSource.id],
+            label: "TEST ONLY outer merge",
+          },
+          201,
+        )
+      ).data;
+      await call(`/concepts/${outer.concept.id}`, "DELETE", {});
+      const oneLevel = (await call(`/maps/${int.id}`)).data;
+      assert.ok(
+        oneLevel.concepts.some(
+          (c: { id: string; isMergeResult: boolean }) =>
+            c.id === merged.concept.id && c.isMergeResult,
         ),
-      "inner merge stays hidden",
-    );
-    await call(`/concepts/${merged.concept.id}`, "DELETE", {});
-    await undo(int.id);
-    await undo(int.id, "REDO");
+      );
+      assert.ok(
+        ids
+          .slice(0, 2)
+          .every(
+            (id: string) =>
+              !oneLevel.concepts.some((c: { id: string }) => c.id === id),
+          ),
+        "inner merge stays hidden",
+      );
+      await call(`/concepts/${merged.concept.id}`, "DELETE", {});
+      await undo(int.id);
+      await undo(int.id, "REDO");
+    }
     if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1" && manual) {
       const editing=(await research(`/research/stage1/sessions/${sessionId}/analysis`)).data;
       assert.equal(editing.integrationStates.start.status,"AVAILABLE");

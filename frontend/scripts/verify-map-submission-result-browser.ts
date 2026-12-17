@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { chromium, type Locator, type Page, type Route } from "playwright";
+import { chromium, type Dialog, type Locator, type Page, type Route } from "playwright";
 import { createServer } from "vite";
 
 const output = process.env.SUBMISSION_VERIFICATION_OUTPUT;
@@ -1683,7 +1683,7 @@ try {
           const node = page.locator(`[data-concept-id="${conceptId}"]`);
           const preview = page.locator(".kit-feedback-check-button").first();
           const guidance = page.locator("#kb-submission-guidance");
-          const skipInput = page.getByLabel("リハーサル操作コード");
+          const skipInput = page.getByLabel("操作コード", { exact: true });
           const undo = page.getByRole("button", {
             name: "元に戻す",
             exact: true,
@@ -1800,6 +1800,16 @@ try {
                 await page.keyboard.press("Enter");
                 const field = page.getByLabel("概念名", { exact: true });
                 await field.fill(newLabel);
+                if (holdLabelHistory) {
+                  await page.keyboard.press("Alt+Shift+k");
+                  const command = page.getByLabel("操作コード", { exact: true });
+                  await command.fill("switch-code");
+                  await command.press("Enter");
+                  await page.locator(".learner-commands [role=alert]").filter({hasText: "編集中"}).waitFor();
+                  await command.press("Escape");
+                  assert.equal(await field.inputValue(), newLabel);
+                  assert.ok(await field.evaluate(el => document.activeElement === el));
+                }
                 const updated = page.waitForResponse((r) =>
                   r.url().endsWith(labelPath),
                 );
@@ -2477,10 +2487,9 @@ try {
                 assert.equal(await palette.count(), 2);
                 await tryLockedPaletteDrag(page, palette.first());
                 await page.keyboard.press("Alt+Shift+k");
-                assert.ok(
-                  (await skipInput.isHidden()) ||
-                    (await skipInput.isDisabled()),
-                );
+                await skipInput.fill("skip-kb");
+                assert.ok(await skipConfirm.isDisabled());
+                await skipInput.press("Escape");
               }
               await tryDisabledControl(page, submit);
               for (const control of [undo, redo])
@@ -2797,6 +2806,32 @@ try {
                 await currentDenial(401);
               } else {
                 assert.ok(skip);
+                if (scenario === "skip-success") {
+                  assert.equal(await page.getByRole("button", {name: "アクセスコードを切り替える"}).count(), 0);
+                  await page.keyboard.press("Alt+Shift+k");
+                  await skipInput.fill("switch-code");
+                  let compositionDialogs = 0;
+                  const duringComposition = (dialog: Dialog) => {
+                    compositionDialogs++;
+                    void dialog.dismiss();
+                  };
+                  page.on("dialog", duringComposition);
+                  try {
+                    await skipInput.dispatchEvent("compositionstart");
+                    await skipInput.press("Enter");
+                    await skipInput.press("Escape");
+                    assert.equal(compositionDialogs, 0);
+                    assert.equal(await skipInput.inputValue(), "switch-code");
+                    await skipInput.dispatchEvent("compositionend");
+                  } finally {
+                    page.off("dialog", duringComposition);
+                  }
+                  page.once("dialog", dialog => void dialog.dismiss());
+                  await skipConfirm.click();
+                  assert.equal(await skipInput.inputValue(), "switch-code");
+                  await skipInput.press("Escape");
+                  assert.ok(await skipInput.isHidden());
+                }
                 page.on("dialog", async (d) => {
                   dialogs++;
                   await d.accept();
@@ -2919,6 +2954,16 @@ try {
                       .waitFor();
                     assert.equal(await submit.count(), 0);
                     assert.ok(skipped);
+                    await page.keyboard.press("Alt+Shift+k");
+                    const command = page.getByLabel("操作コード", {exact: true});
+                    await command.fill("skip-kb");
+                    assert.ok(await skipConfirm.isDisabled());
+                    await command.fill("switch-code");
+                    await command.press("Enter");
+                    await page.locator("#home-access-code").waitFor();
+                    assert.equal(new URL(page.url()).pathname, "/");
+                    assert.equal(await page.evaluate(() => sessionStorage.getItem("stage1-access-token")), null);
+                    checks.commandSwitch = true;
                   } else {
                     await page
                       .getByText(/スキップを確認できませんでした/)
@@ -3151,7 +3196,13 @@ try {
             if (finalRequest) await finalRequest;
             await feedback.filter({ hasText: "提出中" }).waitFor();
             await page.keyboard.press("Alt+Shift+k");
-            assert.equal(await skipInput.count(), 0);
+            const command = page.getByLabel("操作コード", { exact: true });
+            await command.fill("skip-kb");
+            assert.ok(await skipConfirm.isDisabled());
+            await command.fill("switch-code");
+            await command.press("Enter");
+            await page.locator(".learner-commands [role=alert]").filter({hasText: "処理中"}).waitFor();
+            await command.press("Escape");
             assert.ok(await preview.isDisabled());
             assert.equal(skipAttempts, 0);
             if (finalRequest) release.resolve();
@@ -3650,7 +3701,12 @@ try {
             if (type === "KB") {
               await tryDisabledControl(page, preview);
               await page.keyboard.press("Alt+Shift+k");
-              assert.equal(await skipInput.count(), 0);
+              await skipInput.fill("skip-kb");
+              assert.ok(await skipConfirm.isDisabled());
+              await skipInput.fill("switch-code");
+              await skipInput.press("Enter");
+              await page.locator(".learner-commands [role=alert]").waitFor();
+              await skipInput.press("Escape");
               assert.equal(skipAttempts, 0);
               assert.equal(feedbackAttempts, 1);
             }

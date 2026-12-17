@@ -17,7 +17,7 @@ const observations: unknown[] = [];
 try {
   await mkdir(output, { recursive: true });
   await vite.listen();
-  browser = await chromium.launch({ channel: "msedge", headless: true });
+  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? "msedge", headless: true });
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });

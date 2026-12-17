@@ -47,7 +47,10 @@ try {
     return r.json();
   }
   let learnerHeaders: Record<string, string> = {};
+  const referenceRequests = new Set<string>();
   page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.endsWith("-reference")) referenceRequests.add(path);
     if (
       r.method() === "GET" &&
       new URL(r.url()).pathname === `/api/maps/${mapId}`
@@ -438,7 +441,12 @@ try {
   const fullMap = await page.request.get(base + `/api/maps/${mapId}`, { headers: learnerHeaders });
   const originalMap = await fullMap.json();
   if (originalMap.type === "INTEGRATION") {
-    await editor.locator(".integration-reference-maps .concept-canvas.is-read-only").first().waitFor();
+    const kbReference = editor.getByRole("region", {
+      name: "本人が提出したKit-Buildマップ",
+      exact: true,
+    });
+    await kbReference.locator(".concept-canvas.is-read-only").waitFor();
+    assert.deepEqual([...referenceRequests], [`/api/sessions/${sid}/integration-kb-reference`]);
     await editorCanvas.waitFor();
   }
   if (originalMap.type === "PRIOR" || originalMap.type === "INTEGRATION") {

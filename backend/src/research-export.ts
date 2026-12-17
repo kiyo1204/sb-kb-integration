@@ -1,3 +1,4 @@
+import { researchSessionEligible } from "./research-session-scope.js";
 import { integrationResearchStates } from "./experiment-research-states.js";
 import { surveySnapshot } from "./surveys.js";
 import {redactResearchOutput} from "./research-output-safety.js";
@@ -140,6 +141,7 @@ function assertSameSet(values: string[], expected: readonly string[]) {
 export async function buildSessionRawExport(
   client: PoolClient,
   sessionId: string,
+  expectedRunId?: string,
 ): Promise<SessionRawExportResult> {
   const sessionResult = await client.query<SessionRow>(
     `SELECT id, status, created_at AS "createdAt",
@@ -150,16 +152,25 @@ export async function buildSessionRawExport(
             research_kit_definition_id AS "researchKitDefinitionId",
             study_group AS "studyGroup", group_activity_seconds AS "groupActivitySeconds"
      FROM sessions WHERE id = $1::uuid
-       AND NOT research_session_excluded(sessions.id)`,
-    [sessionId],
+       AND ($2::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM experiment_run_sessions member
+         WHERE member.session_id = sessions.id AND member.run_id = $2::uuid
+       ))
+       AND ${researchSessionEligible("sessions.id", true)}`,
+    [sessionId, expectedRunId ?? null],
   );
   const session = sessionResult.rows[0];
   if (!session) return { kind: "not_found" };
   if (!["STAGE1_4", "STAGE1_6", "STAGE1_5", "SBKB_INTEGRATION_V1"].includes(session.protocolKey)) return { kind: "not_found" };
   const isExperiment = session.protocolKey === "SBKB_INTEGRATION_V1";
-  const experiment = isExperiment ? (await client.query(`SELECT r.id AS "runId",r.state AS "runState",r.created_at AS "runCreatedAt",r.material_version_id AS "materialVersionId",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",x.integration_deadline_mode AS "integrationDeadlineMode",x.catalog_version_id AS "catalogVersionId",cv.version_number AS "materialVersion",r.planned_participants AS "plannedParticipants",p.registered_at AS "registeredAt"
+  const experiment = isExperiment ? (await client.query(`SELECT r.id AS "runId",r.state AS "runState",r.created_at AS "runCreatedAt",r.material_version_id AS "materialVersionId",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",x.integration_deadline_mode AS "integrationDeadlineMode",x.catalog_version_id AS "catalogVersionId",cv.version_number AS "materialVersion",r.planned_participants AS "plannedParticipants",p.registered_at AS "registeredAt",
+           x.run_kind AS "runKind", skip.stage_id IS NOT NULL AS "kbSkipped",
+           skip.draft_map_id AS "skippedKbDraftId"
     FROM experiment_run_sessions p JOIN experiment_runs r ON r.id=p.run_id JOIN experiment_material_versions v ON v.id=r.material_version_id JOIN experiment_run_catalog x ON x.run_id=r.id JOIN material_catalog_versions cv ON cv.id=x.catalog_version_id AND cv.foundation_version_id=v.id
-    JOIN sessions s ON s.id=p.session_id WHERE p.session_id=$1 AND s.research_kit_definition_id=v.kit_id AND s.lesson_video_url=v.video_ref AND s.group_activity_seconds IS NOT DISTINCT FROM v.integration_seconds AND (v.integration_seconds IS NOT NULL OR (s.protocol_key='SBKB_INTEGRATION_V1' AND x.integration_deadline_mode='manual_only')) AND s.study_group IS NULL`, [sessionId])).rows[0] : undefined;
+    JOIN sessions s ON s.id=p.session_id
+    LEFT JOIN session_stages kb ON kb.session_id = p.session_id AND kb.stage_type='KB_MAP'
+    LEFT JOIN experiment_rehearsal_kb_skips skip ON skip.stage_id = kb.id
+    WHERE p.session_id=$1 AND s.research_kit_definition_id=v.kit_id AND s.lesson_video_url=v.video_ref AND s.group_activity_seconds IS NOT DISTINCT FROM v.integration_seconds AND (v.integration_seconds IS NOT NULL OR (s.protocol_key='SBKB_INTEGRATION_V1' AND x.integration_deadline_mode='manual_only')) AND s.study_group IS NULL`, [sessionId])).rows[0] : undefined;
   if (isExperiment && !experiment) return {kind:"inconsistent",detail:"Experiment membership or pinned material is inconsistent."};
   if (!isExperiment && session.status !== "COMPLETED") {
     return { kind: "not_completed", status: session.status };
@@ -231,6 +242,15 @@ export async function buildSessionRawExport(
           kind: "inconsistent",
           detail: `Non-map stage ${stage.id} unexpectedly has a Map.`,
         };
+      }
+      continue;
+    }
+    // A skipped KB stage is complete, but its retained draft is not a submission.
+    if (stage.stageType === "KB_MAP" && experiment?.kbSkipped) {
+      if (experiment.runKind !== "rehearsal" || stage.status !== "COMPLETED" ||
+          !map || map.id !== experiment.skippedKbDraftId || map.type !== "KB" ||
+          map.status !== "DRAFT" || map.submittedAt || map.autoSubmittedAt) {
+        return { kind: "inconsistent", detail: "Rehearsal skip and retained KB draft disagree." };
       }
       continue;
     }

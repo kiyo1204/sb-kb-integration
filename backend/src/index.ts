@@ -1,3 +1,4 @@
+import { researchSessionEligible } from "./research-session-scope.js";
 import {withExperimentMapRead} from "./experiment-map-read.js";
 import { registerCompletedSessionMapRoutes } from "./completed-session-maps.js";
 import {registerExperimentEndRoutes} from "./experiment-end.js";
@@ -225,6 +226,7 @@ class ConceptMergeConflictError extends Error {
 }
 
 class HistoryTransitionError extends Error {}
+class CompletionClockRegression extends Error {}
 
 function ensureMapIsEditable(map: LockedMapState) {
   if (map.mapType === "PRIOR" && map.mapStatus === "SUBMITTED") {
@@ -1626,7 +1628,7 @@ app.use(
         typeof sessionId !== "string" || !uuidPattern.test(sessionId)) return next();
     try {
       const { rows } = await pool.query<{ excluded: boolean }>(
-        "SELECT research_session_excluded($1) AS excluded", [sessionId],
+        `SELECT NOT ${researchSessionEligible("$1::uuid", true)} AS excluded`, [sessionId],
       );
       if (rows[0]?.excluded) return response.status(404).json({ error: "not_found" });
       return next();
@@ -2773,6 +2775,7 @@ app.post("/api/session-stages/:stageId/complete", async (request, response) => {
         return { kind: "conflict" as const, stageStatus: stage.status };
       }
 
+      // Completion time is sampled after the transition locks and checks.
       const updated = await client.query<{
         id: string;
         sessionId: string;
@@ -2782,22 +2785,52 @@ app.post("/api/session-stages/:stageId/complete", async (request, response) => {
         completedAt: Date;
       }>(
         `
+            WITH completion_clock AS (SELECT clock_timestamp() AS sampled_at)
             UPDATE session_stages
-            SET status = 'COMPLETED', completed_at = now()
+            SET status = 'COMPLETED', completed_at = completion_clock.sampled_at
+            FROM completion_clock
             WHERE id = $1::uuid AND status = 'IN_PROGRESS'
+              AND completion_clock.sampled_at >= started_at
             RETURNING id, session_id AS "sessionId", stage_type AS "stageType",
               status, started_at AS "startedAt", completed_at AS "completedAt"
           `,
         [stageId],
       );
       const result = updated.rows[0];
-      if (!result) throw new Error("SessionStage complete returned no row");
+      if (!result) throw new CompletionClockRegression();
       const log = await insertResearchEventBestEffort(client, result.sessionId, principalOf(response).role === "learner" ? "LEARNER" : "RESEARCHER", {
         eventType: "STAGE_COMPLETE", targetType: "STAGE", stageId, outcome: "SUCCESS", clientTimeQuality: "NOT_APPLICABLE",
       });
-      if(conditions?.protocol === "SBKB_INTEGRATION_V1" && stage.stageType === "INTEGRATION_MAP"){
-        await client.query("UPDATE sessions SET status='COMPLETED',completed_at=clock_timestamp() WHERE id=$1 AND status='IN_PROGRESS'",[stage.sessionId]);
-        await insertResearchEventBestEffort(client,stage.sessionId,"LEARNER",{eventType:"SESSION_COMPLETE",targetType:"SESSION",outcome:"SUCCESS",clientTimeQuality:"NOT_APPLICABLE"});
+      let sessionEventId: string | null = null;
+      if (conditions?.protocol === "SBKB_INTEGRATION_V1" && stage.stageType === "INTEGRATION_MAP") {
+        const completedSession = await client.query(
+          `WITH completion_clock AS (SELECT clock_timestamp() AS sampled_at)
+           UPDATE sessions
+           SET status = 'COMPLETED', completed_at = completion_clock.sampled_at
+           FROM completion_clock, session_stages
+           WHERE sessions.id = $1 AND sessions.status = 'IN_PROGRESS'
+             AND session_stages.id = $2 AND session_stages.session_id = sessions.id
+             AND completion_clock.sampled_at >= sessions.started_at
+             AND completion_clock.sampled_at >= session_stages.completed_at`,
+          [stage.sessionId, stageId],
+        );
+        if (!completedSession.rowCount) throw new CompletionClockRegression();
+        const sessionLog = await insertResearchEventBestEffort(client, stage.sessionId, "LEARNER", {
+          eventType: "SESSION_COMPLETE", targetType: "SESSION", outcome: "SUCCESS", clientTimeQuality: "NOT_APPLICABLE",
+        });
+        if (sessionLog.logSaved) sessionEventId = sessionLog.eventId;
+      }
+      const stageEventId = log.logSaved ? log.eventId : null;
+      if (stageEventId || sessionEventId) {
+        const regressed = await client.query(
+          `SELECT 1 FROM research_events AS event
+           JOIN sessions ON sessions.id = event.session_id
+           JOIN session_stages ON session_stages.session_id = sessions.id AND session_stages.id = $1
+           WHERE (event.event_id = $2 AND event.server_timestamp < session_stages.completed_at)
+              OR (event.event_id = $3 AND event.server_timestamp < sessions.completed_at)`,
+          [stageId, stageEventId, sessionEventId],
+        );
+        if (regressed.rowCount) throw new CompletionClockRegression();
       }
       return { kind: "completed" as const, stage: result, logSaved: log.logSaved };
     });
@@ -2828,6 +2861,14 @@ app.post("/api/session-stages/:stageId/complete", async (request, response) => {
     });
   } catch (error) {
     if(error instanceof ParticipantAccessError)return response.status(error.status).json({error:error.code});
+    if (error instanceof CompletionClockRegression) {
+      console.warn("session_stage_completion_clock_regressed");
+      return response.status(409).json({
+        error: "session_stage_cannot_complete",
+        message: "サーバーの時刻が一時的に不整合のため、完了を記録できませんでした。現在の進捗は保存されています。研究者に知らせ、復旧後にもう一度完了操作を行ってください。",
+        status: "IN_PROGRESS",
+      });
+    }
     console.error("Failed to complete SessionStage", safeServerErrorCode(error));
     return response.status(500).json({
       error: "session_stage_complete_failed",
@@ -3120,7 +3161,7 @@ app.post("/api/maps/:mapId/submit", async (request, response) => {
       const result = await client.query<SubmittedMapRow>(
         `
           UPDATE maps
-          SET status = 'SUBMITTED', submitted_at = now()
+          SET status = 'SUBMITTED', submitted_at = clock_timestamp()
           WHERE id = $1::uuid AND type = $2 AND status = 'DRAFT'
           RETURNING
             id,
@@ -3150,11 +3191,11 @@ app.post("/api/maps/:mapId/submit", async (request, response) => {
         const completedStage = await client.query(
           `
             UPDATE session_stages
-            SET status = 'COMPLETED', completed_at = now()
+            SET status = 'COMPLETED', completed_at = (SELECT submitted_at FROM maps WHERE id = $2::uuid)
             WHERE id = $1::uuid AND status = 'IN_PROGRESS'
             RETURNING id
           `,
-          [map.sessionStageId],
+          [map.sessionStageId, mapId],
         );
         if (completedStage.rowCount !== 1 || !transitionOwner) {
           throw new Error("SessionStage completion returned no row");
@@ -3179,14 +3220,14 @@ app.post("/api/maps/:mapId/submit", async (request, response) => {
           const owner = protocol.rows[0];
           if (owner?.protocolKey === STAGE1_PROTOCOL_KEY) {
             const completed = await client.query(
-              `UPDATE sessions SET status = 'COMPLETED', completed_at = now()
+              `UPDATE sessions SET status = 'COMPLETED', completed_at = (SELECT submitted_at FROM maps WHERE id = $2::uuid)
                WHERE id = $1::uuid AND status = 'IN_PROGRESS'
                  AND NOT EXISTS (
                    SELECT 1 FROM session_stages
                    WHERE session_id = $1::uuid AND status <> 'COMPLETED'
                  )
                RETURNING id`,
-              [owner.sessionId],
+              [owner.sessionId, mapId],
             );
             if (completed.rowCount !== 1) {
               throw new Error("Stage1 Session completion returned no row");

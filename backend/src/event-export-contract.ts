@@ -16,6 +16,7 @@ export const groups = ["EXPERIMENTAL", "CONTROL", "UNASSIGNED"] as const;
 export const learnerId = (sessionId: string | null) =>
   sessionId ? "L-" + sessionId : null;
 export type ExportFilters = {
+  runIds?: string[];
   sessionIds: string[];
   learnerIds: string[];
   groups: string[];
@@ -52,6 +53,7 @@ export function parseFilters(value: unknown): ExportFilters | null {
     Object.keys(v).some(
       (k) =>
         ![
+          "runIds",
           "sessionIds",
           "learnerIds",
           "groups",
@@ -72,7 +74,8 @@ export function parseFilters(value: unknown): ExportFilters | null {
       ? [...new Set(a as string[])].sort()
       : null;
   };
-  const sessionIds = list("sessionIds", isUuid),
+  const runIds = list("runIds", isUuid),
+    sessionIds = list("sessionIds", isUuid),
     learnerIds = list(
       "learnerIds",
       (s) => /^[LP]-/.test(s) && isUuid(s.slice(2)),
@@ -87,6 +90,7 @@ export function parseFilters(value: unknown): ExportFilters | null {
     to = v.to == null ? null : parseInstant(v.to);
   if (
     !outcomes ||
+    !runIds || ("runIds" in v && !runIds.length) ||
     !sessionIds ||
     !learnerIds ||
     !g ||
@@ -98,6 +102,7 @@ export function parseFilters(value: unknown): ExportFilters | null {
   )
     return null;
   return {
+    ...(runIds.length ? { runIds: [...new Set(runIds.map((x) => x.toLowerCase()))].sort() } : {}),
     sessionIds: [...new Set(sessionIds.map((x) => x.toLowerCase()))].sort(),
     learnerIds: [
       ...new Set(learnerIds.map((x) => x.slice(0,2) + x.slice(2).toLowerCase())),

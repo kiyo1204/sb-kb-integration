@@ -79,12 +79,20 @@ export async function prepareRunDeletionFixtures(
       direction: "up",
       dir: resolve("migrations"),
       migrationsTable: "pgmigrations",
+      singleTransaction: true,
       count: until,
       timestamp: true,
       log: () => undefined,
     });
 
+  // Match the CLI's transaction scope. History rows are read by run_on then id;
+  // a shared transaction start keeps a backwards wall-clock step from reordering a batch.
   const before = await migrate(1791340000000);
+  const history = await pool.query<{ name: string; sameStart: boolean }>(`
+    SELECT name, run_on = first_value(run_on) OVER (ORDER BY id) AS "sameStart"
+    FROM public.pgmigrations ORDER BY id
+  `);
+  assert.deepEqual(history.rows, before.map(({ name }) => ({ name, sameStart: true })));
   assert.equal(
     before.at(-1)?.name,
     "1791340000000_separate_integration_duration",

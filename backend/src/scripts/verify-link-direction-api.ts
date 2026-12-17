@@ -288,6 +288,13 @@ try {
     `/session-stages/${stage("INTEGRATION_MAP")}/integration-map`,
     {},
   );
+  const integration = await call(`/maps/${map.id}`, undefined, "GET");
+  if (!integration.kitDefinitionId) {
+    await call(`/maps/${map.id}/kit-definition`, { kitDefinitionId: goal.kitDefinitionId }, "PATCH");
+  }
+  const reference = await call(`/sessions/${p.sessionId}/integration-kb-reference`, undefined, "GET");
+  assert.equal(reference.mapType, "KB");
+  assert.equal(reference.mapId, kb.id);
   const { concepts: inheritedConcepts } = (await call(
     `/maps/${map.id}`,
     undefined,

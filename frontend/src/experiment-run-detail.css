@@ -1,0 +1,69 @@
+/* The document's shared 320px minimum exceeds the viewport at browser zoom.
+   Restrict the override to run detail and its deletion recovery screen. */
+body:has(#root > .experiment-run-detail, #root > .run-deletion-recovery) {
+  min-width: 0;
+}
+
+:is(.experiment-run-detail, .run-deletion-recovery) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+:is(.experiment-run-detail, .run-deletion-recovery)
+  :is(.materials-content, .material-panel, .material-summary > *, .material-table-scroll, input, select) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.experiment-run-detail .material-summary { flex-wrap: wrap; }
+.experiment-run-detail .material-summary > :first-child { flex: 1 1 20rem; }
+.experiment-run-detail .material-summary > .material-actions { flex: 0 1 auto; }
+.experiment-run-detail :is(.material-actions, .research-export-actions) > button {
+  flex: 0 1 auto;
+}
+.experiment-run-detail .run-detail-id { overflow-wrap: anywhere; }
+.experiment-run-detail .material-table-scroll:focus-visible { outline-offset: -3px; }
+.experiment-run-detail :is(.material-panel > h2, .participant-stat span) { overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  #root:has(> .experiment-run-detail, > .run-deletion-recovery)
+    > .auth-toolbar.is-researcher {
+    padding-inline: clamp(8px, 4vw, 24px);
+  }
+
+  #root:has(> .experiment-run-detail, > .run-deletion-recovery)
+    > .auth-toolbar.is-researcher button {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  :is(.experiment-run-detail, .run-deletion-recovery)
+    :is(.materials-header, .materials-content, .material-summary, .material-series, .participant-stat) {
+    padding-inline: clamp(8px, 4vw, 16px);
+  }
+
+  :is(.experiment-run-detail, .run-deletion-recovery)
+    :is(button, .home-secondary-button, .session-secondary-button, .session-primary-button) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .experiment-run-detail .participant-register > label {
+    flex: 0 1 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .experiment-run-detail .participant-register input { inline-size: 100%; }
+
+  .experiment-run-detail .participant-code-dialog {
+    max-inline-size: calc(100% - 16px);
+    max-block-size: calc(100dvh - 16px);
+    padding: clamp(8px, 4vw, 20px);
+    overflow: auto;
+  }
+}

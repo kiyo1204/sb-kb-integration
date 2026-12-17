@@ -2411,6 +2411,10 @@ span.kit-practice-feedback.is-mismatch::before {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.integration-materials-content:has(> .integration-reference-maps > p:only-child) > .integration-materials-size {
+  display: none;
+}
+
 .integration-materials .integration-reference-maps .map-study-preview .concept-canvas-viewport {
   height: var(--integration-reference-height);
   min-height: 0;
@@ -2481,5 +2485,29 @@ span.kit-practice-feedback.is-mismatch::before {
 
   .integration-materials > .integration-materials-content[data-open="false"] {
     display: none;
+  }
+}
+
+@media (width < 320px) {
+  body:has(main.map-editor-page.is-experiment.is-integration.is-learner,
+    .tutorial-practice-panel:not([hidden]) .map-editor-page.is-integration.is-learner) {
+    min-width: 0;
+  }
+
+  .is-experiment.is-integration.is-learner .map-editor-back-link {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .is-experiment.is-integration.is-learner :is(.integration-source-tabs, .map-study-controls) {
+    flex-wrap: wrap;
+  }
+
+  .is-experiment.is-integration.is-learner .integration-source-tabs button {
+    flex-basis: 8rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 }

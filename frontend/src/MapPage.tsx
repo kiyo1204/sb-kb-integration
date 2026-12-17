@@ -1,3 +1,4 @@
+import { useCommandGuard, useMapCommands } from "./learner-commands";
 import { LearnerMapActions } from "./LearnerMapControls";
 import { KitPartActions } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
@@ -769,6 +770,15 @@ export default function MapPage({
   const undoRedoRequestRef = useRef(0);
   // Flow can confirm submission, but carries no snapshot of the submitted graph.
   const graphUnverified = useRef(false);
+  useCommandGuard(() => {
+    const editor = mapEditorMutationsRef.current;
+    if (editor.operation || editor.inFlight > 0 || submitting || checkingReboundGraph)
+      return "処理中です。完了してからもう一度お試しください。";
+    if (submitFeedback?.needsVerification || submitFeedback?.submittedGraphUnverified ||
+        mapEditorSaveStatus === "unverified")
+      return "提出・保存結果を確認してから操作してください。";
+    return null;
+  });
   useLayoutEffect(() => {
     graphUnverified.current = positionSaving || undoRedoBusy || mergingConcepts ||
       mapEditorSaveStatus !== "saved" || positionFeedback?.type === "error";
@@ -4045,25 +4055,6 @@ function MapEditorShell({
   const [reconnectionDraft, setReconnectionDraft] = useState<ReconnectionDraft | null>(null);
   const isSaving =
     saveStatus === "saving" || positionSaving || drawerSaving || additionalBusy || !!reconnectionDraft?.saving;
-  const [skipEntryOpen, setSkipEntryOpen] = useState(false);
-  const [skipEntry, setSkipEntry] = useState("");
-  const [skipWarning, setSkipWarning] = useState<string | null>(null);
-  const skipInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (skipEntryOpen) skipInputRef.current?.focus(); }, [skipEntryOpen]);
-  const canOpenRehearsalSkip = Boolean(onRehearsalSkip) && !readOnly;
-  useEffect(() => {
-    if (!canOpenRehearsalSkip) return;
-    function openSkipEntry(event: KeyboardEvent) {
-      if (!event.repeat && event.altKey && event.shiftKey &&
-          !event.ctrlKey && !event.metaKey && event.code === "KeyK") {
-        event.preventDefault();
-        setSkipEntryOpen(true);
-        skipInputRef.current?.focus();
-      }
-    }
-    window.addEventListener("keydown", openSkipEntry);
-    return () => window.removeEventListener("keydown", openSkipEntry);
-  }, [canOpenRehearsalSkip]);
   const savingGraph = isLearner && map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
     (positionSaving || saveStatus === "saving" || reconnectionDraft?.saving === true);
   const interactionLocked = readOnly || deadlineReached || additionalBusy || skipBusy || savingGraph;
@@ -4520,23 +4511,23 @@ function MapEditorShell({
   }
 
   const canvasFitRef=useRef<CanvasTools>(null);
+  useMapCommands({
+    mapId: map.id,
+    skip: !readOnly && !submitting ? onRehearsalSkip : undefined,
+    busy: skipBusy,
+    saving: isSaving,
+  });
+  useCommandGuard(() => {
+    if (submitFeedback?.needsVerification || submittedGraphUnverified || deadlineReached)
+      return "提出・保存結果を確認してから操作してください。";
+    if (skipBusy || submitting || isSaving || kitFeedbackChecking || linkCreationSaving)
+      return "処理中です。完了してからもう一度お試しください。";
+    if (hasSaveError || saveStatus !== "saved" || drawer.kind !== "closed" || validReconnection ||
+        linkCreation || canvasFitRef.current?.hasUnsavedInteraction?.())
+      return "編集中の内容を保存するか、編集を取り消してから再度お試しください。保存エラーが続く場合は再読込で保存済みの状態を確認してください。";
+    return null;
+  });
 
-  async function confirmRehearsalSkip(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!onRehearsalSkip || readOnly || submitting || skipBusy || skipEntry.trim() !== "skip-kb") return;
-    if (isSaving || hasSaveError || drawer.kind !== "closed" || validReconnection ||
-        linkCreation || linkCreationSaving || canvasFitRef.current?.hasUnsavedInteraction?.()) {
-      setSkipWarning("編集中の内容を保存するか、編集を取り消してから再度お試しください。保存エラーが続く場合は再読込で保存済みの状態を確認してください。");
-      return;
-    }
-    if (!window.confirm("保存済みのマップを下書きとして残し、Kit-Buildをスキップして統合マップへ進みますか？")) return;
-    setSkipWarning(null);
-    try {
-      await onRehearsalSkip();
-    } catch {
-      setSkipWarning("スキップを確認できませんでした。画面を再読み込みして進行状況を確認してください。");
-    }
-  }
   const experimentLayout=map.sessionProtocolKey==="SBKB_INTEGRATION_V1";
   const experimentKB = experimentLayout && isLearner && map.type === "KB";
   // A temporary interaction lock is not evidence of submission.
@@ -4671,21 +4662,6 @@ function MapEditorShell({
           )}
           {!isLearner && <span>{map.type === "GOAL" ? "ゴールマップ" : mapTitle}</span>}
         </div>
-        {onRehearsalSkip && !readOnly && skipEntryOpen && (
-          <form onSubmit={(event) => void confirmRehearsalSkip(event)}>
-            <label>
-              リハーサル操作コード
-              <input ref={skipInputRef} value={skipEntry} onChange={(event) => setSkipEntry(event.target.value)} disabled={skipBusy} />
-            </label>
-            <button type="submit" disabled={skipBusy || isSaving || skipEntry.trim() !== "skip-kb"}>確認へ進む</button>
-            <button type="button" disabled={skipBusy} onClick={() => {
-              setSkipEntryOpen(false);
-              setSkipEntry("");
-              setSkipWarning(null);
-            }}>入力を閉じる</button>
-            {skipWarning && <p role="alert">{skipWarning}</p>}
-          </form>
-        )}
         <LearnerMapActions>
           {experimentLayout && creationTools}
           {experimentLayout && !isLearner && (
@@ -4963,7 +4939,11 @@ function MapEditorShell({
             deadlineLayout={deadlineLayout}
             integrationKbReference={isLearner && map.type === "INTEGRATION" &&
               map.sessionId && map.sessionStageId
-              ? { sessionId: map.sessionId, available: !readOnly && !deadlineReached }
+              ? {
+                sessionId: map.sessionId,
+                available: !readOnly && !deadlineReached,
+                showLegacySb: map.sessionProtocolKey !== "SBKB_INTEGRATION_V1",
+              }
               : undefined}
             showZoomControls={isLearner || map.type === "GOAL"}
             allowMergeRelease={
@@ -5547,7 +5527,7 @@ export function ConceptCanvas({
   learnerPalette?: boolean;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
-  integrationKbReference?: { sessionId: string; available: boolean } | { snapshot: HistoricalMapSnapshot | null; priorSnapshot: HistoricalMapSnapshot | null };
+  integrationKbReference?: { sessionId: string; available: boolean; showLegacySb: boolean } | { snapshot: HistoricalMapSnapshot | null };
   alignIntegrationCanvas?: boolean;
   deadlineLayout?: DeadlineCanvasLayout;
   readOnly: boolean;
@@ -5621,6 +5601,8 @@ export function ConceptCanvas({
   const [materialsOpen, setMaterialsOpen] = useState(restoredView?.materialsOpen ?? false);
   const [materialsSize, setMaterialsSize] = useState(restoredView?.materialsSize ?? 2);
   const materialsId = useId();
+  const referenceButton = useRef<HTMLButtonElement>(null);
+  const showLegacySb = integrationKbReference && "sessionId" in integrationKbReference && integrationKbReference.showLegacySb;
   const canShowKbReference = integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
@@ -7427,11 +7409,11 @@ export function ConceptCanvas({
           {integrationKbReference && (
             <>
               <div className="integration-source-tabs" role="group" aria-label="表示する資料">
-                <button type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
+                <button ref={referenceButton} type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
                   disabled={!canShowKbReference} onClick={() => {
                     setPaletteSearchSize(undefined);
                     setShowKbReference(true);
-                  }}>参照マップ</button>
+                  }}>{showLegacySb ? "参照マップ" : "KBマップを参照"}</button>
                 <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
                   onClick={() => setShowKbReference(false)}>キット一覧</button>
               </div>
@@ -7444,22 +7426,22 @@ export function ConceptCanvas({
             </>
           )}
           {integrationKbReference && kbReferenceVisible && (
-            <section className="integration-reference-maps" aria-label="参照マップ">
+            <section className="integration-reference-maps" aria-label={showLegacySb ? "参照マップ" : "KB参照マップ"}
+              onKeyDown={showLegacySb ? undefined : (event) => {
+                if (event.key !== "Escape" || event.defaultPrevented) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setShowKbReference(false);
+                referenceButton.current?.focus();
+              }}>
               {"sessionId" in integrationKbReference ? (
                 <>
-                  <SubmittedMapReference key={`prior:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="PRIOR" />
+                  {showLegacySb && <SubmittedMapReference key={`prior:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="PRIOR" />}
                   <SubmittedMapReference key={`kb:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="KB" />
                 </>
-              ) : (
-                <>
-                  {integrationKbReference.priorSnapshot
-                    ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.priorSnapshot} title="本人のScratch-Build練習マップ" allowZoom />
-                    : <p role="status">このタブに参照できるScratch-Build練習マップがありません。</p>}
-                  {integrationKbReference.snapshot
-                    ? <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
-                    : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>}
-                </>
-              )}
+              ) : integrationKbReference.snapshot ? (
+                <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
+              ) : <p role="status">このタブに参照できるKit-Build練習マップがありません。</p>}
             </section>
           )}
           {supportsKitPalette && kitDefinitionName && !kbReferenceVisible && (
@@ -8808,6 +8790,9 @@ export function IntegrationConceptMergeForm({
   const secondConcept = concepts.find(
     (concept) => concept.id === secondConceptId,
   );
+  useCommandGuard(() => saving || firstConceptId || secondConceptId || label
+    ? "マージを完了するか、選択と入力を解除してから操作してください。"
+    : null);
   const practiceIssue = firstConcept && secondConcept
     ? practice?.validate([firstConcept.id, secondConcept.id], label)
     : null;

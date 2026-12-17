@@ -48,13 +48,17 @@ export async function checkMapReadDeadlines(
           pid = Number(
             (await db.query("SELECT pg_backend_pid() pid")).rows[0].pid,
           );
-          for (let i = 0; i < (mode === "pool" ? 0 : 4); i++) {
+          // Keep all statements below 1s and their sum above the 1.5s lease.
+          // Start the deliberately interrupted third statement with enough
+          // margin for the pool, authentication and round trips.
+          const querySeconds = mode === "sum" ? [0.35, 0.35, 0.95, 0.6] : [0.6, 0.6, 0.6, 0.6];
+          for (let i = 0; i < (mode === "pool" ? 0 : querySeconds.length); i++) {
             started++;
             await db.query(
               mode === "failure"
                 ? "SELECT test_only_read_failure"
                 : "SELECT pg_sleep($1)",
-              [...(mode === "failure" ? [] : [0.6])],
+              mode === "failure" ? [] : [querySeconds[i]],
             );
             completed++;
           }
@@ -140,8 +144,9 @@ export async function checkMapReadDeadlines(
         const elapsed = Math.round(performance.now() - t);
         assert.ok(elapsed < 3500, kind + " bounded completion");
         if (kind === "sum") {
-          assert.equal(started, 3);
-          assert.equal(completed, 2);
+          const observed = { elapsed, started, completed, status };
+          assert.equal(started, 3, JSON.stringify(observed));
+          assert.equal(completed, 2, JSON.stringify(observed));
         }
         if (kind === "disconnect") {
           assert.equal(started, 1);

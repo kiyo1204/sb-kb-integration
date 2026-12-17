@@ -18,7 +18,7 @@ export type RunListLocation = {
 };
 
 export function defaultRunList(view: RunListView): RunListLocation {
-  return { view, query: "", state: view === "rehearsal" ? "active" : "all", page: 1 };
+  return { view, query: "", state: "all", page: 1 };
 }
 
 export function readRunListLocation(search: string, hash: string): RunListLocation {

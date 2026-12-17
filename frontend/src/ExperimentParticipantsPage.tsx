@@ -8,11 +8,13 @@ import {
   type FormEvent,
 } from "react";
 import { apiFetch, uiText, downloadApiFile } from "./auth-client";
+import { SubmittedMapExports } from "./SubmittedMapExports";
 import RunDeletionActions from "./RunDeletionActions";
 import { loadingMessage } from "./common-ui-copy";
 import { runListLabels, runListReturnHref, type RunKind } from "./experiment-run-list-location";
 import "./materials.css";
 import "./experiment-participants.css";
+import "./experiment-run-detail.css";
 type Participant = {
   id: string;
   label: string;
@@ -111,8 +113,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     );
   return d;
 }
-function IssuedCode({ code, onClose, enabled, canReissue }: {
-  code: string; onClose: () => void; enabled: boolean; canReissue: boolean;
+function IssuedCode({ code, onClose, enabled }: {
+  code: string; onClose: () => void; enabled: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -135,7 +137,7 @@ function IssuedCode({ code, onClose, enabled, canReissue }: {
       <code className="issued-participant-code">{code}</code>
       <p>
         閉じると再表示できません。
-        {canReissue && "再発行すると、同じSessionの旧コードと利用画面の登録が無効になります。"}
+        再発行すると、以前のコードと利用画面の登録が無効になります。
       </p>
       <button autoFocus onClick={onClose}>
         コード表示を閉じる
@@ -157,7 +159,13 @@ export default function ExperimentParticipantsPage({
     [issued, setIssued] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const keys = useRef(new Map<string, string>());
-  const canReissue = view?.run.runKind === "rehearsal";
+  const codeTrigger = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (busy || issued || !codeTrigger.current) return;
+    const trigger = codeTrigger.current;
+    codeTrigger.current = null;
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+  }, [busy, issued]);
   const load = useCallback(async () => {
     const d = await api<View>(`/${runId}/participants`);
     setView(d);
@@ -198,6 +206,7 @@ export default function ExperimentParticipantsPage({
 
   async function perform(path: string, body: unknown, register = false) {
     if (busy) return;
+    const trigger = document.activeElement;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -224,13 +233,15 @@ export default function ExperimentParticipantsPage({
       keys.current.delete(signature);
       if (register) setLabel("");
       if (r.withdrawn) setWithdrawSessionId("");
-      if (r.issuedCode) setIssued(r.issuedCode);
+      if (r.issuedCode) {
+        codeTrigger.current = trigger instanceof HTMLElement ? trigger : null;
+        setIssued(r.issuedCode);
+      }
       setNotice(
         r.withdrawn
           ? "参加者Sessionの登録を取り消しました。アクセスコードは無効化され、学習・監査履歴は保持されます。"
           : r.codeDelivery === "NOT_REPLAYED"
-            ? "受付済みの操作です。発行済みコードは再表示できません。" +
-              (canReissue ? "必要なら参加者行から再発行してください。" : "コードを受け取れなかった参加者は個別に確認してください。")
+            ? "受付済みの操作です。発行済みコードは再表示できません。必要なら参加者行から再発行してください。"
             : "管理操作を保存しました。",
       );
       await load();
@@ -281,7 +292,7 @@ export default function ExperimentParticipantsPage({
     r.visibilityRevision === 0 && r.registeredSessions === 0 &&
     participants.length === 0 && withdrawals.length === 0;
   return (
-    <main className="materials-page">
+    <main className="materials-page experiment-run-detail">
       <header className="materials-header">
         <h1>実施管理 / 実施詳細</h1>
       </header>
@@ -303,6 +314,7 @@ export default function ExperimentParticipantsPage({
             <section className="material-summary">
               <div>
                 <h2>{r.name}</h2>
+                <p className="run-detail-id">実施ID <code>{runId}</code></p>
                 <p>
                   使用教材：
                   <a href={`/research/materials/${r.catalogVersionId}`}>
@@ -399,11 +411,8 @@ export default function ExperimentParticipantsPage({
             </div>
             <section className="material-panel material-series researcher-non-map research-export-panel" aria-labelledby="research-export-title">
               <h2 id="research-export-title">研究用出力</h2>
-              {r.runKind === "rehearsal" && (
-                <p>リハーサル実施は研究用出力・集計の対象外です。操作ログは実施の振り返りに使えます。</p>
-              )}
+              <p>表示中の{runListLabels[r.runKind]}だけを出力します。登録を取り消した参加者は含みません。</p>
               <p className="research-export-actions" role="group" aria-label="研究用出力">
-                {r.runKind !== "rehearsal" && <>
                 <button
                   className="session-primary-button"
                   type="button"
@@ -455,7 +464,6 @@ export default function ExperimentParticipantsPage({
                 >
                   実施の研究用Excel（11シート）
                 </button>
-                </>}
                 <button
                   className="session-secondary-button"
                   type="button"
@@ -472,6 +480,7 @@ export default function ExperimentParticipantsPage({
                 </button>
               </p>
             </section>
+            <SubmittedMapExports key={[runId, r.state, participants.length, withdrawals.length].join(":")} runId={runId} runKind={r.runKind} />
             <section className="material-panel material-series">
               <h2>参加者Session一覧</h2>
               <form className="participant-register" onSubmit={register}>
@@ -499,7 +508,7 @@ export default function ExperimentParticipantsPage({
               {participants.length === 0 ? (
                 <p>参加者Sessionはまだありません。</p>
               ) : (
-                <div className="material-table-scroll">
+                <div className="material-table-scroll" role="region" aria-label="参加者一覧の表" tabIndex={0}>
                   <table className="participants-table">
                     <thead>
                       <tr>
@@ -515,8 +524,6 @@ export default function ExperimentParticipantsPage({
                         <ParticipantRow
                           key={p.id}
                           p={p}
-                          showResearchLink={r.runKind !== "rehearsal"}
-                          canReissue={canReissue}
                           runId={runId}
                           busy={busy}
                           enabled={view?.flowMode === "enabled"}
@@ -609,14 +616,12 @@ export default function ExperimentParticipantsPage({
           <a href={returnHref}>実施一覧へ戻る</a>
         </p>
       </div>
-      {issued && <IssuedCode enabled={view?.flowMode === "enabled"} code={issued} canReissue={canReissue} onClose={() => setIssued(null)} />}
+      {issued && <IssuedCode enabled={view?.flowMode === "enabled"} code={issued} onClose={() => setIssued(null)} />}
     </main>
   );
 }
 function ParticipantRow({
   p,
-  showResearchLink,
-  canReissue,
   runId,
   busy,
   ended,
@@ -624,8 +629,6 @@ function ParticipantRow({
   perform,
 }: {
   p: Participant;
-  showResearchLink: boolean;
-  canReissue: boolean;
   runId: string;
   busy: boolean;
   ended: boolean;
@@ -638,14 +641,8 @@ function ParticipantRow({
     <tr>
       <td>
         {p.label}
-        {showResearchLink && (
-          <>
-            <br />
-            <a href={`/research/stage1/${p.id}/analysis`}>
-              保存Map・履歴・研究用出力
-            </a>
-          </>
-        )}
+        <br />
+        <a href={`/research/stage1/${p.id}/analysis`}>保存Map・履歴・研究用出力</a>
       </td>
       <td>{currentActivity(p, ended)}</td>
       <td>{p.completedStages} / 4</td>
@@ -669,13 +666,13 @@ function ParticipantRow({
               ? `コード発行済み（世代 ${p.credentialGeneration}）`
               : "コード未発行"}
           </p>
-          {(!p.credentialGeneration || canReissue) && <button
+          {!ended && <button
             disabled={busy}
             onClick={() => {
               if (
                 window.confirm(
                   p.credentialGeneration
-                    ? "同じSessionのコードを再発行します。旧コードを無効化し、利用画面の登録も解除します。Map・Stage・履歴は作り直しません。続行しますか？"
+                    ? "「" + p.label + "」のコードを再発行します。旧コードと利用画面の登録は無効になります。保存済みマップ・進捗・履歴は残ります。続行しますか？"
                     : enabled ? "参加者本人の利用コードを発行します。続行しますか？" : "研究者の模擬検証用コードを発行します。実参加者へ配布できません。続行しますか？",
                 )
               )
@@ -693,7 +690,7 @@ function ParticipantRow({
             <select
               value={target}
               onChange={(e) => setTarget(e.target.value)}
-              disabled={busy || !candidates.length}
+              disabled={busy || ended || !candidates.length}
             >
               <option value="">選択してください</option>
               {candidates.map((c) => (
@@ -704,7 +701,7 @@ function ParticipantRow({
             </select>
           </label>
           <button
-            disabled={busy || !candidates.some((c) => c.id === target)}
+            disabled={busy || ended || !candidates.some((c) => c.id === target)}
             onClick={() => {
               if (
                 window.confirm(

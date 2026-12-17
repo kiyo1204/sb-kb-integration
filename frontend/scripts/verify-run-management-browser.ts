@@ -328,19 +328,17 @@ try {
     assert.ok(await other.getByRole("button", { name: /^実施開始/ }).isDisabled());
     assert.ok(await other.getByRole("button", { name: /参加者Session・.*コードを追加/ }).isDisabled());
     const rawExport = other.getByRole("button", { name: "実施の研究用JSON", exact: true });
+    assert.ok(await rawExport.isEnabled());
+    const [file] = await Promise.all([other.waitForEvent("download"), rawExport.click()]);
+    assert.equal(file.suggestedFilename(), "research.json");
+    const exported = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.equal(exported.run.id, run.id);
+    assert.equal(exported.run.runKind, runKind);
+    assert.deepEqual(exported.sessions, []);
     if (runKind === "normal") {
-      assert.ok(await rawExport.isEnabled());
-      const downloaded = other.waitForEvent("download");
-      await rawExport.click();
-      const file = await downloaded;
-      assert.equal(file.suggestedFilename(), "research.json");
-      const exported = JSON.parse(await readFile(await file.path(), "utf8"));
-      assert.equal(exported.run.id, run.id);
-      assert.deepEqual(exported.sessions, []);
       await other.goto(listUrl + "?visibility=hidden");
       await discovered.getByRole("button", { name: "元の実施区分へ復元", exact: true }).click();
     } else {
-      assert.equal(await rawExport.count(), 0);
       const downloaded = other.waitForEvent("download");
       await other.getByRole("button", { name: "操作ログ（閲覧用）", exact: true }).click();
       assert.match((await downloaded).suggestedFilename(), /リハーサル-operation-log\.xlsx$/);

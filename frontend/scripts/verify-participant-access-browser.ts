@@ -74,7 +74,7 @@ const normalRun = await api(root, "POST", {
 });
 const normalIssuedLabel = "TEST ONLY normal issued";
 const normalUnissuedLabel = "TEST ONLY normal unissued";
-await api(`${root}/${normalRun.id}/participants`, "POST", { participantLabel: normalIssuedLabel });
+const initialRegistration = await api(`${root}/${normalRun.id}/participants`, "POST", { participantLabel: normalIssuedLabel });
 const { Pool } = createRequire(new URL("../../backend/package.json", import.meta.url))("pg");
 const fixturePool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
@@ -108,15 +108,30 @@ try {
   const normalUnissued = researcherPage.getByRole("row").filter({ hasText: normalUnissuedLabel });
   await normalIssued.locator("summary").click();
   await normalIssued.getByText("コード発行済み（世代 1）").waitFor();
-  assert.equal(await normalIssued.getByRole("button", { name: "コード再発行", exact: true }).count(), 0);
+  const reissue = normalIssued.getByRole("button", { name: "コード再発行", exact: true });
+  const me = (code: string) => fetch(base + "/api/me", { headers: { Authorization: "Bearer " + code } });
+  researcherPage.once("dialog", (dialog) => dialog.dismiss());
+  await reissue.click();
+  assert.equal((await me(initialRegistration.issuedCode)).status, 200);
+  researcherPage.once("dialog", (dialog) => dialog.accept());
+  await reissue.click();
+  const replacement = await researcherPage.locator(".issued-participant-code").innerText();
+  assert.ok(replacement.length === 43 && replacement !== initialRegistration.issuedCode);
+  assert.equal((await me(initialRegistration.issuedCode)).status, 401);
+  const identity = await me(replacement);
+  assert.equal(identity.status, 200);
+  assert.equal((await identity.json()).sessionId, initialRegistration.sessionId);
+  await researcherPage.getByRole("button", { name: "コード表示を閉じる", exact: true }).click();
+  await normalIssued.getByText("コード発行済み（世代 2）").waitFor();
   await normalUnissued.locator("summary").click();
+  assert.equal(await normalUnissued.getByRole("button", { name: "コード再発行", exact: true }).count(), 0);
   researcherPage.once("dialog", (dialog) => dialog.accept());
   await normalUnissued.getByRole("button", { name: "コード発行", exact: true }).click();
   await researcherPage.locator(".issued-participant-code").waitFor();
   await researcherPage.getByRole("button", { name: "コード表示を閉じる", exact: true }).click();
   await normalUnissued.getByText("コード発行済み（世代 1）").waitFor();
-  assert.equal(await normalUnissued.getByRole("button", { name: "コード再発行", exact: true }).count(), 0);
-  console.log("Normal run browser: first issue available, reissue hidden PASS");
+  await normalUnissued.getByRole("button", { name: "コード再発行", exact: true }).waitFor();
+  console.log("Normal run browser: first issue and reissue available PASS");
   let loseRegistration = true,
     registeredSid = "",
     firstCode = "";
@@ -422,7 +437,7 @@ try {
         realApi: true,
         checks: [
           "R07 to R08, unpublished start, no live Map",
-          "normal run initial issuance available and reissue hidden",
+          "normal run initial issuance and reissue with one-time display",
           "lost committed registration ACK, same-key retry without duplicate/plaintext replay",
           "one-time UI reissue, two pages pending/owned, researcher switch and old-page rejection",
           "registration beyond planned, desktop/mobile, reissue keeps Session and old code cannot authenticate",

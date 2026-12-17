@@ -155,7 +155,7 @@ async function checkSearchResize(palette: Locator, kb: boolean, practice: boolea
         await expect(search).toHaveValue(query);
         await expect(slider).toBeFocused();
       }
-      await materials.getByRole("button", { name: "参照マップ", exact: true }).click();
+      await materials.getByRole("button", { name: "KBマップを参照", exact: true }).click();
       await expect(search).toHaveCount(0);
       await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
       await expect(search).toHaveValue(query);

@@ -313,8 +313,19 @@ export async function checkExperimentResearch(input: {
   assert.equal(all.run.integrationDeadlineMode, "manual_only");
   const timed = await (await get(`/research/experiment-runs/${timedRunId}/research.json`)).json();
   assert.equal(timed.run.integrationDeadlineMode, "timed");
-  const timedSession = timed.sessions.find((s: SessionRawExport) => s.session.id === timedSessionId);
-  assert.equal(timedSession?.integrationStates?.submission.eventType, "MAP_AUTO_SUBMIT");
+  const timedSession = timed.sessions.find((s: SessionRawExport) => s.session.id === timedSessionId) as SessionRawExport;
+  assert.ok(timedSession);
+  assert.equal(timedSession.experiment?.runId, timedRunId);
+  const timedMap = timedSession.maps.find((map) => map.type === "INTEGRATION")!;
+  const automaticSubmission = timedSession.integrationStates!.submission;
+  assert.equal(timedMap.status, "SUBMITTED");
+  assert.equal(automaticSubmission.status, "AVAILABLE");
+  assert.equal(automaticSubmission.eventType, "MAP_AUTO_SUBMIT");
+  assert.equal(automaticSubmission.state?.mapId, timedMap.id);
+  assert.equal(timedSession.integrationStates!.mapId, timedMap.id);
+  assert.equal(automaticSubmission.submittedAt, timedMap.submittedAt);
+  assert.equal(timedMap.autoSubmittedAt, timedMap.submittedAt);
+  assert.ok(Date.parse(automaticSubmission.submittedAt!) <= Date.parse(automaticSubmission.serverTimestamp!));
   const timedWorkbook = await get(`/research/experiment-runs/${timedRunId}/research.xlsx`);
   await assertWorkbookApiConsistency(Buffer.from(await timedWorkbook.arrayBuffer()), timedRunId, timed.sessions);
   for (const path of [
@@ -352,6 +363,11 @@ export async function checkExperimentResearch(input: {
     testMap,
     manual: true,
     automatic: true,
+    automaticSubmission: {
+      runId: timedRunId, sessionId: timedSessionId, mapId: timedMap.id,
+      eventId: automaticSubmission.eventId, eventType: automaticSubmission.eventType,
+      submittedAt: automaticSubmission.submittedAt, serverTimestamp: automaticSubmission.serverTimestamp,
+    },
     authorization: true,
     jsonCsvParity: true,
     r05Excluded: true,

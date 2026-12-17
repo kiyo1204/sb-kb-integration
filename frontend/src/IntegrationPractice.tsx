@@ -378,16 +378,7 @@ export default function IntegrationPractice({
               learnerPalette
               kitDefinitionName="練習用キット：光合成"
               alignIntegrationCanvas
-              integrationKbReference={{ priorSnapshot: sbProgress.concepts.length ? {
-                mapId: "tutorial-scratch-build",
-                mapType: "PRIOR",
-                concepts: sbProgress.concepts.map((concept) => ({
-                  ...concept,
-                  mapId: "tutorial-scratch-build",
-                  mergedIntoConceptId: null,
-                })),
-                links: sbProgress.links.map((link) => ({ ...link, mapId: "tutorial-scratch-build" })),
-              } : null, snapshot: kbProgress.placedConcepts.length ? {
+              integrationKbReference={{ snapshot: kbProgress.placedConcepts.length ? {
                 mapId: "tutorial-photosynthesis-kb",
                 mapType: "KB",
                 concepts: kbProgress.placedConcepts.map(({ concept }) => ({

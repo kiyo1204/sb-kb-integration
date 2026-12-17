@@ -124,6 +124,11 @@ export async function reliableFetch(
     }
   }
   if (!response) throw new Error("operation_unconfirmed");
+  if (response.status === 409 && /^\/api\/session-stages\/[^/]+\/complete$/.test(path)) {
+    const failure = await response.clone().json().catch(() => null);
+    if (failure?.error === "session_stage_cannot_complete" && failure.status === "IN_PROGRESS")
+      return response;
+  }
   if (response.ok || [400, 403, 404, 409, 422].includes(response.status)) {
     // Losing the local ACK must never turn a successful operation response into a failure.
     await acknowledge(hash, key).catch(() => undefined);

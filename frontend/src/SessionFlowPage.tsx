@@ -1,3 +1,4 @@
+import { useCommandGuard } from "./learner-commands";
 import {Survey,ResearchSurvey} from "./Survey";
 import TutorialPage from "./TutorialPage";
 import CompletedSessionMaps from "./CompletedSessionMaps";
@@ -160,6 +161,8 @@ function SessionDashboard({
   const studyExpired = flow?.session.protocolKey === "STAGE1_6" && currentStageType === "SELF_STUDY" && !!flow.currentStage?.startedAt && flow.session.groupActivitySeconds !== null && clock + serverOffset >= Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
   const manualIntegration = flow?.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.integrationDeadlineMode === "manual_only";
   const integrationExpired = !!flow && !manualIntegration && ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow?.session.protocolKey??"") && (["STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow?.session.protocolKey??"") || flow?.session.studyGroup === "EXPERIMENTAL") && currentStageType === "INTEGRATION_MAP" && currentStageStatus === "IN_PROGRESS" && !!flow.currentStage?.startedAt && flow.session.groupActivitySeconds !== null && clock + serverOffset >= Date.parse(flow.currentStage.startedAt) + flow.session.groupActivitySeconds * 1000;
+
+  const integrationAutoSubmissionPending = integrationExpired && !!flow?.currentIntegrationMapExists && !integrationSubmitted;
 
   const reload = useCallback(async () => {
     const requestedAt = performance.now();
@@ -332,7 +335,7 @@ function SessionDashboard({
   }, [currentStageId, currentStageStatus, currentStageType, flow?.session.protocolKey, flow?.session.studyGroup, flow?.session.status, isLearner, reload, sessionId, studyRetry, studyExpired]);
 
   useEffect(() => {
-    if (!integrationExpired || !flow?.currentIntegrationMapExists || flow.currentMapSubmitted) return;
+    if (!integrationAutoSubmissionPending) return;
     let active = true;
     const refresh = () => void reload().then(() => {
       if (active) setError(current => current === "自動提出の状態を確認できません。接続を確認してください。" ? null : current);
@@ -340,7 +343,7 @@ function SessionDashboard({
     refresh();
     const timer = window.setInterval(refresh, 2000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [integrationExpired, flow?.currentIntegrationMapExists, flow?.currentMapSubmitted, reload]);
+  }, [integrationAutoSubmissionPending, reload]);
 
   async function completeTimed() {
     if (!flow?.currentStage || busy) return;
@@ -473,6 +476,16 @@ function SessionDashboard({
       setBusy(false);
     }
   }
+
+  useCommandGuard(() => {
+    if (integrationAutoSubmissionPending)
+      return "統合マップの自動提出結果を確認してから操作してください。";
+    if (busy) return "処理中です。完了してからもう一度お試しください。";
+    if (practicing && !practiceBlocked) return "練習を終了してから操作してください。";
+    if (flow?.currentStage?.stageType === "LESSON" && confirmedVideoViewed)
+      return "視聴の確認を解除するか、次の活動に進んでから操作してください。";
+    return null;
+  });
 
   if (practiceBlocked) {
     return <main className="page session-page"><section className="session-card" role="alert"><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;

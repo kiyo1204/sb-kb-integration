@@ -55,6 +55,48 @@ pg.Client.prototype.query = function (...args) {
   }
   const sql = args[0],
     values = args[1];
+  const completionColumns = "SET status = 'COMPLETED', completed_at =";
+  const isCompletionUpdate = typeof sql === "string" &&
+    sql.includes("UPDATE session_stages") && sql.includes(completionColumns);
+  if (
+    c.mode === "completion_order_constraint" &&
+    isCompletionUpdate &&
+    Array.isArray(values) &&
+    values.length === 1 &&
+    values[0] === c.stageId
+  ) {
+    // Exercise the experiment Stage identity guard independently of the clock.
+    const invalidOrder = sql.replace(completionColumns, "SET status = 'COMPLETED', order_index = -1, completed_at =");
+    return Reflect.apply(rawQuery, this, [invalidOrder, values]).catch(error => {
+      if (error.code === "23514")
+        writeFileSync(join(dir, "completion-order-error"), String(error.message));
+      throw error;
+    });
+  }
+  if (
+    ["completion_clock", "completion_deadline"].includes(c.mode) &&
+    typeof sql === "string" &&
+    (c.mode === "completion_clock"
+      ? isCompletionUpdate
+      : sql.includes("AS elapsed") && sql.includes("FROM session_stages st JOIN sessions s")) &&
+    Array.isArray(values) &&
+    values.length === 1 &&
+    values[0] === c.stageId &&
+    Number.isSafeInteger(c.offsetUs)
+  ) {
+    // Preserve the UPDATE, predicates, database precision and transaction.
+    // Replace only the sampled instant for this verified mock Stage.
+    const instant = c.mode === "completion_clock"
+      ? "(SELECT started_at + $2::bigint * interval '1 microsecond' FROM session_stages WHERE id=$1::uuid)"
+      : "(st.started_at + s.group_activity_seconds * interval '1 second' + $2::bigint * interval '1 microsecond')";
+    const sampled = sql.replace("clock_timestamp()", instant);
+    if (sampled === sql) throw new Error("completion_clock_sample_missing");
+    return Reflect.apply(rawQuery, this, [sampled, [...values, c.offsetUs]]).catch(error => {
+      if (error.code === "23514")
+        writeFileSync(join(dir, "completion-clock-error"), String(error.constraint));
+      throw error;
+    });
+  }
   if (
     c.mode === "slow_sql" &&
     typeof sql === "string" &&

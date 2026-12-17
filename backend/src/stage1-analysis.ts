@@ -1,3 +1,4 @@
+import { researchSessionEligible } from "./research-session-scope.js";
 import { experimentStateRows, experimentStatesCsv } from "./experiment-research.js";
 import { loadResearchTextSafety, redactResearchOutput, respondResearchSafetyError } from "./research-output-safety.js";
 import {csvCell} from "./csv.js";
@@ -91,15 +92,31 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
       } catch { return res.status(500).json({error:"descriptive_features_unavailable"}); }
     });
   }
-  app.get("/api/research/stage1/sessions", async (_req, res) => {
+  app.get("/api/research/stage1/sessions", async (req, res) => {
     if (principalOf(res).role !== "researcher") return res.status(403).json({ error: "forbidden" });
+    // A misspelled/invalid selector must never fall back to the full cohort.
+    const query = req.query;
+    const run = query.runId;
+    const runIds = run === undefined ? [] : Array.isArray(run) ? run : [run];
+    if (
+      Object.keys(query).some((key) => key !== "runId") ||
+      (run !== undefined && !runIds.length) ||
+      runIds.length > 100 ||
+      !runIds.every(isUuid)
+    ) return res.status(400).json({ error: "invalid_run_id" });
+    const selected = runIds.length > 0;
     try {
-      const result = await pool.query(`SELECT s.id, (SELECT pseudonym FROM research_session_ids WHERE session_id=s.id) AS "participantCode", (SELECT pseudonym FROM research_session_ids WHERE session_id=s.id) AS pseudonym, s.study_group AS "studyGroup",
+      const result = await pool.query(`SELECT s.id,
+        ${selected ? 'p.run_id AS "runId", catalog.run_kind AS "runKind",' : ""} (SELECT pseudonym FROM research_session_ids WHERE session_id=s.id) AS "participantCode", (SELECT pseudonym FROM research_session_ids WHERE session_id=s.id) AS pseudonym, s.study_group AS "studyGroup",
         s.status, s.protocol_key AS "protocolKey", s.started_at AS "startedAt", s.completed_at AS "completedAt",
         current_stage.stage_type AS "currentStageType", current_stage.order_index AS "currentStageOrder"
-        FROM sessions s LEFT JOIN LATERAL (SELECT stage_type, order_index FROM session_stages
+        FROM sessions s
+        ${selected ? `JOIN experiment_run_sessions p ON p.session_id=s.id AND p.run_id=ANY($1::uuid[])
+         JOIN experiment_run_catalog catalog ON catalog.run_id=p.run_id` : ""}
+        LEFT JOIN LATERAL (SELECT stage_type, order_index FROM session_stages
           WHERE session_id=s.id AND status <> 'COMPLETED' ORDER BY order_index LIMIT 1) current_stage ON s.status='IN_PROGRESS'
-        WHERE s.protocol_key IN ('STAGE1_4','STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND NOT research_session_excluded(s.id) ORDER BY s.created_at DESC, s.id DESC`);
+        WHERE s.protocol_key IN ('STAGE1_4','STAGE1_6','STAGE1_5','SBKB_INTEGRATION_V1') AND ${researchSessionEligible("s.id", selected)}
+        ORDER BY s.created_at DESC, s.id DESC`, selected ? [runIds] : []);
       return res.json({ sessions: result.rows });
     } catch (error) {
       console.error("Stage1 session list failed", safeServerErrorCode(error));

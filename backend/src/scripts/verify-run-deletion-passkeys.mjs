@@ -530,6 +530,7 @@ try {
       direction: "up",
       dir: resolve("migrations"),
       migrationsTable: "pgmigrations",
+      singleTransaction: true,
       timestamp: true,
       count: 1791360000000,
       log: () => undefined,
