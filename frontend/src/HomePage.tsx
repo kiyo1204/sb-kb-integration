@@ -116,7 +116,7 @@ export default function HomePage({
             {accessMode === "signed-out" ? (
               <>
                 <p className="home-card-description">
-                  研究者コードまたは学習者コードを入力してください。学習者コードは割り当てられたSession専用です。
+                  研究者コードまたは学習者コードを入力してください。学習者コードは割り当てられたセッション専用です。
                 </p>
                 <form
                   className="home-access-form"
