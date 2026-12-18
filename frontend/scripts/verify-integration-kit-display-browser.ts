@@ -222,6 +222,15 @@ try {
           map.links.push(created);
           return route.fulfill({ status: 201, json: created });
         }
+        if (path === "/api/links/" + mockId(8008) + "/position") {
+          assert.equal(request.method(), "PATCH");
+          const { labelPositionX, labelPositionY } = request.postDataJSON();
+          assert.ok(Number.isFinite(labelPositionX) && Number.isFinite(labelPositionY));
+          const savedLink = map.links.find(link => link.id === mockId(8008));
+          assert.ok(savedLink, "position update must refer to an imported link");
+          Object.assign(savedLink, { labelPositionX, labelPositionY });
+          return route.fulfill({ json: { id: savedLink.id, mapId: map.id, labelPositionX, labelPositionY } });
+        }
         return route.fulfill({ json: {} });
       });
       const go = () => page.goto(origin + "maps/" + active.map.id);
@@ -358,10 +367,23 @@ try {
         const linkFrame = (await viewport.boundingBox())!;
         await dragKitPart(page, linkPart, { x: linkFrame.x + linkFrame.width - 95, y: linkFrame.y + 180 });
         const draft = viewport.locator(".link-connector.is-temporary");
+        const draftPosition = await draft.evaluate(el => ({
+          labelPositionX: parseFloat((el as HTMLElement).style.left),
+          labelPositionY: parseFloat((el as HTMLElement).style.top),
+        }));
         const nodes = viewport.locator(".concept-node");
         await draft.locator(".is-source").dragTo(nodes.first(), { targetPosition: { x: 20, y: 20 } });
         await draft.locator(".is-target").dragTo(nodes.nth(1), { targetPosition: { x: 20, y: 20 } });
         await expect(linkPart).toBeDisabled();
+        // The palette is disabled while the graph mutation is still saving.
+        await expect(linkPart).toHaveAttribute("data-part-state", "使用済み");
+        await expect(draft).toHaveCount(0);
+        await expect(editor.locator(".map-editor-save-status")).toHaveText("保存済み");
+        assert.equal(fixture.map.kitLinks[0].used, true);
+        assert.equal(fixture.map.links.length, 1);
+        const saved = fixture.map.links[0];
+        assert.equal(saved.id, mockId(8008));
+        assert.deepEqual({ labelPositionX: saved.labelPositionX, labelPositionY: saved.labelPositionY }, draftPosition);
       }
 
       await page.reload();
@@ -381,6 +403,12 @@ try {
           await expect(palette.locator(".kit-palette-part.is-link")).toBeDisabled();
           const savedLink = editor.locator(".link-connector:not(.is-temporary)");
           await expect(savedLink).toContainText("人工の関係語");
+          const savedPosition = await savedLink.evaluate(el => ({
+            labelPositionX: parseFloat((el as HTMLElement).style.left),
+            labelPositionY: parseFloat((el as HTMLElement).style.top),
+          }));
+          const saved = fixture.map.links[0];
+          assert.deepEqual(savedPosition, { labelPositionX: saved.labelPositionX, labelPositionY: saved.labelPositionY });
           await editor.getByRole("button", { name: "元に戻す", exact: true }).click();
           await expect(savedLink).toHaveCount(0);
           await expect(palette.locator(".kit-palette-part.is-link")).toBeEnabled();
