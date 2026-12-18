@@ -143,6 +143,8 @@ export async function checkExperimentResearch(input: {
   await assertWorkbookApiConsistency(workbookBytes, runId, all.sessions as SessionRawExport[]);
   assert.equal(all.run.registeredSessions, sessionIds.length);
   assert.equal(all.run.plannedParticipants, 1);
+  assert.equal(all.run.integrationKitDisplayMode, null);
+  assert.equal(all.run.integrationNodeColorMode, null);
   assert.deepEqual(
     all.sessions.map((s: SessionRawExport) => s.session.id).sort(),
     [...sessionIds].sort(),
@@ -166,6 +168,10 @@ export async function checkExperimentResearch(input: {
     assert.equal(raw.survey, undefined);
     assert.equal(raw.assessment, undefined);
     assert.equal(raw.experiment?.runId, runId);
+    assert.equal(raw.experiment?.integrationKitDisplayMode, null);
+    assert.equal(raw.experiment?.integrationNodeColorMode, null);
+    assert.equal(Object.hasOwn(analysis.experiment, "integrationKitDisplayMode"), false);
+    assert.equal(Object.hasOwn(analysis.experiment, "integrationNodeColorMode"), false);
     assert.equal(raw.maps.length, 3);
     assert.ok(raw.maps.every(map=>map.status === "SUBMITTED"));
     assert.deepEqual(analysis.integrationStates, raw.integrationStates);
@@ -313,6 +319,11 @@ export async function checkExperimentResearch(input: {
   assert.equal(all.run.integrationDeadlineMode, "manual_only");
   const timed = await (await get(`/research/experiment-runs/${timedRunId}/research.json`)).json();
   assert.equal(timed.run.integrationDeadlineMode, "timed");
+  assert.equal(timed.run.integrationKitDisplayMode, null);
+  assert.equal(timed.run.integrationNodeColorMode, null);
+  const timedRaw = await (await get(`/research/sessions/${timedSessionId}/export`)).json();
+  assert.equal(timedRaw.experiment.integrationKitDisplayMode, null);
+  assert.equal(timedRaw.experiment.integrationNodeColorMode, null);
   const timedSession = timed.sessions.find((s: SessionRawExport) => s.session.id === timedSessionId) as SessionRawExport;
   assert.ok(timedSession);
   assert.equal(timedSession.experiment?.runId, timedRunId);

@@ -1,6 +1,11 @@
 import { RunResearchSelection } from "./RunResearchSelection";
 import { RunDeletionRecoveryLink } from "./RunDeletionActions";
 import { integrationDeadlineLabel } from "./integration-deadline-label";
+import {
+  defaultIntegrationDisplaySettings,
+  integrationKitDisplayLabels,
+  integrationNodeColorLabels,
+} from "./integration-display-settings";
 import { newClientId } from "./client-identity";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, uiText } from "./auth-client";
@@ -88,16 +93,20 @@ function CreateRun() {
     [versionId, setVersionId] = useState(""),
     [planned, setPlanned] = useState("");
   const [runKind, setRunKind] = useState<RunKind>("normal");
+  const [displaySettingsAvailable, setDisplaySettingsAvailable] = useState(false);
+  const [displaySettings, setDisplaySettings] = useState(defaultIntegrationDisplaySettings);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
   const keys = useRef(new Map<string, string>()),
-    submitted = useRef(false);
+    submitted = useRef(false),
+    submitting = useRef(false);
   useEffect(() => {
     let mounted = true;
-    request<{ versions: Completed[] }>("/material-versions")
+    request<{ versions: Completed[]; integrationDisplaySettingsAvailable?: boolean }>("/material-versions")
       .then((d) => {
         if (mounted) {
           setMaterials(d.versions);
+          setDisplaySettingsAvailable(d.integrationDisplaySettingsAvailable === true);
         }
       })
       .catch(() => {
@@ -110,8 +119,12 @@ function CreateRun() {
       mounted = false;
     };
   }, []);
+  const displaySettingsChanged = displaySettingsAvailable && (
+    displaySettings.integrationKitDisplayMode !== defaultIntegrationDisplaySettings.integrationKitDisplayMode ||
+    displaySettings.integrationNodeColorMode !== defaultIntegrationDisplaySettings.integrationNodeColorMode
+  );
   useEffect(() => {
-    if (!name && !versionId && !planned) return;
+    if (!name && !versionId && !planned && !displaySettingsChanged) return;
     const warn = (e: BeforeUnloadEvent) => {
       if (!submitted.current) {
         e.preventDefault();
@@ -120,7 +133,7 @@ function CreateRun() {
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [name, versionId, planned]);
+  }, [name, versionId, planned, displaySettingsChanged]);
   const count = Number(planned),
     validCount =
       planned !== "" &&
@@ -130,7 +143,8 @@ function CreateRun() {
   const selected = materials?.find((m) => m.id === versionId);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy || !selected || !name.trim() || !validCount) return;
+    if (submitting.current || !selected || !name.trim() || !validCount) return;
+    submitting.current = true;
     setBusy(true);
     setError(null);
     const body = {
@@ -138,6 +152,7 @@ function CreateRun() {
         catalogVersionId: versionId,
         plannedParticipants: count,
         runKind,
+        ...(displaySettingsAvailable ? displaySettings : {}),
       },
       signature = JSON.stringify(body);
     try {
@@ -157,6 +172,7 @@ function CreateRun() {
       setError(
         err instanceof Error ? err.message : "実施を作成できませんでした。",
       );
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -253,6 +269,43 @@ function CreateRun() {
                   <option value="rehearsal">リハーサル実施</option>
                 </select>
               </label>
+              {displaySettingsAvailable && (
+                <section className="run-integration-display-settings" aria-labelledby="run-integration-display-title">
+                  <h3 id="run-integration-display-title">統合マップの設定</h3>
+                  <p>作成時に固定し、この実施の参加者全員に適用します。</p>
+                  <fieldset disabled={busy}>
+                    <legend>キットの表示方式</legend>
+                    {(["kb_and_kit", "kit_only"] as const).map((mode) => (
+                      <label key={mode}>
+                        <input
+                          type="radio"
+                          name="integration-kit-display"
+                          value={mode}
+                          checked={displaySettings.integrationKitDisplayMode === mode}
+                          onChange={() => setDisplaySettings((settings) => ({ ...settings, integrationKitDisplayMode: mode }))}
+                        />
+                        {integrationKitDisplayLabels[mode]}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <fieldset disabled={busy} aria-describedby="run-integration-color-help">
+                    <legend>ノードの色分け</legend>
+                    {(["uniform", "by_origin"] as const).map((mode) => (
+                      <label key={mode}>
+                        <input
+                          type="radio"
+                          name="integration-node-color"
+                          value={mode}
+                          checked={displaySettings.integrationNodeColorMode === mode}
+                          onChange={() => setDisplaySettings((settings) => ({ ...settings, integrationNodeColorMode: mode }))}
+                        />
+                        {integrationNodeColorLabels[mode]}
+                      </label>
+                    ))}
+                    <p id="run-integration-color-help">色分けありの場合は、KB由来を含むマージ後のノードも色分けします。</p>
+                  </fieldset>
+                </section>
+              )}
               <button
                 className="session-primary-button run-submit"
                 disabled={busy || !selected || !name.trim() || !validCount}

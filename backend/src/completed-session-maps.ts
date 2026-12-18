@@ -4,6 +4,7 @@ import { principalOf } from "./access-control.js";
 import { isUuid } from "./delivery-reliability.js";
 import { withExperimentMapRead } from "./experiment-map-read.js";
 import { ParticipantAccessError } from "./experiment-participant-access.js";
+import { kbKitOriginCte } from "./integration-node-color.js";
 
 type MapType = "PRIOR" | "KB" | "INTEGRATION";
 
@@ -43,11 +44,15 @@ export function registerCompletedSessionMapRoutes(app: Express, pool: Pool) {
         const mapId = maps.rows[0]?.mapId;
         if (maps.rowCount !== 1 || !mapId) return notFound();
         const snapshot = await db.query(
-          `SELECT m.id AS "mapId", m.type AS "mapType",
-             (SELECT coalesce(json_agg(json_build_object(
+          `${kbKitOriginCte}
+           SELECT m.id AS "mapId", m.type AS "mapType",
+             (SELECT coalesce(json_agg(jsonb_build_object(
                'id', c.id, 'mapId', m.id, 'label', c.label, 'positionX', c.position_x,
                'positionY', c.position_y, 'mergedIntoConceptId', NULL
-             ) ORDER BY c.id), '[]'::json) FROM concepts c
+             ) || CASE WHEN EXISTS (SELECT 1 FROM color_scope)
+               THEN jsonb_build_object('hasKbKitOrigin', origin.id IS NOT NULL)
+               ELSE '{}'::jsonb END ORDER BY c.id), '[]'::json) FROM concepts c
+               LEFT JOIN kb_origin origin ON origin.id = c.id
                WHERE c.map_id = m.id AND c.merged_into_concept_id IS NULL) AS concepts,
              (SELECT coalesce(json_agg(json_strip_nulls(json_build_object(
                'id', l.id, 'mapId', m.id, 'sourceConceptId', l.source_concept_id,
@@ -55,7 +60,7 @@ export function registerCompletedSessionMapRoutes(app: Express, pool: Pool) {
                'labelPositionX', l.label_position_x, 'labelPositionY', l.label_position_y
              )) ORDER BY l.id), '[]'::json) FROM links l WHERE l.map_id = m.id) AS links
            FROM maps m WHERE m.id = $1 AND m.status = 'SUBMITTED'`,
-          [mapId],
+          [mapId, mapType === "INTEGRATION"],
         );
         if (!snapshot.rowCount) return notFound();
         return response.json(snapshot.rows[0]);

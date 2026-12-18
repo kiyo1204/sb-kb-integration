@@ -9,6 +9,7 @@ import type { PoolClient } from "pg";
 import { Readable } from "node:stream";
 import { ZipFile } from "yazl";
 import type { SessionRawExport } from "./research-export.js";
+import type { IntegrationDisplaySettings } from "./integration-display-settings.js";
 import { commonColumns, detailColumns, csvRows, type ExportEvent, type ExportFilters } from "./event-export-contract.js";
 import { extractionQuery, normaliseEvent, type RawExportRow } from "./event-export-query.js";
 
@@ -160,7 +161,7 @@ function operationRows(session: SessionRawExport): Array<Record<string, unknown>
   });
 }
 
-function sheetsFor(run: Record<string, unknown>, sessions: SessionRawExport[], events: ExportEvent[], sampledAt: string, stateRows: Array<Record<string, unknown>>): Sheet[] {
+function sheetsFor(run: Record<string, unknown>, sessions: SessionRawExport[], events: ExportEvent[], sampledAt: string, stateRows: Array<Record<string, unknown>>, displaySettings?: IntegrationDisplaySettings): Sheet[] {
   const byFile: Record<string, Array<Record<string, unknown>>> = {
     "events.csv": [], "map_operations.csv": [], "activity_times.csv": [],
     "system_events.csv": [], "researcher_events.csv": [],
@@ -184,6 +185,10 @@ function sheetsFor(run: Record<string, unknown>, sessions: SessionRawExport[], e
     ["provenance", "Derived from saved snapshots; missing values are not imputed"],
     ["eventScope", "Only Session events belonging to this experiment run"],
     ["exportSemantics", "Research-only redacted, repeatable-read snapshot"],
+    ...(displaySettings ? [
+      ["integrationKitDisplayMode", displaySettings.integrationKitDisplayMode ?? "legacy_unset"],
+      ["integrationNodeColorMode", displaySettings.integrationNodeColorMode ?? "legacy_unset"],
+    ] : []),
   ].map(([key, value]) => ({ key, value }));
   const operations = sessions.flatMap(operationRows);
   const analysis = (activity: string) => events.filter((e) => e.activity === activity).map(structuralAnalysis);
@@ -270,12 +275,13 @@ function sheetXml(sheet: Sheet): string {
 /** Produces a complete XLSX in memory before any HTTP response is sent. */
 export async function buildResearchWorkbook(input: {
   run: Record<string, unknown>;
+  displaySettings?: IntegrationDisplaySettings;
   sessions: SessionRawExport[];
   events: ExportEvent[];
   sampledAt: string;
   stateRows: Array<Record<string, unknown>>;
 }): Promise<Buffer> {
-  const sheets = sheetsFor(input.run, input.sessions, input.events, input.sampledAt, input.stateRows);
+  const sheets = sheetsFor(input.run, input.sessions, input.events, input.sampledAt, input.stateRows, input.displaySettings);
   if (sheets.map((s) => s.name).join("|") !== researchWorkbookSheetNames.join("|"))
     throw new Error("Invalid research workbook sheet contract");
   return buildWorkbook(sheets);

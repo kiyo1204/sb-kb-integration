@@ -8,6 +8,7 @@ import {
   buildSessionRawExport,
   type SessionRawExport,
 } from "./research-export.js";
+import { readStoredIntegrationDisplaySettings } from "./integration-display-settings.js";
 import { savedMapState } from "./experiment-research-states.js";
 import { csvCell } from "./csv.js";
 import {
@@ -120,12 +121,22 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
         if (!uuid(suppliedRunId))
           return res.status(400).json({ error: "invalid_run_id" });
         const runId=suppliedRunId.toLowerCase();
+        const readable = suffix === "operation-log.xlsx";
+        const includeDisplaySettings = !readable && suffix !== "research.csv";
         let client: PoolClient | null = null;
         const rollbackAndRelease=async()=>{
           if(!client)return;
           const held=client;client=null;
           try {await held.query("ROLLBACK");held.release();}
           catch {held.release(true);}
+        };
+        const inconsistent = async () => {
+          await rollbackAndRelease();
+          await writeRunAudit(pool, "READ", runId, 409, "research_data_inconsistent");
+          return res.status(409).json({
+            error: "research_data_inconsistent",
+            message: "所属または保存データに不整合があります。対象Sessionを確認してください。",
+          });
         };
         try {
           client = await pool.connect();
@@ -136,6 +147,11 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
                       r.planned_participants AS "plannedParticipants",r.created_at AS "createdAt",
                       COALESCE(c.integration_deadline_mode, 'timed') AS "integrationDeadlineMode",
                       c.run_kind AS "runKind"
+                      ${includeDisplaySettings ? `, c.integration_kit_display_mode AS "displayKit",
+                        c.integration_node_color_mode AS "displayColor",
+                        EXISTS (SELECT 1 FROM material_catalog_versions cv
+                          WHERE cv.id=c.catalog_version_id AND cv.foundation_version_id=r.material_version_id)
+                          AS "displayCatalogMatches"` : ""}
                FROM experiment_runs r LEFT JOIN experiment_run_catalog c ON c.run_id=r.id WHERE r.id=$1`,
               [runId],
             )
@@ -145,8 +161,11 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             await writeRunAudit(pool, "READ", runId, 404, "not_found");
             return res.status(404).json({ error: "not_found" });
           }
-          const run = runRow;
-          const readable = suffix === "operation-log.xlsx";
+          const { displayKit, displayColor, displayCatalogMatches, ...run } = runRow;
+          const displaySettings = includeDisplaySettings && displayCatalogMatches === true
+            ? readStoredIntegrationDisplaySettings(displayKit, displayColor)
+            : undefined;
+          if (includeDisplaySettings && !displaySettings) return await inconsistent();
           const rehearsalWorkbook = readable && run.runKind === "rehearsal";
           const ids = (
             await client.query(
@@ -159,7 +178,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
           const sessions: SessionRawExport[] = [];
           // Check membership and pinned material before serving either workbook.
           for (const row of ids) {
-            const result = await buildSessionRawExport(client, row.session_id, runId);
+            const result = await buildSessionRawExport(client, row.session_id, { expectedRunId: runId });
             if (
               result.kind !== "exported" ||
               result.value.session.protocolKey !== "SBKB_INTEGRATION_V1" ||
@@ -167,21 +186,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               result.value.experiment?.runId !== runId ||
               result.value.experiment.runKind !== run.runKind
             ) {
-              await rollbackAndRelease();
-              await writeRunAudit(
-                pool,
-                "READ",
-                runId,
-                409,
-                "research_data_inconsistent",
-              );
-              return res
-                .status(409)
-                .json({
-                  error: "research_data_inconsistent",
-                  message:
-                    "所属または保存データに不整合があります。対象Sessionを確認してください。",
-                });
+              return await inconsistent();
             }
             if (!readable) sessions.push(result.value);
           }
@@ -189,7 +194,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             {
               outputContract: EXPERIMENT_RESEARCH_CONTRACT,
               protocolKey: "SBKB_INTEGRATION_V1",
-              run: { ...run, registeredSessions: ids.length },
+              run: { ...run, registeredSessions: ids.length, ...displaySettings },
               sessions,
             },
             client,
@@ -209,6 +214,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
           const body = operationWorkbook ?? (suffix.endsWith(".xlsx")
             ? await buildResearchWorkbook({
                 run: data.run,
+                displaySettings,
                 sessions: data.sessions,
                 stateRows: data.sessions.flatMap(experimentStateRows),
                 events: await loadWorkbookEvents(client, ids.map((row) => String(row.session_id)), runId),

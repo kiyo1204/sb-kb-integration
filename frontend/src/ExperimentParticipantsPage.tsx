@@ -1,4 +1,10 @@
 import { integrationDeadlineLabel } from "./integration-deadline-label";
+import {
+  integrationDisplayInvalidMessage,
+  integrationKitDisplayLabels,
+  integrationNodeColorLabels,
+  type IntegrationDisplaySettingsFields,
+} from "./integration-display-settings";
 import { newClientId } from "./client-identity";
 import {
   useCallback,
@@ -34,7 +40,7 @@ type Withdrawal = {
   withdrawnAt: string;
 };
 type View = {
-  run: {
+  run: IntegrationDisplaySettingsFields & {
     id: string;
     name: string;
     materialTitle: string;
@@ -52,6 +58,7 @@ type View = {
     visibilityRevision?: number;
   };
   startAvailable?: boolean;
+  integrationDisplayStartBlocked?: boolean;
   flowMode?: "disabled" | "preview" | "enabled";
   participants: Participant[];
   withdrawals: Withdrawal[];
@@ -351,6 +358,7 @@ export default function ExperimentParticipantsPage({
                   className="session-primary-button"
                   disabled={
                     !view?.startAvailable ||
+                    view.integrationDisplayStartBlocked === true ||
                     r.hidden ||
                     busy ||
                     participants.length === 0 ||
@@ -359,9 +367,11 @@ export default function ExperimentParticipantsPage({
                   aria-describedby="experiment-start-gate"
                   onClick={() => void perform(`/${runId}/start`, {})}
                 >
-                  {view?.startAvailable
-                    ? view.flowMode === "enabled" ? "実施開始" : "実施開始（模擬検証専用）"
-                    : "実施開始（未公開）"}
+                  {view?.integrationDisplayStartBlocked
+                    ? "実施開始（設定を確認）"
+                    : view?.startAvailable
+                      ? view.flowMode === "enabled" ? "実施開始" : "実施開始（模擬検証専用）"
+                      : "実施開始（未公開）"}
                 </button>
               </div>
             </section>
@@ -379,8 +389,21 @@ export default function ExperimentParticipantsPage({
                 。参加者の完了・離脱・撤回記録は変更していません。
               </p>
             )}
+            <section className="material-panel" aria-labelledby="run-display-settings-heading">
+              <h3 id="run-display-settings-heading">統合マップの設定</h3>
+              {r.integrationKitDisplayMode && r.integrationNodeColorMode ? (
+                <dl className="run-detail-display-settings">
+                  <dt>キットの表示方式</dt>
+                  <dd>{integrationKitDisplayLabels[r.integrationKitDisplayMode]}</dd>
+                  <dt>ノードの色分け</dt>
+                  <dd>{integrationNodeColorLabels[r.integrationNodeColorMode]}</dd>
+                </dl>
+              ) : (
+                <p>従来の表示（実施作成時の設定なし）</p>
+              )}
+            </section>
             <p id="experiment-start-gate" className="participant-flow-gate">
-              {view?.flowMode === "enabled"
+              {view?.integrationDisplayStartBlocked ? integrationDisplayInvalidMessage : view?.flowMode === "enabled"
                 ? "学習者フローは有効です。登録した参加者が1人以上いる状態で、研究者が実施を開始してください。"
                 : view?.startAvailable
                   ? "模擬検証専用です。合成データだけを使用してください。開始には参加者Sessionが1人以上必要です。"

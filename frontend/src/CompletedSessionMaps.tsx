@@ -1,6 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { apiFetch, getObservationRevision, subscribeObservationContext } from "./auth-client";
 import { ReadOnlyMapSnapshot, type HistoricalMapSnapshot } from "./MapPage";
+import type { IntegrationNodeColorMode } from "./integration-display-settings";
+
+type ColorMode = { integrationNodeColorMode?: IntegrationNodeColorMode | null };
 
 type MapType = HistoricalMapSnapshot["mapType"];
 type MapStatus = "submitted" | "skipped" | "missing";
@@ -18,12 +21,13 @@ function initialSelection(): MapType | null {
   return mapTypes.find((type) => type === selected) ?? null;
 }
 
-export default function CompletedSessionMaps({ sessionId }: { sessionId: string }) {
+export default function CompletedSessionMaps({ sessionId, integrationNodeColorMode }: { sessionId: string } & ColorMode) {
   const revision = useSyncExternalStore(subscribeObservationContext, getObservationRevision);
-  return <CompletedMaps key={sessionId + ":" + revision} sessionId={sessionId} revision={revision} />;
+  return <CompletedMaps key={sessionId + ":" + revision} sessionId={sessionId} revision={revision}
+    integrationNodeColorMode={integrationNodeColorMode} />;
 }
 
-function CompletedMaps({ sessionId, revision }: { sessionId: string; revision: number }) {
+function CompletedMaps({ sessionId, revision, integrationNodeColorMode }: { sessionId: string; revision: number } & ColorMode) {
   const url = `/api/sessions/${sessionId}/completed-maps`;
   const [selected, setSelected] = useState(initialSelection);
   const [availability, setAvailability] = useState<MapAvailability[] | "error" | null>(null);
@@ -99,7 +103,8 @@ function CompletedMaps({ sessionId, revision }: { sessionId: string; revision: n
             })}
           </ul>
           {selected && availability.some((map) => map.mapType === selected && map.status === "submitted") && (
-            <CompletedMap key={selected} url={url + "/" + selected} type={selected} revision={revision} />
+            <CompletedMap key={selected} url={url + "/" + selected} type={selected} revision={revision}
+              integrationNodeColorMode={integrationNodeColorMode} />
           )}
         </>
       )}
@@ -107,7 +112,9 @@ function CompletedMaps({ sessionId, revision }: { sessionId: string; revision: n
   );
 }
 
-function CompletedMap({ url, type, revision }: { url: string; type: MapType; revision: number }) {
+function CompletedMap({ url, type, revision, integrationNodeColorMode }: {
+  url: string; type: MapType; revision: number;
+} & ColorMode) {
   const [snapshot, setSnapshot] = useState<HistoricalMapSnapshot | "error" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -127,5 +134,6 @@ function CompletedMap({ url, type, revision }: { url: string; type: MapType; rev
 
   if (snapshot === null) return <p role="status">マップを読み込んでいます…</p>;
   if (snapshot === "error") return <p role="alert">マップを開けませんでした。もう一度お試しください。</p>;
-  return <ReadOnlyMapSnapshot snapshot={snapshot} title={titles[type] + "（読み取り専用）"} allowZoom />;
+  return <ReadOnlyMapSnapshot snapshot={snapshot} title={titles[type] + "（読み取り専用）"}
+    integrationNodeColorMode={type === "INTEGRATION" ? integrationNodeColorMode : undefined} allowZoom />;
 }

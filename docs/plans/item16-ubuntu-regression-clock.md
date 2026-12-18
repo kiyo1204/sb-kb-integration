@@ -4,7 +4,7 @@
 
 項目15の統合版を起点に、Ubuntu・Node.js 22の隔離環境で新規人工DBの正式70項目を実行する。時計異常時の409、進行状態と受付の保存規則、旧timedとmanual_onlyを維持する。GitHub Actionsの正式ホストと、ローカルUbuntuの結果を個別に記録する。
 
-依頼書の作業ディレクトリは `C:/sb-kb-integration`。項目15の統合版は `C:/workspace/sb-kb-integration-run-parity` の `codex/run-parity-map-exports`、`b94083657d18d23cddcfbcc67e51a64d7b8231fe` に残っている。検証・報告は後者の実装を起点にする。前者の別ブランチと未追跡ファイルを保全する。
+項目15の統合版は独立作業ツリーの codex/run-parity-map-exports にあり、基準は b94083657d18d23cddcfbcc67e51a64d7b8231fe。検証・報告はこの実装を起点にし、正式作業ツリーと未追跡ファイルを保全する。
 
 ## 変更対象と影響
 

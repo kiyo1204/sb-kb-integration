@@ -1,4 +1,11 @@
+import { usesKbOriginColor } from "./integration-node-color";
 import { useCommandGuard, useMapCommands } from "./learner-commands";
+import {
+  readIntegrationDisplaySettings,
+  type IntegrationDisplaySettings,
+  type IntegrationDisplaySettingsFields,
+  type IntegrationNodeColorMode,
+} from "./integration-display-settings";
 import { LearnerMapActions } from "./LearnerMapControls";
 import { KitPartActions } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
@@ -47,6 +54,7 @@ type Concept = {
   updatedAt: string;
   isMergeResult?: boolean;
   isSeed?: boolean;
+  hasKbKitOrigin?: boolean;
 };
 
 type MergeConceptResponse = {
@@ -383,6 +391,7 @@ export type HistoricalMapSnapshot = {
     positionX: number;
     positionY: number;
     mergedIntoConceptId: string | null;
+    hasKbKitOrigin?: boolean;
   }>;
   links: Array<{
     labelPositionX?:number;
@@ -580,7 +589,7 @@ type LoadState =
   | { status: "error"; message: string };
 
 type SessionFlowResponse = {
-  session: {
+  session: IntegrationDisplaySettingsFields & {
     id: string;
     status: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
     protocolKey: string;
@@ -590,6 +599,7 @@ type SessionFlowResponse = {
   serverNow: string;
   currentMapSubmitted: boolean;
   canSkipKitBuild?: boolean;
+  kitBuildSkipped?: boolean;
   currentIntegrationMapExists: boolean;
   currentMapAutoSubmittedAt: string | null;
   currentStage: {
@@ -676,6 +686,12 @@ export default function MapPage({
     };
   }, []);
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [integrationDisplayScope, setIntegrationDisplayScope] = useState<{
+    mapId: string;
+    sessionId: string;
+    settings: IntegrationDisplaySettings | null;
+    kitBuildSkipped: boolean;
+  } | null>(null);
   const [activityLogWarning, setActivityLogWarning] = useState(false);
   const noteActivityLogFailure = useCallback(
     () => setActivityLogWarning(true),
@@ -2122,7 +2138,14 @@ export default function MapPage({
                   ...current.map.concepts.filter(
                     (concept) => !expectedIds.has(concept.id),
                   ),
-                  result.concept,
+                  {
+                    ...result.concept,
+                    // The acknowledged merge records these exact parents.
+                    // Preserve their projected origin until the server refresh.
+                    hasKbKitOrigin: current.map.concepts.some(
+                      (concept) => expectedIds.has(concept.id) && concept.hasKbKitOrigin === true,
+                    ),
+                  },
                 ],
                 links: current.map.links.map((link) => {
                   const updated = updatedLinksById.get(link.id);
@@ -2748,7 +2771,11 @@ export default function MapPage({
             status: "success",
             map: {
               ...current.map,
-              concepts: [...current.map.concepts, created],
+              concepts: [
+                ...current.map.concepts,
+                // A successful integration kit import creates IMPORTED_FROM.
+                current.map.type === "INTEGRATION" ? { ...created, hasKbKitOrigin: true } : created,
+              ],
               kitConcepts: current.map.kitConcepts.map((item) =>
                 item.kitConceptItemId === kitConceptItemId
                   ? { ...item, imported: true }
@@ -2781,6 +2808,7 @@ export default function MapPage({
 
     async function loadMap() {
       setState({ status: "loading" });
+      setIntegrationDisplayScope(null);
       setIntegrationDeadline(null);
       setIntegrationRemainingSeconds(null);
       setIntegrationDeadlineCheck(null);
@@ -2828,6 +2856,7 @@ export default function MapPage({
           blockEditing();
           return;
         }
+        let displayScope: typeof integrationDisplayScope = null;
         if (map.sessionStageId && map.sessionId) {
           const flowRequestedAt = performance.now();
           const flowResponse = await apiFetch(
@@ -2842,6 +2871,14 @@ export default function MapPage({
               flow.session.protocolKey !== map.sessionProtocolKey)) {
             blockEditing();
             return;
+          }
+          if (experimentMap && map.type === "INTEGRATION") {
+            displayScope = {
+              mapId: map.id,
+              sessionId: map.sessionId,
+              settings: readIntegrationDisplaySettings(flow.session),
+              kitBuildSkipped: flow.kitBuildSkipped === true,
+            };
           }
           const active = flow.currentStage;
           if (experimentMap && map.status === "DRAFT" && active?.id === map.sessionStageId) {
@@ -2918,6 +2955,7 @@ export default function MapPage({
             return;
           }
         }
+        setIntegrationDisplayScope(displayScope);
         setState({ status: "success", map });
         await reloadUndoRedoState(map.id);
       } catch {
@@ -3409,10 +3447,14 @@ export default function MapPage({
     state.map.type === "KB" ||
     state.map.type === "INTEGRATION"
   ) {
+    const displayScope = isLearner && integrationDisplayScope?.mapId === state.map.id &&
+      integrationDisplayScope.sessionId === learnerSessionId ? integrationDisplayScope : null;
     return (
       <MapEditorShell
         key={state.map.id + (deadlineSubmissionConfirmed ? ":deadline-submitted" : "")}
         map={state.map}
+        integrationDisplaySettings={displayScope?.settings ?? undefined}
+        integrationKbSkipped={displayScope?.kitBuildSkipped}
         isLearner={isLearner && state.map.sessionId !== null}
         activityLogWarning={activityLogWarning}
         integrationDeadlineLabel={integrationDeadlineLabel}
@@ -3897,6 +3939,8 @@ type MapEditorDrawerState =
 
 function MapEditorShell({
   map,
+  integrationDisplaySettings,
+  integrationKbSkipped,
   isLearner,
   activityLogWarning,
   integrationDeadlineLabel,
@@ -3946,6 +3990,8 @@ function MapEditorShell({
   onLinkPositionSave,
 }: {
   map: MapResponse;
+  integrationDisplaySettings?: IntegrationDisplaySettings;
+  integrationKbSkipped?: boolean;
   isLearner: boolean;
   activityLogWarning: boolean;
   integrationDeadlineLabel: string | null;
@@ -4937,12 +4983,14 @@ function MapEditorShell({
             alignIntegrationCanvas={isLearner && map.type === "INTEGRATION" &&
               (map.status === "DRAFT" || Boolean(deadlineLayout?.restore))}
             deadlineLayout={deadlineLayout}
+            integrationDisplaySettings={integrationDisplaySettings}
             integrationKbReference={isLearner && map.type === "INTEGRATION" &&
               map.sessionId && map.sessionStageId
               ? {
                 sessionId: map.sessionId,
                 available: !readOnly && !deadlineReached,
                 showLegacySb: map.sessionProtocolKey !== "SBKB_INTEGRATION_V1",
+                skipped: integrationKbSkipped,
               }
               : undefined}
             showZoomControls={isLearner || map.type === "GOAL"}
@@ -5473,6 +5521,8 @@ export function ConceptCanvas({
   kitConcepts,
   kitLinks,
   integrationKbReference,
+  integrationDisplaySettings,
+  integrationNodeColorMode = integrationDisplaySettings?.integrationNodeColorMode,
   alignIntegrationCanvas = false,
   deadlineLayout,
   readOnly,
@@ -5527,7 +5577,14 @@ export function ConceptCanvas({
   learnerPalette?: boolean;
   kitConcepts: KitConceptItem[];
   kitLinks: KitLinkItem[];
-  integrationKbReference?: { sessionId: string; available: boolean; showLegacySb: boolean } | { snapshot: HistoricalMapSnapshot | null };
+  integrationKbReference?: {
+    sessionId: string;
+    available: boolean;
+    showLegacySb: boolean;
+    skipped?: boolean;
+  } | { snapshot: HistoricalMapSnapshot | null };
+  integrationDisplaySettings?: IntegrationDisplaySettings;
+  integrationNodeColorMode?: IntegrationNodeColorMode | null;
   alignIntegrationCanvas?: boolean;
   deadlineLayout?: DeadlineCanvasLayout;
   readOnly: boolean;
@@ -5596,14 +5653,18 @@ export function ConceptCanvas({
     targetId?: string,
   ) => void;
 }) {
-  const [showKbReference, setShowKbReference] = useState(() => Boolean(integrationKbReference && "sessionId" in integrationKbReference));
+  const kitOnly = mapType === "INTEGRATION" &&
+    integrationDisplaySettings?.integrationKitDisplayMode === "kit_only";
+  const [showKbReference, setShowKbReference] = useState(() =>
+    !kitOnly && Boolean(integrationKbReference && "sessionId" in integrationKbReference),
+  );
   const restoredView = deadlineLayout?.restore;
   const [materialsOpen, setMaterialsOpen] = useState(restoredView?.materialsOpen ?? false);
   const [materialsSize, setMaterialsSize] = useState(restoredView?.materialsSize ?? 2);
   const materialsId = useId();
   const referenceButton = useRef<HTMLButtonElement>(null);
   const showLegacySb = integrationKbReference && "sessionId" in integrationKbReference && integrationKbReference.showLegacySb;
-  const canShowKbReference = integrationKbReference &&
+  const canShowKbReference = !kitOnly && integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
   const alignIntegration = alignIntegrationCanvas && mapType === "INTEGRATION" && Boolean(integrationKbReference);
@@ -7387,6 +7448,8 @@ export function ConceptCanvas({
       className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}`}
       ref={canvasSectionRef}
       data-editor-locked={alignIntegration ? readOnly : undefined}
+      data-integration-kit-display-mode={integrationDisplaySettings?.integrationKitDisplayMode}
+      data-integration-node-color-mode={integrationDisplaySettings?.integrationNodeColorMode}
       aria-label="マップ表示領域"
       style={integrationKbReference ? {
         "--integration-materials-width": `${25 + materialsSize * 8}%`,
@@ -7408,15 +7471,17 @@ export function ConceptCanvas({
         <div id={materialsId} className="integration-materials-content" data-open={materialsOpen}>
           {integrationKbReference && (
             <>
-              <div className="integration-source-tabs" role="group" aria-label="表示する資料">
-                <button ref={referenceButton} type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
-                  disabled={!canShowKbReference} onClick={() => {
-                    setPaletteSearchSize(undefined);
-                    setShowKbReference(true);
-                  }}>{showLegacySb ? "参照マップ" : "KBマップを参照"}</button>
-                <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
-                  onClick={() => setShowKbReference(false)}>キット一覧</button>
-              </div>
+              {!kitOnly && (
+                <div className="integration-source-tabs" role="group" aria-label="表示する資料">
+                  <button ref={referenceButton} type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
+                    disabled={!canShowKbReference} onClick={() => {
+                      setPaletteSearchSize(undefined);
+                      setShowKbReference(true);
+                    }}>{showLegacySb ? "参照マップ" : "KBマップを参照"}</button>
+                  <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
+                    onClick={() => setShowKbReference(false)}>キット一覧</button>
+                </div>
+              )}
               <label className={`integration-materials-size${kbReferenceVisible ? "" : " is-width-only"}`}>
                 表示サイズ
                 <input type="range" min={0} max={4} value={materialsSize}
@@ -7437,7 +7502,9 @@ export function ConceptCanvas({
               {"sessionId" in integrationKbReference ? (
                 <>
                   {showLegacySb && <SubmittedMapReference key={`prior:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="PRIOR" />}
-                  <SubmittedMapReference key={`kb:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="KB" />
+                  {integrationKbReference.skipped
+                    ? <p role="status">{skippedKbReferenceMessage}</p>
+                    : <SubmittedMapReference key={`kb:${integrationKbReference.sessionId}`} sessionId={integrationKbReference.sessionId} mapType="KB" />}
                 </>
               ) : integrationKbReference.snapshot ? (
                 <ReadOnlyMapSnapshot snapshot={integrationKbReference.snapshot} title="本人のKit-Build練習マップ" allowZoom />
@@ -8112,7 +8179,7 @@ export function ConceptCanvas({
 
             return (
               <article
-                className={`concept-node${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${showMapContents && contentHighlight?.kind === "concept" && contentHighlight.id === concept.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
+                className={`concept-node${usesKbOriginColor(mapType, integrationNodeColorMode, concept.hasKbKitOrigin) ? " is-kb-kit-origin" : ""}${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${showMapContents && contentHighlight?.kind === "concept" && contentHighlight.id === concept.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
                 key={concept.id}
                 role="listitem"
                 tabIndex={canOpenConceptDrawer ? 0 : undefined}
@@ -8604,6 +8671,8 @@ export function ConceptCanvas({
   );
 }
 
+const skippedKbReferenceMessage = "Kit-Buildをスキップしたため、参照マップはありません。";
+
 function SubmittedMapReference({ sessionId, mapType }: { sessionId: string; mapType: "PRIOR" | "KB" }) {
   const name = mapType === "PRIOR" ? "Scratch-Build" : "Kit-Build";
   const route = mapType === "PRIOR" ? "integration-prior-reference" : "integration-kb-reference";
@@ -8639,7 +8708,7 @@ function SubmittedMapReference({ sessionId, mapType }: { sessionId: string; mapT
   }, [sessionId, mapType, route]);
 
   if (reference === null) return <p role="status">{name}マップを読み込んでいます…</p>;
-  if (reference === "skipped") return <p role="status">Kit-Buildをスキップしたため、参照マップはありません。</p>;
+  if (reference === "skipped") return <p role="status">{skippedKbReferenceMessage}</p>;
   if (reference === "unavailable") return <p role="status">参照できる提出済み{name}マップがありません。</p>;
   if (reference === "error") return <p role="alert">{name}マップを取得できませんでした。接続を確認してください。</p>;
   return <ReadOnlyMapSnapshot snapshot={reference} title={`本人が提出した${name}マップ`} allowZoom />;
@@ -8649,6 +8718,7 @@ export function ReadOnlyMapSnapshot({
   snapshot,
   title,
   allowZoom = false,
+  integrationNodeColorMode,
   highlightedConceptIds,
   highlightedLinkIds,
   historyConceptChangeKinds,
@@ -8657,6 +8727,7 @@ export function ReadOnlyMapSnapshot({
   snapshot: HistoricalMapSnapshot;
   title: string;
   allowZoom?: boolean;
+  integrationNodeColorMode?: IntegrationNodeColorMode | null;
   highlightedConceptIds?: ReadonlySet<string>;
   highlightedLinkIds?: ReadonlySet<string>;
   historyConceptChangeKinds?: ReadonlyMap<
@@ -8727,6 +8798,7 @@ export function ReadOnlyMapSnapshot({
       <ConceptCanvas
         mapId={snapshot.mapId}
         mapType={snapshot.mapType}
+        integrationNodeColorMode={integrationNodeColorMode}
         concepts={concepts}
         links={links}
         highlightedConceptIds={highlightedConceptIds}

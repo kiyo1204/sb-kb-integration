@@ -1,219 +1,389 @@
-# Stage 1研究用学習システム — SB/KB Integration
+# SB/KB Integration 研究用学習システム
 
-授業後の概念マップの作成・再構成を支援し、学習過程を研究者が検証できるようにする**開発・模擬研究用プロトタイプ**です。Scratch-Build、Kit-Build、統合マップ、操作履歴、研究イベント、研究者向け分析・出力を扱います。
+Scratch-Build（SB）、Kit-Build（KB）、統合マップの作成と学習過程の記録・分析を支援する Web アプリです。研究者は教材・実施・参加者を管理し、学習者は割り当てられたコードで活動します。
 
 > [!WARNING]
-> **実研究データ・本番研究への利用は想定していません。** 既定構成はローカル開発用で、HTTPSや研究者ごとのアカウント分離は備えていません。実参加者の情報や本番DBを使って検証しないでください。
+> 既定の Compose はローカル開発・人工データによる模擬利用向けです。実研究データを入力しないでください。実研究には HTTPS、アクセス制御、バックアップ、倫理・運用手順の別途審査が必要です。
 
 ## 目次
 
-- [システム概要](#システム概要)
-- [クイックスタート](#クイックスタート)
-- [学習フローと操作練習](#学習フローと操作練習)
-- [参加者Sessionの登録取消](#参加者sessionの登録取消)
-- [研究データと出力](#研究データと出力)
-- [開発・テスト](#開発テスト)
-- [実験用4活動フローの有効化](#実験用4活動フローの有効化)
-- [LANでの模擬利用](#lanでの模擬利用)
-- [安全上の注意と運用制約](#安全上の注意と運用制約)
-- [関連ドキュメント](#関連ドキュメント)
+- [システム構成](#architecture)
+- [初回構築の流れ](#first-steps)
+- [Windows の準備](#windows-setup)
+- [ソースコードの取得](#source)
+- [環境変数の設定](#environment)
+- [初回起動と DB 移行](#first-start)
+- [更新と再起動](#updates)
+- [画面の利用](#using-the-app)
+- [LAN での模擬利用](#lan)
+- [データ保全](#data-safety)
+- [トラブルシューティング](#troubleshooting)
+- [開発と検証](#development)
+- [関連資料](#references)
 
-## システム概要
+<a name="architecture"></a>
+## システム構成
 
-| 項目 | 内容 |
+| 構成 | 役割 |
 | --- | --- |
-| フロントエンド | React / TypeScript / Vite |
-| API | Express / TypeScript |
-| データベース | PostgreSQL |
-| 起動 | Docker Compose |
-| ローカル画面 | <http://localhost:5173>（既定） |
-| 主要な利用者 | 学習者、研究者 |
-| 対象用途 | ローカル開発、合成データを用いた模擬実験、研究イベントの検証 |
+| ブラウザー | 既定では http://localhost:5173 を開きます |
+| frontend | React / Vite。画面を配信し、/api を API に転送します |
+| api | Express / Node.js。認証、マップ、実施、研究出力を処理します |
+| db | PostgreSQL 17。データを名前付きボリューム `postgres_data` に保存します |
+| Docker Compose | 3 サービスのネットワーク、起動順、永続ボリュームを管理します |
 
-学習者は、割り当てられたアクセスコードで自分のSessionを開き、学習活動とマップ操作を行います。研究者は教材・実施・参加者の管理、マップの状態や履歴の確認、手動評価、JSON/CSV/Excel出力を行えます。API側で利用者の役割とSessionへのアクセス権を検証します。
-
-### 主な機能
-
-- Concept / Link の作成・編集・移動・削除・接続・再接続、Kit部品の取り込み、Conceptの統合
-- 学習者のUndo / Redo、研究者による保存済み履歴の再生、初期スナップショットとProvenanceの追跡
-- Kit-BuildのGoal Mapとの一致確認（**明示的な確認操作時**）。一致結果を学習の総合点数として扱いません
-- 研究イベント・操作ログの取得、未送信データの再送と受信状態の確認
-- 研究者向け分析、JSON / CSV、実施単位の**11シートExcel**出力
-- 旧プロトコルの既存データ・操作履歴との互換性
-
-## クイックスタート
-
-### 必要なもの
-
-- Git
-- Docker Desktop（Docker Compose v2を含む）
-- PowerShell（以下はWindowsでの例）
-
-通常のDocker起動では、Node.jsやPostgreSQLをホストPCへ個別にインストールする必要はありません。ホスト上でテストを実行する場合は、Node.jsと各ディレクトリのnpm依存関係が別途必要です。
-
-### 1. 設定ファイルを準備
-
-リポジトリのルートで実行します。
-
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-$bytes = New-Object byte[] 48
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-[Convert]::ToBase64String($bytes) # 出力を .env の RESEARCHER_API_TOKEN に設定
-$rng.Dispose()
+```mermaid
+flowchart LR
+  B[ブラウザー] --> F[frontend / Vite]
+  F -->|/api| A[api / Express]
+  A --> D[(db / PostgreSQL)]
+  D --> V[(postgres_data)]
 ```
 
-`.env` の `RESEARCHER_API_TOKEN` に**32文字以上のランダムな秘密値**を設定してください。設定しないとAPIは起動できません。`.env`、トークン、DBパスワードはGitへコミットしないでください。
+Dockerfile は Node 22 Alpine、Compose は PostgreSQL 17 Alpine を使用します。タグはパッチ版まで固定していません。ホストでの開発には Node 22.12 以上など、依存パッケージの要件を満たすサポート中の LTS を使用してください。Docker だけで起動する場合、ホストへの Node.js・PostgreSQL の個別導入は不要です。
 
-既定では `FRONTEND_BIND_ADDRESS=127.0.0.1` です。APIとDBのホスト公開もループバックに限定されています。`.env.example` のDBパスワードは開発専用の例です。
+<a name="first-steps"></a>
+## 初回構築の流れ
 
-### 2. 初回起動とDB移行
+1. [Windows と仮想化の要件](#windows-setup)を確認します。
+2. WSL 2 を準備します。
+3. Docker Desktop を導入して Engine を確認します。
+4. Git を準備します。
+5. [ソースコードを取得](#source)します。
+6. [環境変数を設定](#environment)します。
+7. [イメージをビルドして PostgreSQL を起動](#first-start)します。
+8. 一時 API コンテナで DB を移行します。
+9. API とフロントエンドを起動します。
+10. 必要に応じて開発用初期データを登録します。
+11. ブラウザーでローカル画面を開きます。
+12. [研究者画面にログイン](#using-the-app)して実施を準備します。次回以降は[更新と再起動](#updates)を参照してください。
+
+<a name="windows-setup"></a>
+## Windows の準備
+
+### 事前確認
+
+Windows 11 のバージョンは `winver` で確認します。確認時点の Docker 公式要件は Windows 11 23H2（ビルド 22631）以降の対象エディション、WSL 2.1.5 以上、8 GB RAM、SLAT 対応 64 ビット CPU と仮想化機能です。対応エディション、最新要件、ディスク空き容量は公式ページで確認してください。BIOS/UEFI の仮想化設定や Windows 機能の変更には管理者や組織の許可が必要な場合があります。タスク マネージャーの「パフォーマンス」→「CPU」で仮想化の状態を確認できます。インターネット接続とイメージ保存用の空き容量を確保します。
+
+### WSL 2
+
+WSL 2 は Linux コンテナを動かす基盤です。未導入なら**管理者として起動した PowerShell** で次を実行し、求められたら再起動します。
 
 ```powershell
-$ErrorActionPreference = 'Stop'
+wsl --install
+```
+
+導入済みなら通常の PowerShell で状態を確認します。
+
+```powershell
+wsl --version
+wsl --status
+wsl -l -v
+```
+
+更新が必要な場合は組織の手順に従って `wsl --update` を実行します。再起動を求められたら保存中の作業を終えて再起動し、再確認します。Docker が使用する WSL の条件は [Docker の Windows 要件](https://docs.docker.com/desktop/setup/install/windows-install/) と [Microsoft の WSL 導入手順](https://learn.microsoft.com/windows/wsl/install) を確認してください。
+
+### Docker Desktop
+
+1. [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) から CPU に合うインストーラーを取得します。
+2. インストーラーを起動し、WSL 2 バックエンドを選択します。全ユーザー向けの導入など、管理者権限を求められる場合があります。
+3. Docker Desktop を開き、Linux コンテナの Engine が起動するまで待ちます。
+4. 通常の PowerShell で確認します。
+
+```powershell
+docker --version
+docker compose version
+docker version
 docker info
-if ($LASTEXITCODE -ne 0) { throw 'Docker is unavailable; stop' }
-docker compose up -d --wait db
-if ($LASTEXITCODE -ne 0) { throw 'Database did not start healthy; stop' }
-docker compose run --rm --no-deps api npm run db:migrate -- up
-if ($LASTEXITCODE -ne 0) { throw 'Database migration failed; stop' }
-docker compose up --build -d --wait api frontend
-if ($LASTEXITCODE -ne 0) { throw 'API or Web did not start healthy; stop' }
-docker compose exec api npm run db:seed:dev
-if ($LASTEXITCODE -ne 0) { throw 'Development seed failed; stop' }
 ```
 
-既存の `.env` は上書きしません。.envを新規作成した場合は、起動前にPostgreSQL名・ユーザー・パスワードと研究者コードを設定します。研究者コードは上のPowerShell 5.1対応コマンドで生成できます。DBだけを正常化まで起動し、一時APIコンテナーで現在のコードに含まれる未適用migrationを適用して成功を確認してから、常駐APIとWebを起動します。これにより、新しいKit-Buildフィードバック設定を含むmigrationもAPI・Web起動前に適用されます。どのコマンドも失敗したら、その場で停止し、後続コマンドへ進まないでください。実研究DBには適用しないでください。
+最初の 2 つは CLI の確認です。`docker version` に Server が表示され、`docker info` が成功すれば Engine に接続できています。必要なら `docker run --rm hello-world` でイメージ取得と実行を確認できます。
 
-`db:seed:dev` は開発用Goal Map / Kitを登録します。既存DBでの再実行が必要かは用途を確認してください。実施区分の既定値は通常実施です。
+> [!NOTE]
+> Docker Desktop の利用条件は所属組織で確認してください。[公式ライセンス案内](https://docs.docker.com/subscription-billing/desktop-license/) では教育・個人利用等の条件と、有償契約が必要な利用を区別しています。アクセス拒否時に権限を独断で変更しないでください。
 
-### 3. ブラウザーを開く
+### Git
 
-<http://localhost:5173> にアクセスし、研究者コードでログインします。研究者画面から教材・Kit、実施、参加者を準備し、発行した**学習者用コード**を学習者へ渡します。研究者コードは学習者に共有しません。
+[Git for Windows](https://git-scm.com/download/win) をインストールし、新しい PowerShell で `git --version` を確認します。非公開リポジトリは GitHub のアクセス権が必要です。認証は Git Credential Manager などの正規の方法で行います。
 
-### 4. 再開と停止
+<a name="source"></a>
+## ソースコードの取得
+
+新規取得では、書き込み可能な親ディレクトリで実行します。以下は例です。
 
 ```powershell
-# 停止（DBデータを保持）
-docker compose down
+Set-Location $HOME
+git clone https://github.com/kiyo1204/sb-kb-integration.git
+if ($LASTEXITCODE -ne 0) { throw '取得に失敗しました' }
+Set-Location sb-kb-integration
+Get-ChildItem -Name
 ```
 
-停止した環境を再開するときは `docker compose up -d --wait` を使います。通常LANでは `scripts/stop-lan.ps1` で停止し、再開時は `scripts/start-lan.ps1` を実行してください。コードを更新して新しいmigrationが含まれる場合は、API・Webを起動する前に上の「初回起動とDB移行」と同じ順序でDB起動・migrationを済ませてからLAN起動スクリプトを使います。
+`README.md`、`compose.yaml`、`.env.example`、`frontend`、`backend` がある場所がリポジトリのルートです。以後のコマンドは特記がなければここで実行します。取得済みの場合はそのルートに移動し、`git status` で未コミット変更を確認してください。
 
-統合マップの期限設定を追加する版への切替では、実施の新規作成をいったん止め、旧APIを全台停止して自動提出ジョブが終了したことを確認してください。DB移行を済ませて新版API・Webを起動し、旧APIが残っていないことを確認してから期限なし実施を作成します。作成後の復旧には、保存済みの期限なし設定を認識して自動提出から除外できる版を使ってください。
+<a name="environment"></a>
+## 環境変数の設定
 
-**`docker compose down -v` は実行しないでください。** `docker compose down` はコンテナーを停止・削除しますが、名前付きの `postgres_data` ボリュームを保持します。データを保持したまま停止・再開できます。DBを消す `down -v` やリセットは行わないでください。通常の停止にリセットや破壊的migrationを組み込まないでください。
+`.env.example` は公開可能な設定例、`.env` は Compose が読むローカル設定です。新規作成時だけ次を実行します。既存の `.env` がある場合は上書きせず、管理者に確認してください。
 
-## 学習フローと操作練習
+```powershell
+if (Test-Path -LiteralPath .env) { throw '.env は既に存在します' }
+Copy-Item -LiteralPath .env.example -Destination .env
+Get-Item -Force -LiteralPath .env | Select-Object Name
+```
 
-このリポジトリには、作成するSessionの種類により**異なるフロー**があります。混同しないようにしてください。
+名前が `.env.txt` でないことを確認します。エディターで `.env` を開き、DB パスワードと研究者コードを設定します。研究者コードは 32 文字以上の安全なランダム値を使います。新規作成直後の設定例にランダム値を設定するには、次を使用できます。秘密値は画面に表示しません。
 
-### Stage 1の新規Session：5活動（`STAGE1_5`）
+```powershell
+# 新規にコピーした .env にだけ使用する
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+try {
+    $bytes = New-Object byte[] 32
+    $rng.GetBytes($bytes)
+    $dbPassword = ([BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
+    $rng.GetBytes($bytes)
+    $researcherToken = ([BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
+    $settings = [IO.File]::ReadAllText((Join-Path (Get-Location) '.env'))
+    $settings = $settings -replace '(?m)^POSTGRES_PASSWORD=.*$', "POSTGRES_PASSWORD=$dbPassword"
+    $settings = $settings -replace '(?m)^RESEARCHER_API_TOKEN=.*$', "RESEARCHER_API_TOKEN=$researcherToken"
+    [IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), $settings, [Text.UTF8Encoding]::new($false))
+} finally {
+    $rng.Dispose()
+    Remove-Variable bytes,dbPassword,researcherToken,settings -ErrorAction SilentlyContinue
+}
+```
 
-1. 動画視聴
-2. 学習者マップ作成（Scratch-Build）
-3. Kit-Build
-4. 統合マップ作成
-5. アンケート（自由記述・単一選択・段階評価）
-
-新規作成時に実験群・統制群は設定せず、`study_group` は `null` です。Scratch-Buildの初期概念は選ばれたKitの一部から配置され、初期概念は移動・リンク接続できますが名前変更・削除はできません。Kit-Buildの一致判定は確認ボタンを押したときに表示され、提出時はサーバーが最新の保存内容を判定します。この版で新しく作成する通常実施とリハーサル実施では、統合マップに制限時間はありません。「続ける」で作業を再開でき、学習者が「最終提出」してから「次へ」で完了します。作成済みの実施は、後から登録した参加者も含めて従来の制限時間と自動提出を維持します。教材の秒数は期限ありの実施とR05検証に使われます。
-
-旧 `STAGE1_4`（4活動）・`STAGE1_6`（群別6活動）の記録・条件・評価は保持します。旧評価 `assessment` と新アンケート `survey` は別の項目です。[詳細仕様](docs/session-flow-survey.md)を参照してください。
-
-### 実験用の4活動（`SBKB_INTEGRATION_V1`）
-
-**授業・動画 → Scratch-Build → Kit-Build → 統合マップ**の実施フローです。教材の完成登録・実施作成・参加者登録を行い、研究者が実施開始を確定します。通常Composeでは**既定で無効**です。有効化の条件は後述します。
-
-## 参加者Sessionの登録取消
-
-実験用4活動（`SBKB_INTEGRATION_V1`）では、研究者の実施詳細ページ「セッションの削除」から、**準備中・未開始・端末未接続・学習記録なし**の参加者Sessionに限り、確認付きで**登録取消（論理削除）**できます。実施開始後や、端末登録候補・学習記録のあるSessionは取り消せません。サーバーとDBが最終条件を検証します。
-
-取消後のアクセスコードは失効し、当該Sessionは通常の参加者一覧・登録人数・実施単位の `research.json` / `research.csv` / **11シート `research.xlsx`** の対象から外れます。一方、**Session・Stage・登録対応・監査記録は物理削除しません**。「登録取消履歴」から対象ラベル・Session ID・取消日時を確認できます。以前ダウンロードした出力ファイルや端末上の記録は自動消去されません。
-
-操作手順、取消条件、通信断・エラー時の確認方法、履歴・コード・出力の扱いは **[実験用Session登録取消の運用ガイド](docs/experiment-session-withdrawal.md)** を参照してください。これは旧Stage 1のデータ削除とは別機能であり、実研究データの完全消去を保証するものではありません。
-
-### P02からの操作練習
-
-実験用4活動の参加者は、P02「活動の案内」から、本番の研究用マップとは独立した操作練習を行います。
-
-- 練習順序は **Scratch-Build → Kit-Build → 統合マップ**。各練習で必要な操作を終えると、次の練習を選べます。
-- 途中で前の練習に戻っても、同じ練習画面内のマップ・達成状態は維持されます。
-- 3モードすべてを完了するまで、P02の「セッションを開始」は利用できません。
-- 練習終了後はP02に戻り、同じタブで再読み込み（F5）しても完了条件と端末登録を引き継いで開始できます。
-- **練習用Concept / Linkは学習Sessionの保存Mapや研究イベントに記録しない設計**です。研究データへの非混入を合成APIブラウザーテストと隔離DB検証で確認しています。
-
-練習完了状態はそのタブ内のSessionとアクセスコードに紐付きます。他の端末や別Sessionへ一律に引き継ぐものではありません。画面幅390pxでもKit部品のドラッグ・接続・再接続を操作できるよう検証しています。
-
-## 研究データと出力
-
-### 記録と分析
-
-保存されるマップにはConcept / Link、接続、操作履歴、初期状態、Provenanceを含む情報があります。研究者は履歴再生、Map比較、U/I/P/V手動評価、振り返りメモ等を利用できます。
-
-ブラウザー観測は一時キューに保持され、再接続時に送信されます。送信済み／確認済み／欠損可能性を区別して扱います。**配信報告がないことは、欠損がない証拠ではありません。** 履歴・スナップショットが不足する場合、再生・差分・保存状態を推測で補完しません。
-
-### 出力形式
-
-| 出力 | 主な用途 |
+| 変数 | 用途・設定 |
 | --- | --- |
-| Session生データJSON | Session、Stage、保存Map、イベント、履歴等の確認 |
-| 共通／用途別CSV、イベントJSON、ZIP | 絞り込み研究イベントや操作履歴の抽出 |
-| 実施単位 `research.json` / `research.csv` | 実施に属するSessionの状態や研究データの照合 |
-| `research.xlsx` | **Overview、Events、Map_Operations、Activity_Times、Map_States、Operations、System_Events、Researcher_Events、SB_Analysis、KB_Analysis、Integration_Analysis** の11シート |
+| `POSTGRES_DB` / `POSTGRES_USER` | 必須。開発用 DB 名とユーザー。例の値を変更できます |
+| `POSTGRES_PASSWORD` | 必須。URL に安全な英数字等のランダム値。既存 DB のパスワードは設定変更だけでは変わりません |
+| `POSTGRES_PORT` | 任意。ホスト側 DB ポート、既定 5432。公開先は 127.0.0.1 |
+| `API_PORT` | 任意。ホスト側 API ポート、既定 3000。公開先は 127.0.0.1 |
+| `FRONTEND_PORT` | 任意。画面のホスト側ポート、既定 5173 |
+| `RESEARCHER_API_TOKEN` | 必須。共有研究者コード。32 文字以上のランダム値を設定 |
+| `FRONTEND_BIND_ADDRESS` | 任意。既定 127.0.0.1。通常は変更しません |
+| `STAGE1_EXPERIMENT_LEARNER_ENABLED` | 任意。実験用4活動の利用フラグ。既定 0、模擬利用時に明示的に 1 |
+| `STAGE1_NULL_INTEGRATION_SECONDS_WRITES` | 任意。既定 0。期限なし設定の書き込み切替。運用設計を確認してから変更 |
+| `STAGE1_INTEGRATION_DISPLAY_SETTINGS_WRITES` | 任意。既定 0。統合マップの2条件を選んで実施を作成する場合は、移行済みの分離環境で明示的に 1 |
 
-実施詳細からは、通常・リハーサル実施の[操作ログ（閲覧用）Excel](docs/readable-operation-workbook.md)も取得できます。リハーサル実施では、Kit-Buildをスキップした参加者の記録も含み、ファイル名に「リハーサル」が入ります。
+.env、コード、パスワードを Git、URL、チャット、ログに含めないでください。環境変数変更後は `restart` だけでは反映されません。[更新と再起動](#updates) を参照してください。
 
-実施単位の3形式（JSON/CSV/11シートExcel）は、登録取消済みSessionを**通常の出力対象から除外**します。ただしDB上の登録・監査履歴および既に取得済みの出力は保持されます。[登録取消の運用ガイド](docs/experiment-session-withdrawal.md)で範囲を確認してください。
+<a name="first-start"></a>
+## 初回起動と DB 移行
 
-Excelは派生出力であり、既存のJSON/CSVを置き換える原本ではありません。Excelの行・セル・展開サイズ等には上限があり、上限超過時は一部切り捨てではなくエラーになります。[Excel仕様](docs/research-workbook-11-sheets.md)・[イベント出力仕様](docs/research-event-export.md)を参照してください。
+DB はデータを保存する仕組みです。テーブルは参加者やマップなどの行を保存します。**マイグレーション**はテーブルや制約の変更履歴を順に適用する処理です。適用履歴は DB に記録されます。開発用 seed はサンプル教材の登録であり、イメージのビルドは実行環境を作る処理です。
 
-## 開発・テスト
+> [!WARNING]
+> 以下は新規のローカル開発環境向けです。既存データがある場合は先に [更新手順](#updates) を確認してください。移行に失敗したら後続処理へ進まないでください。
 
-### 静的チェックとビルド
+ルートで Docker Desktop を起動後、以下の補助関数を同じ PowerShell に定義します。PowerShell 5.1 では外部コマンドの失敗時に `$LASTEXITCODE` を確認します。
 
-ホスト側にNode.js / npmと依存関係がある場合、リポジトリのルートから実行します。
+```powershell
+function Invoke-CheckedDocker {
+    & docker @args
+    if ($LASTEXITCODE -ne 0) { throw "Docker コマンド失敗。ここで停止してください" }
+}
+Invoke-CheckedDocker info
+Invoke-CheckedDocker compose config --quiet
+Invoke-CheckedDocker compose build api frontend
+```
+
+`config --quiet` は設定の構文と必須変数を確認します。設定内容をそのまま出力すると秘密値が表示されるため、通常の `config` 出力を共有しないでください。ビルドが成功したら DB だけを起動します。
+
+```powershell
+Invoke-CheckedDocker compose up -d --wait db
+Invoke-CheckedDocker compose ps
+```
+
+`db` が healthy になってから、**ビルド済みの新しい API イメージ**で移行します。`run --rm` は一時コンテナを終了後に削除し、`--no-deps` は依存サービスを起動しません。
+
+```powershell
+Invoke-CheckedDocker compose run --rm --no-deps api npm run db:migrate -- up
+```
+
+移行が終了コード 0 で完了したら API と画面を起動します。人工DBで再適用を確認する場合は、APIを起動する前に同じ移行コマンドを実行します。未適用の移行がなければ変更は入りません。
+
+```powershell
+Invoke-CheckedDocker compose up -d --wait api frontend
+Invoke-CheckedDocker compose ps
+```
+
+`db`、`api`、`frontend` が healthy になったら [ローカル画面](http://localhost:5173) を開きます。ポートを変更した場合は `FRONTEND_PORT` を使います。人工教材が必要な開発環境だけで次を実行します。
+
+```powershell
+Invoke-CheckedDocker compose exec api npm run db:seed:dev
+```
+
+これは開発用のゴールマップと Kit を登録します。実験用教材の完成登録は別途必要です。
+
+<a name="updates"></a>
+## 更新と再起動
+
+### データを保持して起動・停止
+
+変更がない通常利用では `docker compose up -d --wait` で起動し、`docker compose ps` で状態を確認します。既存の停止コンテナをそのまま起動する場合は `docker compose start`、一時停止には `docker compose stop` を使います。`restart` は同じ設定のコンテナを再起動します。`down` はコンテナとネットワークを取り除き、名前付き DB ボリュームは保持します。`build` はイメージを作成し、起動は行いません。
+
+> [!CAUTION]
+> `docker compose down -v` は DB ボリュームを削除します。通常の停止・更新には使わないでください。
+
+### コード更新時
+
+1. 現在の `git status` と `git log -1 --oneline` を確認します。変更がある場合は更新前に所有者と調整します。
+2. 対象 DB と稼働サービスを確認し、権限を持つ担当者がバックアップと分離環境での復元可能性を確認します。
+3. 利用者に停止を案内し、`docker compose stop frontend api` で旧 API を停止します。自動提出処理が停止し、他の API インスタンスが残っていないことを確認します。
+4. `git fetch` で取得し、変更内容と対象ブランチを確認します。クリーンな作業ツリーで更新方針に従って新版を取得します。未コミット変更を破棄しないでください。
+5. `docker compose build api frontend`、`docker compose up -d --wait db`、`docker compose run --rm --no-deps api npm run db:migrate -- up` の順に、各終了コードを確認します。上記の `Invoke-CheckedDocker` を使うと失敗時に停止できます。
+6. 移行成功後に `docker compose up -d --wait api frontend`、`docker compose ps` を実行し、画面と対象実施の状態を確認します。
+
+この版では `1791370000000_add_integration_display_settings` が実施に2列を追加します。既存実施の設定は両方 `NULL` のままです。API のヘルスチェックは DB 接続を確認するため、移行コマンドの完了と起動後の実施詳細も確認してください。
+
+移行失敗時は API を再開せず、移行履歴とバックアップを担当者が調査します。明示設定付きの実施が保存された DB では、この移行の down が実行を拒否します。書き込みを止める場合は、互換 API を稼働させたまま表示設定フラグを 0 に戻し、API を再作成します。既存の明示条件はそのまま使われます。復元が必要な場合は分離環境でバックアップを確認し、対象と差分を調べてから復旧を判断します。期限なし設定への切替時も、旧 API と自動提出処理が停止したことを確認してください。
+
+<a name="using-the-app"></a>
+## 画面の利用
+
+1. ローカル画面で研究者用コードを入力します。学習者用コードは参加者ごとに発行される別の資格です。
+2. 教材を作成し、ゴールマップと Kit を準備して教材を完成登録します。
+3. 実施を作成し、通常実施またはリハーサル実施を選択します。参加者を仮名で登録し、発行した利用コードを本人だけに渡します。
+4. 実験用4活動を模擬利用する場合は、移行後に `STAGE1_EXPERIMENT_LEARNER_ENABLED=1` を設定し、`docker compose up -d --no-deps --force-recreate api` で API を再作成します。初期値 0 では実験用の開始・編集・提出を利用できません。
+5. 研究者が開始を確定し、学習者は動画・授業確認、SB、KB、統合マップの順に進みます。練習画面では各モードの課題を完了して開始します。新規の期限なし実施（`manual_only`）は学習者が最終提出します。既存の期限付き実施（`timed`）は元の期限で自動提出します。
+
+Stage 1 の新規セッションの5活動（`STAGE1_5`）にはアンケートがあります。旧 `STAGE1_4`、`STAGE1_6` の記録も保持します。実験用 `SBKB_INTEGRATION_V1` は上記4活動で、現行仕様ではアンケート回答 CSV は利用できません。リハーサルでは KB スキップが可能で、保存済み下書きを保持し正式提出には数えません。
+
+### 統合マップの実験条件
+
+人工データで2条件を確認するときは、DB 移行後に `STAGE1_INTEGRATION_DISPLAY_SETTINGS_WRITES=1` を設定して API を再作成します。通常実施、リハーサル実施のどちらでも、実施作成画面で2項目を独立に選べます。
+
+| キット表示方式 | ノード色分け | 学習者の統合編集 |
+| --- | --- | --- |
+| KBマップとキットを切り替え（`kb_and_kit`） | すべて同じ色で表示する（`uniform`） | KB参照とキット一覧を切り替え。全ノード通常色。新規作成時の既定値 |
+| KBマップとキットを切り替え（`kb_and_kit`） | KB由来のノードを色分けする（`by_origin`） | KB参照とキット一覧を切り替え。KB由来を含む概念を色分け |
+| キットのみ（`kit_only`） | すべて同じ色で表示する（`uniform`） | キット一覧を表示。全ノード通常色 |
+| キットのみ（`kit_only`） | KB由来のノードを色分けする（`by_origin`） | キット一覧を表示。KB由来を含む概念を色分け |
+
+設定は実施作成時に固定され、実施詳細で確認できます。後から登録した参加者にも適用されます。既存実施は両方 `NULL` で、従来の KB 参照と通常色を維持します。リハーサルで KB をスキップした場合は、切り替え条件でも KB を参照できない理由が表示され、キットで統合を続けられます。練習と研究者の提出済みマップ閲覧は従来どおりです。
+
+### 研究データの確認と出力
+
+実施詳細から保存マップ・履歴・提出状態を確認し、対象実施を選択して研究 JSON、CSV、Excel を取得できます。個別 JSON の `experiment`、実施単位 JSON の `run`、研究 Excel の `Overview` 末尾2行に割当条件が入ります。既存実施は JSON で `null`、Excel で `legacy_unset` と表示されます。割当条件は実際に KB 参照を開いたことを表す値ではありません。研究 Excel は11シート、マップ状態 CSV は18列です。閲覧用操作ログ Excel は別出力です。
+
+通常実施とリハーサル実施は同じアプリと DB を使います。リハーサルでも参加者・実施の研究用出力と提出マップ比較を利用できます。集計・イベント出力で実施別の確認が必要な場合は対象実施を明示して選びます。対象を指定しない既定集計からはリハーサルを除外し、登録取消済み参加者は研究出力の対象外です。詳細は [研究データ辞書](docs/research-data-dictionary.md)、[実施仕様](docs/experiment-runs-r06-r07.md)、[通常・リハーサルの共通化設計](docs/plans/run-parity-map-exports.md) を参照してください。
+
+登録取消は条件を満たす参加者のアクセスを失効させ、監査履歴を残します。未使用実施の完全削除は初期状態で無効で、独立した発行者認証と運用設定が必要です。詳しくは [登録取消](docs/experiment-session-withdrawal.md)、[完全削除の操作](docs/unused-experiment-run-deletion-ui-guide.md)、[運用設計](docs/unused-experiment-run-deletion-operations.md) を参照してください。
+
+<a name="lan"></a>
+## LAN での模擬利用
+
+閉じたプライベート LAN で人工データを使う場合に限ります。ホストと参加者を同じネットワークに接続し、`Get-NetIPAddress -AddressFamily IPv4` で Wi-Fi または Ethernet のアドレスを確認します。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1
+```
+
+表示されたアダプターを選び、参加者用 URL を案内します。スクリプトは画面だけを LAN に公開し、API と DB はループバックに限定します。Windows ファイアウォールは組織の規則に従い、必要な場合だけプライベートネットワークのローカルサブネットから画面 TCP ポートを許可します。ルーターでポート転送しないでください。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop-lan.ps1
+```
+
+HTTP の通信は暗号化されません。研究者コードを参加者に渡さず、使用後は停止します。ローカルに戻す場合は LAN 起動中のシステムを停止し、通常の Compose で再作成してください。
+
+学習者がアクセスコードを切り替えるには、`Alt+Shift+K` またはタッチ端末の「コマンド入力」を開き、`switch-code` を実行します。編集途中の入力、保存や提出の未確定状態を解消してから切り替えてください。保存済みデータと元の利用コードは保持されます。研究者によるコードの再発行では旧コードと端末が失効します。
+
+<a name="data-safety"></a>
+## データ保全
+
+名前付きボリュームはコンテナ停止後も残ります。別の Compose プロジェクト名やフォルダーでは別ボリュームが使われる場合があります。Docker Desktop の初期化・アンインストールやボリューム削除でデータを失う可能性があります。
+
+重要な変更前、実験開始前後、定期的な時点で、権限を持つ担当者がバックアップを安全な場所に保存し、分離環境で復元を確認してください。[PostgreSQL のバックアップと復元](https://www.postgresql.org/docs/17/backup.html) を参照してください。実データを外部サービスに送らず、出力ファイルにもアクセス制限を設けます。PC の時計を同期し、時刻異常時は提出・期限処理の状態を確認してください。実験中の更新を避け、適用版と設定を記録します。
+
+<a name="troubleshooting"></a>
+## トラブルシューティング
+
+| 症状 | 確認・対処 |
+| --- | --- |
+| docker / git が認識されない | インストールと PATH を確認し、新しい PowerShell でバージョンを確認 |
+| Desktop が起動しない / Engine 接続不可 | Desktop の画面、`docker version`、`docker info` を確認 |
+| Docker API アクセス拒否 | 組織の権限と [Docker の権限要件](https://docs.docker.com/desktop/setup/install/windows-permission-requirements/) を管理者と確認 |
+| WSL 2 が使えない / 仮想化無効 | `wsl --status`、`wsl --version`、CPU 仮想化を確認。必要な変更は管理者へ |
+| clone できない | URL、通信、GitHub の権限と認証を確認 |
+| .env がない / 必須変数エラー | ルートと拡張子、`.env.example` からの作成、トークンの長さを確認 |
+| DB unhealthy / 接続失敗 | `docker compose ps`、対象プロジェクトと DB 設定を確認。既存 DB のパスワード変更に注意 |
+| 5432 / 3000 / 5173 が使用中 | 他のサービスの所有者を確認し、必要なら対応するホスト側ポートを変更して再作成 |
+| 移行失敗 | 後続起動を停止。新版 API のビルド、DB 状態と移行履歴を確認 |
+| API が起動しない / 画面が開かない | `docker compose ps`、ローカル URL、ポートと研究者コード設定を確認 |
+| 研究者ログイン不可 | 設定したコードと API 再作成の有無を確認。コードを共有しない |
+| 学習者画面が無効 | 実験フラグ、API の再作成、対象参加者と実施開始状態を確認 |
+| LAN から接続不可 | 同一 LAN、選択した IPv4、画面ポート、ファイアウォールの許可範囲を確認 |
+| .env 変更が反映されない | 対象サービスを `up --force-recreate` で再作成 |
+| 停止後にデータが見えない | Compose プロジェクトとボリューム名を確認。削除や初期化を行わず管理者に相談 |
+| 完了・期限処理がおかしい | PC とコンテナの時刻、対象実施の期限設定、API の稼働状態を確認 |
+| 完了操作で 409（`session_stage_completion_clock_regressed`） | 操作を止め、入力と画面を保持します。担当者がホスト・DB の時刻と UTC を確認し、安定後に同じ完了操作を再試行します。復旧のために端末データや DB を消去しないでください。[時計と復旧の手順](docs/research-clock-operations.md) を参照 |
+
+ログを共有する前に認証情報、参加者情報、研究データを除いてください。
+
+<a name="development"></a>
+## 開発と検証
+
+ホストで開発・テストをする場合は Node.js と npm を用意し、ルートで lockfile に従って依存関係を準備します。ホストで API を動かす場合の DB は必ず分離した人工 DB に限定してください。
 
 ```powershell
 npm ci --prefix frontend
 npm ci --prefix backend
-
 npm run typecheck --prefix frontend
 npm run lint --prefix frontend
 npm run build --prefix frontend
-
 npm run typecheck --prefix backend
 npm run lint --prefix backend
 npm run build --prefix backend
 ```
 
-Viteの500KB超チャンク警告はビルドの失敗とは異なります。**通常の本番ビルド時には `NODE_ENV=development` を残さないでください**。合成APIのブラウザーテストと、実API・DBテストの意味を区別します。
+フロントエンドの開発サーバーは `npm run dev --prefix frontend`、バックエンドは `npm run dev --prefix backend` です。API には明示的な DB 接続と研究者コードが必要です。通常の導入では Compose を使用してください。
 
-### ブラウザー受け入れ検証（合成API）
+ブラウザー回帰は既存の Playwright 設定を使用します。合成 API の表示検査と DB を使う検査を区別してください。
 
 ```powershell
 npm run test:rehearsal-ui-browser --prefix frontend
-npm run test:stage1-analysis-layout-browser --prefix frontend
-npm run test:r05-analysis-ui-browser --prefix frontend
+npm run test:learner-layout-browser --prefix frontend
+npm run test:experiment-run-list-browser --prefix frontend
+npm run test:typography-readability-phase-two-browser --prefix frontend
 ```
 
-`test:rehearsal-ui-browser` はP02、3モードの練習、終了/F5/開始、390px操作、既存画面への回帰を検証します。Stage 1 / R05の分析画面テストは合成応答・ブラウザーでの表示検証であり、実DBへの保存検証ではありません。Windowsのブラウザー検証では既存のMicrosoft Edgeを利用します。
+隔離 DB と API の検証には [模擬 DB の安全手順](docs/development-event-stream-reset.md) を参照してください。`db:mock` の安全確認を通した新規人工 DB だけを使用します。削除・パスキー・削除画面の専用回帰も既存スクリプトにあります。GitHub Actions は [.github/workflows/stage1-prototype.yml](.github/workflows/stage1-prototype.yml) で回帰を実行します。
 
-既存のスクリーンショットを保護するため、Stage 1分析テストの出力先は一時パスを指定できます。
+マイグレーションは `backend/migrations/` に追加し、既存の適用済みファイルを変更しません。専用 DB ロールを使う削除基盤の適用にはクラスター管理者の確認が必要です。1 クラスター 1 DB の制約と保守時間帯は [運用設計](docs/unused-experiment-run-deletion-operations.md) を確認してください。
 
-```powershell
-$env:ANALYSIS_SCREENSHOT = Join-Path $env:TEMP "stage1-analysis-check.png"
-npm run test:stage1-analysis-layout-browser --prefix frontend
-Remove-Item Env:ANALYSIS_SCREENSHOT -ErrorAction SilentlyContinue
-```
+<a name="references"></a>
+## 関連資料
 
-### 隔離DBと実APIの検証
+- [研究プロトタイプの仕様](docs/stage1-research-prototype.md)
+- [新5活動と旧フロー](docs/session-flow-survey.md)
+- [実施管理](docs/experiment-runs-r06-r07.md)
+- [研究データ辞書](docs/research-data-dictionary.md)
+- [研究イベント検証](docs/research-event-test-matrix.md) · [配信と ACK](docs/research-event-delivery.md)
+- [イベント出力](docs/research-event-export.md) · [イベント閲覧](docs/research-event-viewer.md)
+- [11シート研究 Excel](docs/research-workbook-11-sheets.md) · [閲覧用操作ログ](docs/readable-operation-workbook.md)
+- [登録取消](docs/experiment-session-withdrawal.md) · [完全削除の運用](docs/unused-experiment-run-deletion-operations.md)
+- [隔離 DB](docs/development-event-stream-reset.md) · [Kit-Build 参考資料](docs/kit-build-interaction-references.md)
+- [Issue #75 の受け入れ検証](https://github.com/kiyo1204/sb-kb-integration/issues/75)
 
-**既存Compose DBや実研究DBを対象にしないでください。** 専用の合成データPostgreSQLコンテナーと、照合可能な専用manifestを使います。
+<details>
+<summary>公式の導入・運用資料</summary>
+
+- [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) · [Docker Compose](https://docs.docker.com/compose/) · [利用条件](https://docs.docker.com/subscription-billing/desktop-license/)
+- [Microsoft WSL](https://learn.microsoft.com/windows/wsl/install) · [WSL コマンド](https://learn.microsoft.com/windows/wsl/basic-commands)
+- [Git for Windows](https://git-scm.com/download/win) · [GitHub の認証](https://docs.github.com/en/get-started/git-basics/about-remote-repositories)
+- [Node.js リリース](https://nodejs.org/en/about/previous-releases) · [PostgreSQL](https://www.postgresql.org/docs/17/)
+- [node-pg-migrate](https://salsita.github.io/node-pg-migrate/)
+
+</details>
+
+<details>
+<summary>開発者向けの隔離 preview・模擬 DB 手順</summary>
 
 #### 開発・検証用preview APIでリハーサルを操作する
 
-以下は人工データ専用DBを使う開発・検証専用の手順です。通常のLAN起動や参加者運用では使いません。通常運用は [LANでの模擬利用](#lanでの模擬利用) のとおり、`start-lan.ps1`、通常のCompose DBとAPIを使ってください。各ブロックは別のPowerShellウィンドウで実行し、最初のウィンドウで出力された模擬DB名を次のウィンドウへコピーします。ホストにNode.js・npmを用意し、リポジトリルートで次を一度実行して依存関係をそろえます。
+以下は人工データ専用DBを使う開発・検証専用の手順です。通常のLAN起動や参加者運用では使いません。通常運用は [LANでの模擬利用](#lan) のとおり、`start-lan.ps1`、通常のCompose DBとAPIを使ってください。各ブロックは別のPowerShellウィンドウで実行し、最初のウィンドウで出力された模擬DB名を次のウィンドウへコピーします。ホストにNode.js・npmを用意し、リポジトリルートで次を一度実行して依存関係をそろえます。
 
 ```powershell
 npm ci --prefix backend
@@ -315,80 +485,5 @@ Remove-Item Env:NODE_ENV,Env:STAGE1_MOCK_DATA,Env:RESEARCH_BROWSER_CHECKS,Env:RE
 
 詳しくは[隔離DBの作成・保護・検証手順](docs/development-event-stream-reset.md)を参照してください。`db:mock reset` は**明示的な確認付き操作**であり、通常の開発・回帰確認では使用しません。
 
-### Issue #75 の受け入れ検証
 
-[Issue #75](https://github.com/kiyo1204/sb-kb-integration/issues/75) / [PR #76](https://github.com/kiyo1204/sb-kb-integration/pull/76) で、390pxの実ドラッグ・接続、3モード完了後のF5/開始、研究データ非混入を検証しました。ローカルの型チェック・Lint・ビルド・ブラウザーテスト、隔離DBテストおよびGitHub Actionsの研究イベント整合性CIが成功しています。これは**合成・隔離環境における受け入れ結果**であり、実研究参加者を使った検証を意味しません。
-
-## 実験用4活動フローの有効化
-
-通常Composeでは、`STAGE1_EXPERIMENT_LEARNER_ENABLED=0`（既定）です。教材管理・実施準備ができても、この状態では実施開始や学習者の活動・Map編集・提出を有効化しません。
-
-**対象DBとバックアップを確認し、必要なmigrationを明示的に適用した後に限り**、`.env` の設定を `STAGE1_EXPERIMENT_LEARNER_ENABLED=1` へ変更し、APIコンテナーを**再作成**します。
-
-```powershell
-docker compose up -d --no-deps --force-recreate api
-```
-
-`.env` を変更して `docker compose restart api` しただけでは環境設定は更新されません。`STAGE1_EXPERIMENT_LEARNER_PREVIEW=1` は別の隔離開発用経路であり、通常Composeの有効化に使用しません。機能停止時は設定を `0` に戻してAPIを再作成します。既存の保存データや終了済み実施をリセットしません。**この設定は実研究での利用許可を意味しません。**
-
-## LANでの模擬利用
-
-通常実施とリハーサル実施は、同じLAN起動手順と同じComposeのDBを使います。運用時に専用DBやpreview APIを起動する必要はありません。マップ、操作ログ、アンケートは両区分ともDBに保存されます。個別・実施単位の研究用出力と提出マップの比較・画像保存は両区分で利用できます。実施一覧の「実施を選んで研究集計・イベント出力」で対象を明示してください。対象未指定の既存集計にはリハーサルを加えません。登録取消済みの参加者は除きます。
-
-現行方式の学習者はどちらの区分でも `Alt+Shift+K`（タッチ端末では「コマンド入力」）で操作欄を開き、`switch-code` と入力して確認すると、コード入力画面に戻ります。保存済みの進捗と元のコードは有効です。未保存や提出結果が不明なときは画面の案内に従って先に解消してください。研究者が実施詳細で「コード再発行」を行うと、元のコードと利用画面は失効します。詳しくは[実施区分と提出マップの保存](docs/plans/run-parity-map-exports.md)を参照してください。
-
-閉じたLANでの開発・模擬データ確認に限り、Windowsの起動ショートカットを利用できます。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-shortcuts.ps1
-```
-
-### 通常LANでリハーサル実施を行う
-
-1. Docker Desktopを起動します。既存の `.env` は保ったまま、クイックスタートの[初回起動とDB移行](#2-初回起動とdb移行)を済ませます。新しいmigrationを含む場合も、API・Webを起動する前にこの手順で適用してください。[実験用4活動フローの有効化](#実験用4活動フローの有効化)に従って学習者フローも有効にします。
-2. リポジトリのルートで `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-lan.ps1` を実行し、参加者と同じLANのアダプターを選びます。ショートカットを作成済みなら「研究用学習システム - LAN起動」でも起動できます。参加者の端末には、起動時に表示されたURLを案内します。
-3. 研究者コードでログインし、完成登録した教材を選んで実施を作成します。実施区分の既定値は「通常実施」です。練習用には「リハーサル実施」を選びます。作成後の区分変更はできません。新規実施の統合マップは制限時間なしで、学習者が手動で提出します。
-4. 実施詳細で参加者を仮名で登録し、発行した利用コードを本人に渡して実施を開始します。参加者は案内されたURLを開き、利用コードで進行します。
-5. 参加者はScratch-Buildを提出し、Kit-Buildを開きます。Kit-Build編集中に `Alt+Shift+K` を押し、`skip-kb` と入力して確認すると統合マップへ進めます。未保存の編集がある場合は先に保存するか取り消してください。Kit-Buildの保存済み下書きは保持されます。
-6. 統合マップを開き、編集して提出します。終了時は `scripts/stop-lan.ps1` を使います。DBデータは次回起動時も使えます。
-
-LANモードのHTTP通信は**暗号化されません**。利用する場合はプライベートネットワークに限定し、Windowsファイアウォールの対象ポートをローカルサブネットのみに許可してください。ルーターのポート転送やインターネット公開を行わず、API・DBポートを外部公開しないでください。API・DBはloopback限定です。
-
-通常のローカル接続に戻す例：
-
-```powershell
-$env:FRONTEND_BIND_ADDRESS = "127.0.0.1"
-docker compose up -d --force-recreate frontend
-Remove-Item Env:FRONTEND_BIND_ADDRESS -ErrorAction SilentlyContinue
-```
-
-詳しい設定や障害対応は現行運用の手順・[Stage 1研究プロトタイプ仕様](docs/stage1-research-prototype.md)を確認してください。
-
-## 安全上の注意と運用制約
-
-- **実研究参加者のデータを入力・取り込まない。** HTTPS、秘密情報管理、バックアップ、復旧、参加者への説明・同意等の運用要件は別途整備が必要です。
-- 研究者用Bearerコードは共有資格情報です。研究者別の個別アカウント・細分化した権限管理ではありません。
-- 認証コードやパスワードをURL・スクリーンショット・Gitのコミットに残さないでください。
-- 旧プロトコル、既存のDB、マップ・操作ログ、Provenance、出力形式を変更・消去せず保持してください。
-- `docker compose down -v`、無条件のDBリセット、`git clean -fd`、`git reset --hard` は使わないでください。
-- テスト成果物（`.local/`、`docs/*-results.json`、一時画像など）の削除・上書き・コミットは、所有者と用途を確認してから行ってください。
-
-## 関連ドキュメント
-
-- [Stage 1研究プロトタイプの仕様・制約](docs/stage1-research-prototype.md)
-- [新5活動フローとアンケート](docs/session-flow-survey.md)
-- [研究イベント・検証マトリクス](docs/research-event-test-matrix.md)
-- [研究データ辞書](docs/research-data-dictionary.md)
-- [研究イベントの保持・再送・ACK](docs/research-event-delivery.md)
-- [イベント出力仕様](docs/research-event-export.md)
-- [研究イベントの閲覧](docs/research-event-viewer.md)
-- [研究データ管理（旧フローの履歴仕様）](docs/research-data-management.md)
-- [実験用Sessionの登録取消・履歴・失効の運用ガイド](docs/experiment-session-withdrawal.md)
-- [11シート研究Excelの仕様](docs/research-workbook-11-sheets.md)
-- [隔離DBの作成・リセット防護](docs/development-event-stream-reset.md)
-- [Kit-Build関連の参考資料](docs/kit-build-interaction-references.md)
-- [Issue #75の受け入れ検証](https://github.com/kiyo1204/sb-kb-integration/issues/75)
-
----
-
-このREADMEは、機能の紹介、ローカルでの立ち上げ、研究データ保護、再現可能な検証の入口をまとめたものです。より詳細な動作・移行・運用条件はリンク先の仕様を優先してください。
+</details>
