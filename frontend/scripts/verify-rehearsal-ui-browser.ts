@@ -3496,10 +3496,14 @@ try {
       await startButton.click();
       assert.equal((await started).ok(), true, "session starts after real practice and F5");
       await tutorialPage.getByRole("button", { name: "開始する", exact: true }).waitFor();
+      // The existing delivery timer can report an empty queue during the start handoff as in practice.
+      // Keep the exact start assertion and reject every other write, including any nonempty report.
       assert.deepEqual(
-        tutorialApiRequests.slice(requestIndexBeforeStart).filter((request) => request.method !== "GET"),
+        tutorialApiRequests.slice(requestIndexBeforeStart).filter(
+          (request) => request.method !== "GET" && request.emptyRetryReport !== true,
+        ),
         [{ path: startPath, method: "POST" }],
-        "only the expected session start mutates the synthetic API",
+        "only the expected session start mutates the synthetic API (empty delivery reports allowed)",
       );
     } else {
       await tutorialPage.waitForURL(vite.resolvedUrls!.local[0]!);

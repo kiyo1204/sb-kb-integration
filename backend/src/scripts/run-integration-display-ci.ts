@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
-  copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,13 +97,9 @@ function redact(log: string): string {
       "$1[redacted]");
 }
 
-async function run(output: string, owned: string) {
+async function run(output: string, owned: string, temporary: string) {
   const npm = process.env.npm_execpath;
   assert.ok(npm && isAbsolute(npm), "Start the dedicated job with npm run.");
-  mkdirSync(output, { mode: 0o700 });
-  mkdirSync(owned);
-  const temporary = join(output, "tmp");
-  mkdirSync(temporary);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     TEMP: temporary, TMP: temporary, TMPDIR: temporary,
@@ -235,5 +231,18 @@ if (mode === "--cleanup") {
     if (errors.length) throw new AggregateError(errors, "Dedicated display mock cleanup failed.");
   }
 } else {
-  await run(resolve(output), owned);
+  const directory = resolve(output);
+  mkdirSync(directory, { mode: 0o700 });
+  mkdirSync(owned);
+  // Chromium's Unix-domain SingletonSocket must fit in the platform's socket path limit.
+  // Keep the run's artifacts under directory, with a separate short and private Linux TMPDIR.
+  const temporary = process.platform === "linux"
+    ? mkdtempSync("/tmp/sbkb-id-")
+    : join(directory, "tmp");
+  try {
+    if (process.platform !== "linux") mkdirSync(temporary);
+    await run(directory, owned, temporary);
+  } finally {
+    if (process.platform === "linux") rmSync(temporary, { recursive: true, force: true });
+  }
 }
