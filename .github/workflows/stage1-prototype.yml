@@ -234,6 +234,18 @@ jobs:
       - name: Verify cleanup of dedicated integration display databases
         if: ${{ always() && steps.integration-display-backend.outcome == 'success' && env.INTEGRATION_DISPLAY_CI_OUTPUT != '' }}
         run: npm run test:integration-display-ci --prefix backend -- --cleanup
+      - name: Integration materials resize (Chromium pointer and keyboard)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/r20-resize-XXXXXX")"
+          export INTEGRATION_KIT_DISPLAY_OUTPUT="$directory/results"
+          npm run test:integration-kit-panel-resize-browser
+      - name: Integration materials resize (Chromium browser zoom)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/r20-zoom-XXXXXX")"
+          export INTEGRATION_KIT_DISPLAY_OUTPUT="$directory/results"
+          npm run test:integration-kit-panel-resize-browser -- --resize-browser-zoom
       - name: Upload timing and status only
         if: ${{ always() && env.INTEGRATION_DISPLAY_CI_OUTPUT != '' }}
         uses: actions/upload-artifact@v4

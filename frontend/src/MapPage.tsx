@@ -1,4 +1,6 @@
 import { usesKbOriginColor } from "./integration-node-color";
+import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
+import { clampMaterialsSize, materialsMaxSize, materialsWidthPercent } from "./integration-materials-size";
 import { useCommandGuard, useMapCommands } from "./learner-commands";
 import {
   readIntegrationDisplaySettings,
@@ -7452,7 +7454,7 @@ export function ConceptCanvas({
       data-integration-node-color-mode={integrationDisplaySettings?.integrationNodeColorMode}
       aria-label="マップ表示領域"
       style={integrationKbReference ? {
-        "--integration-materials-width": `${25 + materialsSize * 8}%`,
+        "--integration-materials-width": `${materialsWidthPercent(materialsSize)}%`,
         "--integration-reference-height": `${144 + materialsSize * 48}px`,
       } as React.CSSProperties : undefined}
     >
@@ -7484,9 +7486,17 @@ export function ConceptCanvas({
               )}
               <label className={`integration-materials-size${kbReferenceVisible ? "" : " is-width-only"}`}>
                 表示サイズ
-                <input type="range" min={0} max={4} value={materialsSize}
-                  aria-label="資料の表示サイズ" aria-valuetext={`${materialsSize + 1} / 5`}
-                  onChange={(event) => setMaterialsSize(event.currentTarget.valueAsNumber)} />
+                <input type="range" min={0} max={materialsMaxSize} step="any" value={materialsSize}
+                  aria-label="資料の表示サイズ"
+                  aria-valuetext={Number.isInteger(materialsSize) ? `${materialsSize + 1} / 5` : `資料幅 ${Math.round(materialsWidthPercent(materialsSize))}%`}
+                  onChange={(event) => setMaterialsSize(clampMaterialsSize(event.currentTarget.valueAsNumber))}
+                  onKeyDown={(event) => {
+                    if (!["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(event.key)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const decrease = event.key === "ArrowLeft" || event.key === "ArrowDown";
+                    setMaterialsSize((size) => clampMaterialsSize(size + (decrease ? -1 : 1)));
+                  }} />
               </label>
             </>
           )}
@@ -7632,6 +7642,13 @@ export function ConceptCanvas({
             </section>
           )}
         </div>
+        {integrationKbReference && mapType === "INTEGRATION" && !readOnly && (
+          <IntegrationMaterialsResizeHandle
+            size={materialsSize}
+            onChange={setMaterialsSize}
+            controls={materialsId}
+          />
+        )}
       </div>
       {kitFeedback}
       {(!readOnly || reserveReadOnlyConnectionArea) && (

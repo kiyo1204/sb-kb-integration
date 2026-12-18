@@ -86,6 +86,35 @@ try {
           }
         }
         await verifyColors();
+        const resizeHandle = page.getByRole("separator", { name: "統合マップの資料幅を調整" });
+        if (fixture.submitted) {
+          await expect(resizeHandle).toHaveCount(0);
+        } else {
+          const materials = page.getByRole("region", { name: "統合に使う資料" });
+          const graph = () => page.locator(".has-integration-sources > .concept-canvas-viewport .concept-node")
+            .evaluateAll(nodes => nodes.map(node => ({
+              id: node.getAttribute("data-concept-id"),
+              x: (node as HTMLElement).style.left,
+              y: (node as HTMLElement).style.top,
+            })));
+          const before = await graph();
+          const beforeWidth = (await materials.boundingBox())!.width;
+          const writes: string[] = [];
+          const trackWrite = (request: import("playwright").Request) => {
+            if (request.method() !== "GET" && /^\/api\/(maps|concepts|links)\//.test(new URL(request.url()).pathname)) {
+              writes.push(request.method());
+            }
+          };
+          page.on("request", trackWrite);
+          await resizeHandle.press("End");
+          await expect.poll(async () => (await materials.boundingBox())!.width).toBeGreaterThan(beforeWidth);
+          await verifyColors();
+          await resizeHandle.press("Home");
+          await expect.poll(async () => (await materials.boundingBox())!.width).toBeLessThan(beforeWidth);
+          assert.deepEqual(await graph(), before);
+          assert.deepEqual(writes, []);
+          page.off("request", trackWrite);
+        }
         if (!fixture.submitted) {
           const selected = node(fixture.colored[0]!);
           await selected.focus();
@@ -105,6 +134,7 @@ try {
           await page.reload();
           await verifyColors();
 
+          await resizeHandle.press("End");
           const id = fixture.colored[1]!;
           const dragged = node(id);
           const position = await dragged.evaluate((element) => (element as HTMLElement).style.left);

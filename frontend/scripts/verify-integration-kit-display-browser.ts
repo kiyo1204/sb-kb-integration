@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { chromium, type Browser, type Request } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Request } from "playwright";
 import { expect } from "playwright/test";
 import { preview } from "vite";
 import { dragKitPart } from "./kit-drawer-drop-check";
+import { dropConceptAfterResize, verifyIntegrationPanelResize } from "./integration-panel-resize-check";
 import type { IntegrationDisplaySettings } from "../src/integration-display-settings";
 
 const output = process.env.INTEGRATION_KIT_DISPLAY_OUTPUT;
@@ -57,8 +58,11 @@ function dataset(index: number, settings: IntegrationDisplaySettings | typeof le
 
 let browser: Browser | undefined;
 const results: Record<string, unknown>[] = [];
+const resize = process.argv.includes("--panel-resize");
+const baseline = process.argv.includes("--resize-baseline");
+const browserZoom = process.argv.includes("--resize-browser-zoom");
 try {
-  browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? "msedge" });
+  if (!browserZoom) browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? "msedge" });
   let index = 0;
   const matrix = cases.flatMap((settings) => [320, 390, 768, 1366, 1920].map((width) => ({
     settings, width, skipped: false, failKb: false,
@@ -69,13 +73,37 @@ try {
     { settings: cases[0], width: 1366, skipped: false, failKb: true },
   ]);
   for (const { settings, width, skipped, failKb } of matrix) {
-    const fixture = dataset(++index, settings, skipped, failKb);
-    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    index++;
+    if (baseline && index !== 4) continue;
+    if (resize && width !== 1366) continue;
+    if (browserZoom && index !== 4) continue;
+    const fixture = dataset(index, settings, skipped, failKb);
+    const contextOptions = {
+      viewport: { width, height: 900 },
+      ...(resize && index === 4 && process.env.INTEGRATION_RESIZE_VIDEO === "1"
+        ? { recordVideo: { dir: join(output, "video"), size: { width, height: 900 } } } : {}),
+    };
+    let context: BrowserContext;
+    if (browserZoom) {
+      const extension = join(output, "zoom-extension");
+      await mkdir(extension);
+      await writeFile(join(extension, "manifest.json"), JSON.stringify({
+        manifest_version: 3, name: "Local integration resize zoom", version: "1",
+        permissions: ["tabs"], background: { service_worker: "zoom.js" },
+      }));
+      await writeFile(join(extension, "zoom.js"), "chrome.runtime.onInstalled.addListener(() => {});");
+      context = await chromium.launchPersistentContext(join(output, "zoom-profile"), {
+        ...contextOptions, channel: "chromium", headless: true,
+        args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension, "--disable-background-networking"],
+      });
+    } else {
+      context = await browser!.newContext(contextOptions);
+    }
     try {
       await context.addInitScript((token) => {
         if (!sessionStorage.getItem("stage1-access-token")) sessionStorage.setItem("stage1-access-token", token);
       }, fixture.token);
-      const page = await context.newPage();
+      const page = browserZoom ? context.pages()[0] ?? await context.newPage() : await context.newPage();
       let active = fixture;
       const kbFixtures = new WeakMap<Request, typeof fixture>();
       page.on("requestfinished", (request) => {
@@ -96,7 +124,7 @@ try {
         await expect.poll(() => ({
           completed: owner.kbCompleted,
           unsettled: owner.kb - owner.kbCompleted - owner.kbAborted,
-        })).toEqual({ completed: expected, unsettled: 0 });
+        }), { message: "KB reference reads for case " + index }).toEqual({ completed: expected, unsettled: 0 });
         assert.ok(owner.kbAborted <= expected, "At most one reference cancellation per expected display.");
       };
       const editor = page.locator(".map-editor-page.is-integration");
@@ -105,6 +133,12 @@ try {
       const palette = materials.getByRole("region", { name: "キット一覧" });
       const reference = materials.getByRole("region", { name: "KB参照マップ" });
       const referenceButton = materials.getByRole("button", { name: "KBマップを参照", exact: true });
+      const mapWrites: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() !== "GET" && /^\/api\/(maps|concepts|links)\//.test(new URL(request.url()).pathname)) {
+          mapWrites.push(request.method() + " " + new URL(request.url()).pathname);
+        }
+      });
       const openMaterials = async () => {
         const open = materials.getByRole("button", { name: "資料を開く", exact: true });
         if (await open.isVisible()) await open.click();
@@ -192,6 +226,9 @@ try {
       });
       const go = () => page.goto(origin + "maps/" + active.map.id);
       const kitOnly = settings.integrationKitDisplayMode === "kit_only";
+      const expectedReferenceText = skipped
+        ? "Kit-Buildをスキップしたため、参照マップはありません。"
+        : failKb ? "Kit-Buildマップを取得できませんでした。接続を確認してください。" : "本人の人工KB";
       const assertKitOnly = async () => {
         await expect(palette).toBeVisible();
         await expect(tabs).toHaveCount(0);
@@ -206,14 +243,69 @@ try {
         await assertKitOnly();
       } else {
         await expect(referenceButton).toBeVisible();
-        await expect(reference.getByText(skipped
-          ? "Kit-Buildをスキップしたため、参照マップはありません。"
-          : failKb ? "Kit-Buildマップを取得できませんでした。接続を確認してください。" : "本人の人工KB",
-        { exact: true })).toBeVisible();
+        await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
         await expectKbReads(fixture, skipped ? 0 : 1);
         await page.screenshot({ path: join(output, "reference-" + index + ".png"), fullPage: true });
         await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
         await expect(reference).toHaveCount(0);
+      }
+
+      if (baseline) {
+        await page.screenshot({ path: join(output, "resize-before.png"), fullPage: true });
+        continue;
+      }
+      if (browserZoom) {
+        const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
+        await handle.press("ArrowRight");
+        await expect(handle).toHaveAttribute("aria-valuenow", "42");
+        const initialWidth = (await materials.boundingBox())!.width;
+        const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+        const measurements = [];
+        for (const factor of [1.25, 1.5, 2, 1]) {
+          const actual = await worker.evaluate(async (scale) => {
+            const { tabs } = (globalThis as unknown as { chrome: { tabs: {
+              query: (query: { active: true }) => Promise<{ id: number }[]>;
+              setZoom: (id: number, zoom: number) => Promise<void>;
+              getZoom: (id: number) => Promise<number>;
+            } } }).chrome;
+            const [tab] = await tabs.query({ active: true });
+            await tabs.setZoom(tab.id, scale);
+            return tabs.getZoom(tab.id);
+          }, factor);
+          assert.equal(actual, factor);
+          await page.waitForFunction((scale) => Math.abs(devicePixelRatio - scale) < 0.02, factor);
+          const geometry = await page.evaluate(() => ({
+            width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
+          }));
+          if (geometry.width <= 720) await expect(handle).toBeHidden();
+          else await expect(handle).toHaveAttribute("aria-valuenow", "42");
+          assert.equal(geometry.overflow, 0);
+          measurements.push({ factor, ...geometry });
+          await page.screenshot({ path: join(output, "zoom-" + factor + ".png"), fullPage: true });
+        }
+        await expect.poll(async () => (await materials.boundingBox())!.width).toBe(initialWidth);
+        assert.equal(mapWrites.length, 0);
+        results.push({ browserZoom: measurements });
+        continue;
+      }
+      let resizeMeasurements: Record<string, unknown>[] | undefined;
+      if (resize) {
+        const state = JSON.stringify(fixture.map);
+        const writes = mapWrites.length;
+        const saved = editor.getByRole("status").filter({ hasText: /^保存済み$/ });
+        await expect(saved).toBeVisible();
+        await expect(editor.getByRole("button", { name: "元に戻す", exact: true })).toBeDisabled();
+        resizeMeasurements = await verifyIntegrationPanelResize(page, materials, output, String(index), kitOnly ? null : async () => {
+          await expect(reference).toBeVisible();
+          await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
+          await expectKbReads(fixture, skipped ? 0 : 2);
+        });
+        await expect(saved).toBeVisible();
+        await expect(editor.getByRole("button", { name: "元に戻す", exact: true })).toBeDisabled();
+        assert.equal(JSON.stringify(fixture.map), state, "resizing must not change the server-side map fixture");
+        assert.equal(mapWrites.length, writes, "resizing must not write a map or history");
+        if (kitOnly) assert.equal(fixture.kb, 0);
+        assert.equal(fixture.sb, 0);
       }
 
       const search = palette.getByRole("searchbox", { name: "キット一覧を検索" });
@@ -242,7 +334,24 @@ try {
         const part = palette.locator(".kit-palette-part.is-concept");
         await part.scrollIntoViewIfNeeded();
         const frame = (await viewport.boundingBox())!;
-        await dragKitPart(page, part, { x: frame.x + frame.width - 95, y: frame.y + 118 });
+        if (resize) {
+          const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
+          await handle.press("ArrowLeft");
+          await handle.press("ArrowLeft");
+          const zoom = editor.getByRole("group", { name: "マップの表示倍率" });
+          await zoom.getByRole("button", { name: "マップを縮小" }).click();
+          await zoom.getByRole("button", { name: "マップを縮小" }).click();
+          await expect(zoom.locator('[aria-label="現在の倍率"]')).toHaveText("80%");
+          const expected = await dropConceptAfterResize(page, viewport, part);
+          await expect(part).toBeDisabled();
+          // A busy part is disabled before its import has completed.
+          await expect(part).toHaveAttribute("data-part-state", "使用済み");
+          const imported = fixture.map.concepts.find(concept => concept.id === mockId(8007));
+          assert.ok(imported, "the imported concept must exist in the server-side fixture");
+          assert.deepEqual({ positionX: imported.positionX, positionY: imported.positionY }, expected);
+        } else {
+          await dragKitPart(page, part, { x: frame.x + frame.width - 95, y: frame.y + 118 });
+        }
         await expect(part).toBeDisabled();
         const linkPart = palette.locator(".kit-palette-part.is-link");
         await linkPart.scrollIntoViewIfNeeded();
@@ -258,6 +367,12 @@ try {
       await page.reload();
       await expect(editor).toBeVisible();
       await openMaterials();
+      if (resize) {
+        await expect(materials.getByRole("separator", { name: "統合マップの資料幅を調整" })).toHaveAttribute("aria-valuenow", "41");
+        // A skipped KB reference intentionally hides the size slider. The
+        // underlying size is still restored when returning to the kit list.
+        await expect(materials.locator(".integration-materials-size input")).toHaveValue("2");
+      }
       if (kitOnly) {
         await assertKitOnly();
         assert.equal(fixture.kb, 0);
@@ -276,17 +391,14 @@ try {
         }
       } else {
         await expect(reference).toBeVisible();
-        await expect(reference.getByText(skipped
-          ? "Kit-Buildをスキップしたため、参照マップはありません。"
-          : failKb ? "Kit-Buildマップを取得できませんでした。接続を確認してください。" : "本人の人工KB",
-        { exact: true })).toBeVisible();
-        await expectKbReads(fixture, skipped ? 0 : 2);
+        await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
+        await expectKbReads(fixture, skipped ? 0 : resize ? 3 : 2);
       }
       assert.equal(fixture.sb, 0);
       results.push({ index, width, settings, skipped, failKb, kb: fixture.kb, sb: fixture.sb,
         kbCompleted: fixture.kbCompleted, kbAborted: fixture.kbAborted,
         canvas: { width: dimensions.width, height: dimensions.height }, savedLink: fixture.map.links.length === 1,
-        history: fixture.linkHistory.actions });
+        history: fixture.linkHistory.actions, ...(resizeMeasurements ? { resizeMeasurements } : {}) });
 
       if (kitOnly && width === 1920) {
         // A different participant/run is loaded in the same browser tab.
@@ -294,6 +406,7 @@ try {
         await page.evaluate((token) => sessionStorage.setItem("stage1-access-token", token), active.token);
         await go();
         await expect(reference.getByText("本人の人工KB", { exact: true })).toBeVisible();
+        await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveValue("2");
         await expectKbReads(active, 1);
         assert.equal(active.sb, 0);
         assert.equal(fixture.kb, 0);
@@ -302,7 +415,9 @@ try {
       await context.close();
     }
   }
-  console.log("Integration kit display: " + results.length + " conditions PASS");
+  console.log(browserZoom ? "Integration panel browser zoom: 125%, 150%, 200%, 100% PASS" :
+    baseline ? "Integration panel baseline captured" :
+    (resize ? "Integration panel resize: " : "Integration kit display: ") + results.length + " conditions PASS");
 } finally {
   await browser?.close();
   await new Promise<void>((done, fail) => site.httpServer.close((error) => error ? fail(error) : done()));

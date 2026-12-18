@@ -40,7 +40,8 @@
     "test:researcher-ui-layout-browser": "tsx scripts/verify-researcher-ui-layout-browser.ts",
     "test:typography-readability-browser": "tsx scripts/verify-typography-readability-browser.ts",
     "test:typography-readability-phase-two-browser": "tsx scripts/verify-typography-readability-phase-two-browser.ts",
-    "test:r05-analysis-ui-browser": "tsx scripts/verify-r05-analysis-ui-browser.ts"
+    "test:r05-analysis-ui-browser": "tsx scripts/verify-r05-analysis-ui-browser.ts",
+    "test:integration-kit-panel-resize-browser": "tsx scripts/verify-integration-kit-display-browser.ts --panel-resize"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",

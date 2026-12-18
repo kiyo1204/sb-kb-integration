@@ -2295,7 +2295,8 @@ span.kit-practice-feedback.is-mismatch::before {
 .concept-canvas-section.has-integration-sources {
   display: grid;
   grid-template-columns: clamp(min(250px, 40%), var(--integration-materials-width), 58%) minmax(0, 1fr);
-  gap: 8px 16px;
+  --integration-materials-gap: 16px;
+  gap: 8px var(--integration-materials-gap);
 }
 
 .has-integration-sources > :not(.integration-materials) {
@@ -2306,12 +2307,43 @@ span.kit-practice-feedback.is-mismatch::before {
 .has-integration-sources > .integration-materials {
   grid-column: 1;
   grid-row: 1 / span 3;
+  position: relative;
   align-self: start;
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
+}
+
+.integration-materials-resize-handle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(100% + 1px);
+  width: var(--integration-materials-gap);
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.integration-materials-resize-handle::before {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.integration-materials-resize-handle:is(:hover, :focus-visible, .is-resizing)::before {
+  background: var(--focus-ring);
+}
+
+.integration-materials-resize-handle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 @media (width > 720px) {
@@ -2484,6 +2516,10 @@ span.kit-practice-feedback.is-mismatch::before {
 
   .integration-materials .integration-materials-toggle {
     display: inline-flex;
+  }
+
+  .integration-materials-resize-handle {
+    display: none;
   }
 
   .integration-materials .integration-materials-size.is-width-only {
