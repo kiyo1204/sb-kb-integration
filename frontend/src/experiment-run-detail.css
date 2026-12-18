@@ -21,6 +21,14 @@ body:has(#root > .experiment-run-detail, #root > .run-deletion-recovery) {
 .experiment-run-detail :is(.material-actions, .research-export-actions) > button {
   flex: 0 1 auto;
 }
+.experiment-run-detail .run-detail-display-settings {
+  display: grid;
+  gap: 4px;
+  margin-block: 12px 0;
+}
+.experiment-run-detail .run-detail-display-settings dd {
+  margin: 0 0 8px;
+}
 .experiment-run-detail .run-detail-id { overflow-wrap: anywhere; }
 .experiment-run-detail .material-table-scroll:focus-visible { outline-offset: -3px; }
 .experiment-run-detail :is(.material-panel > h2, .participant-stat span) { overflow-wrap: anywhere; }

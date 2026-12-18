@@ -1,3 +1,4 @@
+import { kbKitOriginCte } from "./integration-node-color.js";
 import { researchSessionEligible } from "./research-session-scope.js";
 import {withExperimentMapRead} from "./experiment-map-read.js";
 import { registerCompletedSessionMapRoutes } from "./completed-session-maps.js";
@@ -463,6 +464,7 @@ type MapConceptRow = {
   conceptUpdatedAt: Date | null;
   isMergeResult: boolean;
   isSeed: boolean;
+  hasKbKitOrigin: boolean | null;
 };
 
 type MapLinkRow = {
@@ -2294,7 +2296,7 @@ app.get(
       await client.query(
         "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
       );
-      const result = await buildSessionRawExport(client, sessionId);
+      const result = await buildSessionRawExport(client, sessionId, { includeDisplaySettings: true });
       if (result.kind === "not_found") {
         await client.query("COMMIT");
         return response.status(404).json({
@@ -6922,8 +6924,11 @@ app.get("/api/maps/:mapId", async (request, response) => {
 
   try {
     await withExperimentMapRead(pool, request, response, async db => {
+    // Walk from fixed-kit imports to merge results once per map. UNION
+    // deduplicates shared ancestry and terminates even with cyclic data.
     const result = await db.query<MapConceptRow>(
       `
+        ${kbKitOriginCte}
         SELECT
           m.id AS "mapId",
           m.type AS "mapType",
@@ -6948,7 +6953,9 @@ app.get("/api/maps/:mapId", async (request, response) => {
             SELECT 1
             FROM concepts AS merged_source
             WHERE merged_source.merged_into_concept_id = c.id
-          ) AS "isMergeResult", EXISTS(SELECT 1 FROM seeded_map_concepts seed WHERE seed.concept_id=c.id) AS "isSeed"
+          ) AS "isMergeResult", EXISTS(SELECT 1 FROM seeded_map_concepts seed WHERE seed.concept_id=c.id) AS "isSeed",
+          CASE WHEN EXISTS (SELECT 1 FROM color_scope)
+            THEN origin.id IS NOT NULL END AS "hasKbKitOrigin"
         FROM maps AS m
         LEFT JOIN kit_definitions AS kit ON kit.id = m.kit_definition_id
         LEFT JOIN LATERAL (
@@ -6963,6 +6970,7 @@ app.get("/api/maps/:mapId", async (request, response) => {
         LEFT JOIN concepts AS c
           ON c.map_id = m.id
           AND c.merged_into_concept_id IS NULL
+        LEFT JOIN kb_origin origin ON origin.id = c.id
         WHERE m.id = $1::uuid
           AND (m.type = 'GOAL' OR (
             m.type IN ('PRIOR', 'KB', 'INTEGRATION')
@@ -6970,7 +6978,7 @@ app.get("/api/maps/:mapId", async (request, response) => {
           ))
         ORDER BY c.created_at NULLS LAST, c.id
       `,
-      [mapId],
+      [mapId, principalOf(response).role === "learner"],
     );
 
     const map = result.rows[0];
@@ -7144,6 +7152,7 @@ app.get("/api/maps/:mapId", async (request, response) => {
                 createdAt: row.conceptCreatedAt,
                 updatedAt: row.conceptUpdatedAt,
                 isMergeResult: row.isMergeResult, isSeed: (row as typeof row & {isSeed:boolean}).isSeed,
+                ...(row.hasKbKitOrigin !== null && { hasKbKitOrigin: row.hasKbKitOrigin }),
               },
             ],
       ),

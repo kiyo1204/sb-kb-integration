@@ -338,4 +338,3 @@ try {
   await writeFile(join(output, "results.json"), JSON.stringify(cases, null, 2));
 }
 assert.ok(cases.length > 0 && cases.every(test => test.result === "PASS"), "Learner command browser regression");
-

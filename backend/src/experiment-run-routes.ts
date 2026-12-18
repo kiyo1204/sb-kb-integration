@@ -16,7 +16,7 @@ import {
 const messages: Record<string, string> = {
   not_found: "実施が見つかりません。",
   run_invalid_request:
-    "実施名、完成教材版、予定人数と実施区分を確認してください。予定人数は非負の整数で、保存形式は32bit整数です。登録人数の上限には使いません。",
+    "実施名、完成教材版、予定人数、実施区分と統合マップの設定を確認してください。予定人数は非負の整数で、保存形式は32bit整数です。登録人数の上限には使いません。",
   run_material_unavailable: "完成登録された教材版を選び直してください。",
   run_visibility_ineligible: "参加者の登録履歴や開始・終了記録があるか、準備中ではありません。一覧を更新してください。",
   run_visibility_conflict: "別の画面で表示状態が変わりました。一覧を更新してください。",
@@ -26,6 +26,8 @@ const messages: Record<string, string> = {
     "同じ要求キーで異なる内容が送信されたか、処理が競合しました。一覧で保存状態を確認してください。",
   run_creation_key_retired:
     "この作成要求の実施は削除済みです。新しい実施が必要なら作成画面からやり直してください。",
+  run_integration_display_settings_unavailable:
+    "統合マップの設定を現在保存できません。設定を保持したまま、管理者に利用状況を確認してください。",
   run_storage_unavailable:
     "実施の保存状態を確認できません。入力を保持して再試行するか、一覧を確認してください。",
   safety_budget_exceeded:

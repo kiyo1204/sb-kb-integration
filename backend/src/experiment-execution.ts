@@ -1,4 +1,5 @@
 import { markIntegrationDurationWriter } from "./integration-duration-config.js";
+import { readStoredIntegrationDisplaySettings } from "./integration-display-settings.js";
 import {loadResearchTextSafety,ResearchSafetyError} from "./research-output-safety.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Express, Request, Response, NextFunction } from "express";
@@ -251,16 +252,28 @@ export function registerExperimentExecutionRoutes(app: Express, pool: Pool) {
       } else if (run.state !== "PREPARING") {
         status = 409;
         code = "already_running";
-      } else if (
-        !(
-          await c.query(
-            "SELECT 1 FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) LIMIT 1",
-            [id],
-          )
-        ).rowCount
-      ) {
-        status = 409;
-        code = "participants_required";
+      } else {
+        // Settings are immutable, and the run lock keeps deletion serialized with start.
+        const settings = (await c.query<{ integrationKitDisplayMode: unknown; integrationNodeColorMode: unknown }>(
+          `SELECT integration_kit_display_mode AS "integrationKitDisplayMode",
+                  integration_node_color_mode AS "integrationNodeColorMode"
+           FROM experiment_run_catalog WHERE run_id=$1`, [id],
+        )).rows[0];
+        if (!settings) throw new Error("integration_display_settings_unavailable");
+        if (!readStoredIntegrationDisplaySettings(settings.integrationKitDisplayMode, settings.integrationNodeColorMode)) {
+          status = 409;
+          code = "run_integration_display_settings_invalid";
+        } else if (
+          !(
+            await c.query(
+              "SELECT 1 FROM experiment_run_sessions p WHERE p.run_id=$1 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id) LIMIT 1",
+              [id],
+            )
+          ).rowCount
+        ) {
+          status = 409;
+          code = "participants_required";
+        }
       }
       if (status !== 200) {
         await rollbackAndRelease();
@@ -273,7 +286,9 @@ export function registerExperimentExecutionRoutes(app: Express, pool: Pool) {
           .status(status)
           .json({
             error: code,
-            message: "実施状態と参加者登録を確認してください。",
+            message: code === "run_integration_display_settings_invalid"
+              ? "統合マップの設定に不整合があるため、この実施を開始できません。"
+              : "実施状態と参加者登録を確認してください。",
           });
       }
       await markIntegrationDurationWriter(c);

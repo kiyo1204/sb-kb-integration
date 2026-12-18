@@ -2,6 +2,7 @@ import { useCommandGuard } from "./learner-commands";
 import {Survey,ResearchSurvey} from "./Survey";
 import TutorialPage from "./TutorialPage";
 import CompletedSessionMaps from "./CompletedSessionMaps";
+import type { IntegrationNodeColorMode } from "./integration-display-settings";
 import { hasCompletedPracticeProgress } from "./practice-completion";
 import { getPracticeOwnerDigest } from "./practice-progress";
 import {LearnerDeliveryStatus,ResearchDeliveryStatus} from "./DeliveryStatus";
@@ -42,6 +43,7 @@ type SessionFlow = {
     studyGroup: "EXPERIMENTAL" | "CONTROL" | null;
     groupActivitySeconds: number | null;
     integrationDeadlineMode?: "timed" | "manual_only";
+    integrationNodeColorMode?: IntegrationNodeColorMode | null;
   };
   serverNow: string;
   kitBuildSkipped?: boolean;
@@ -707,7 +709,7 @@ function SessionDashboard({
           </div>
         )}
 
-        {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.status === "COMPLETED" && <section aria-label="P08 完了・待機"><h2>活動が完了しました</h2><p>研究者の指示をお待ちください。</p>{isLearner && <CompletedSessionMaps sessionId={sessionId} />}</section>}
+        {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.status === "COMPLETED" && <section aria-label="P08 完了・待機"><h2>活動が完了しました</h2><p>研究者の指示をお待ちください。</p>{isLearner && <CompletedSessionMaps sessionId={sessionId} integrationNodeColorMode={flow.session.integrationNodeColorMode} />}</section>}
         {flow.session.status === "IN_PROGRESS" && !current && (
           <div className="session-current-panel"><h2>全活動が完了しています</h2></div>
         )}

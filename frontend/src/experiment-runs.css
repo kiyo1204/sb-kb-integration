@@ -7,6 +7,27 @@
 .run-create-grid .material-main {
   min-height: 0;
 }
+.run-integration-display-settings {
+  margin-top: 24px;
+}
+.material-main .run-integration-display-settings fieldset {
+  min-inline-size: 0;
+}
+.material-main .run-integration-display-settings fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.material-main .run-integration-display-settings input[type="radio"] {
+  appearance: auto;
+  flex: none;
+  inline-size: 1.125rem;
+  min-block-size: 0;
+  block-size: 1.125rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
 .run-submit {
   margin-top: 24px;
 }

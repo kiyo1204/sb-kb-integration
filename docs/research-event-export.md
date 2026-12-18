@@ -141,3 +141,18 @@ CSVセルの処理は新旧出力で共通化した。テキストが先頭の�
 v6は処理が返った一致/不一致をともにSUCCESSで出す。一致=falseとREJECTEDを混同しない。REJECTED/FAILUREに結果を補完しない。旧v1のFEEDBACK_CHECK/REJECTEDは不一致という過去契約を保持し、feedback_matchはnullのまま。結果フィルターSUCCESSはv6の不一致も含む。過去のCSV列数を前提にした利用者は形式v2と列名を確認すること。旧出力ファイルを変換・削除しない。
 
 生成サンプルは17イベント、9ファイル（JSON、共通CSV、用途別5CSV、manifest、辞書）。40種カタログの全てがサンプルで発生可能だとは示さず、契約テストと実APIテストを分ける。
+
+## 実施作成時の統合マップ表示条件（項目19E）
+
+SBKB_INTEGRATION_V1の実施 `research.json`（`research` も同じ）では `run`、個別生JSON（`/api/research/sessions/:sessionId/export`）では `experiment` に、保存済みの次の2項目を追加する。
+
+| 項目 | 保存時のコード | 意味 |
+| --- | --- | --- |
+| `integrationKitDisplayMode` | `kb_and_kit` / `kit_only` | KBマップとキットを切替可 / キットのみを提示 |
+| `integrationNodeColorMode` | `by_origin` / `uniform` | KB由来を色分け / 由来にかかわらず通常色 |
+
+設定は実施作成時に固定した割当条件。実際のKB閲覧やその回数、キット取り込み回数、学習者が色や由来を認識したこと、学習効果は設定値から判断しない。研究JSON内の実施は `run.id` と `sessions[].experiment.runId` で、参加者はSession IDで照合する。教材IDや仮名だけで結合しない。実施単位のJSONでは設定を `run` に1組収録する。
+
+保存時の両項目がNULLなら、両キーの値を `null` とする。設定導入前の実施を表し、新規の既定値とは区別する。19Eより前のファイルにキーがない場合は、当該ファイルでは未収録。旧STAGE1_4/5/6は従来どおり `experiment` を持たない。現行本編で片側NULL、不明値、必要な実施カタログの欠落や所属・教材不整合があれば409とする。参加者0件で実施とカタログが正常なら出力できる。
+
+追加は既存メタデータ内の2キーで、本編個別の `exportVersion: 4` と `sbkb-integration-research-v1` を維持する。追加キーを厳密に禁止する読取側は更新が必要になることがある。イベントJSON・CSV・ZIPの契約と個別分析APIは従来どおり。実施やSessionを明示したときのリハーサルの扱いも既存の対象条件に従う。

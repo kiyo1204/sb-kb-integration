@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { runner } from "node-pg-migrate";
 import type { Pool } from "pg";
 import { quote } from "./mock-db.js";
@@ -97,6 +98,16 @@ export async function prepareRunDeletionFixtures(
     before.at(-1)?.name,
     "1791340000000_separate_integration_duration",
   );
+  // The current API needs the display columns while this fixture exercises the
+  // historical deletion migrations one at a time. Apply the independent, approved
+  // DDL without advancing the migration history under test. The display settings
+  // regression verifies migration 179137 in its normal order on legacy data.
+  const displaySettings = await import(pathToFileURL(
+    resolve("migrations", "1791370000000_add_integration_display_settings.js"),
+  ).href) as { up: (migration: { sql: (statement: string) => void }) => void };
+  const prerequisites: string[] = [];
+  displaySettings.up({ sql: (statement) => { prerequisites.push(statement); } });
+  await pool.query(prerequisites.join("\n"));
   const fixture = await createFixtures();
   const baseline = await snapshotRunDeletionData(pool);
   assert.ok(baseline.data['"public"."experiment_runs"'].count >= 3);

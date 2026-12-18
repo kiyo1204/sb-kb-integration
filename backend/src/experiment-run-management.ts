@@ -6,6 +6,7 @@ import {
 } from "./experiment-foundation.js";
 import { isMaterialId } from "./material-catalog.js";
 import { digest } from "./delivery-reliability.js";
+import { integrationDisplaySettingsWritesEnabled } from "./integration-display-settings.js";
 import {
   loadResearchTextSafety,
   ResearchSafetyError,
@@ -79,7 +80,9 @@ export async function writeRunAudit(
 }
 // Time is read via the immutable pinned-version FK, never via the latest catalog
 // version or editable settings. No competing copy of its duration is maintained.
-const select = `SELECT r.id,x.name,x.run_kind AS "runKind",x.integration_deadline_mode AS "integrationDeadlineMode",x.kb_link_feedback_mode AS "kbLinkFeedbackMode",x.catalog_version_id AS "catalogVersionId",r.material_version_id AS "materialVersionId",c.series_id AS "seriesId",c.version_number AS "materialVersion",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",r.planned_participants AS "plannedParticipants",(SELECT count(*)::int FROM experiment_run_sessions p WHERE p.run_id=r.id AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id)) AS "registeredSessions",r.state,r.ended_at AS "endedAt",r.created_at AS "createdAt",
+const select = `SELECT r.id,x.name,x.run_kind AS "runKind",x.integration_deadline_mode AS "integrationDeadlineMode",x.kb_link_feedback_mode AS "kbLinkFeedbackMode",
+       x.integration_kit_display_mode AS "integrationKitDisplayMode", x.integration_node_color_mode AS "integrationNodeColorMode",
+       x.catalog_version_id AS "catalogVersionId",r.material_version_id AS "materialVersionId",c.series_id AS "seriesId",c.version_number AS "materialVersion",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",r.planned_participants AS "plannedParticipants",(SELECT count(*)::int FROM experiment_run_sessions p WHERE p.run_id=r.id AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id)) AS "registeredSessions",r.state,r.ended_at AS "endedAt",r.created_at AS "createdAt",
        (rv.hidden_at IS NOT NULL) AS hidden,rv.hidden_at AS "hiddenAt",COALESCE(rv.revision,0) AS "visibilityRevision",
        CASE WHEN rv.hidden_at IS NULL AND r.state='PREPARING' AND r.started_at IS NULL AND r.ended_at IS NULL
          THEN experiment_run_has_no_usage(r.id) ELSE false END AS "canHide"
@@ -161,7 +164,10 @@ export async function listRunMaterials(pool: Pool, actor: Actor) {
       `SELECT c.id,c.series_id AS "seriesId",c.version_number AS version,v.title,v.id AS "materialVersionId",v.integration_seconds AS "integrationSeconds" FROM material_catalog_versions c JOIN experiment_material_versions v ON v.id=c.foundation_version_id WHERE c.state='PUBLISHED' ORDER BY c.completed_at DESC,c.id`,
     )
   ).rows;
-  return (await loadResearchTextSafety(pool)).redact({ versions: rows });
+  return (await loadResearchTextSafety(pool)).redact({
+    versions: rows,
+    integrationDisplaySettingsAvailable: integrationDisplaySettingsWritesEnabled(),
+  });
 }
 export async function createManagedRun(
   pool: Pool,
@@ -178,9 +184,21 @@ export async function createManagedRun(
   )
     throw new RunManagementError("run_invalid_request", 400);
   const input = value as Record<string, unknown>;
+  const { integrationKitDisplayMode, integrationNodeColorMode } = input;
+  const hasDisplaySettings = Object.hasOwn(input, "integrationKitDisplayMode") ||
+    Object.hasOwn(input, "integrationNodeColorMode");
+  if (hasDisplaySettings && (
+    (integrationKitDisplayMode !== "kb_and_kit" && integrationKitDisplayMode !== "kit_only") ||
+    (integrationNodeColorMode !== "by_origin" && integrationNodeColorMode !== "uniform")
+  )) {
+    throw new RunManagementError("run_invalid_request", 400);
+  }
   if (
     Object.keys(input).some((field) =>
-      !["name", "catalogVersionId", "plannedParticipants", "runKind"].includes(field),
+      ![
+        "name", "catalogVersionId", "plannedParticipants", "runKind",
+        "integrationKitDisplayMode", "integrationNodeColorMode",
+      ].includes(field),
     ) ||
     ("runKind" in input && input.runKind !== "normal" && input.runKind !== "rehearsal") ||
     typeof input.name !== "string" ||
@@ -201,6 +219,7 @@ export async function createManagedRun(
     hash = digest({
       ...normal,
       ...(runKind === "normal" ? {} : { runKind }),
+      ...(hasDisplaySettings ? { integrationKitDisplayMode, integrationNodeColorMode } : {}),
     });
 
   const requestKey = key.toLowerCase();
@@ -228,6 +247,9 @@ export async function createManagedRun(
       await c.query("COMMIT");
       return out;
     }
+    if (hasDisplaySettings && !integrationDisplaySettingsWritesEnabled()) {
+      throw new RunManagementError("run_integration_display_settings_unavailable", 503);
+    }
     const safety = await loadResearchTextSafety(c);
     if (safety.containsSecret(normal.name))
       throw new RunManagementError("run_sensitive_text", 422);
@@ -245,8 +267,12 @@ export async function createManagedRun(
       plannedParticipants: normal.plannedParticipants,
     });
     await c.query(
-      "INSERT INTO experiment_run_catalog(run_id,catalog_version_id,name,request_hash,run_kind,integration_deadline_mode) VALUES($1,$2,$3,$4,$5,'manual_only')",
-      [id, normal.catalogVersionId, normal.name, hash, runKind],
+      `INSERT INTO experiment_run_catalog(
+        run_id,catalog_version_id,name,request_hash,run_kind,integration_deadline_mode,
+        integration_kit_display_mode,integration_node_color_mode
+      ) VALUES($1,$2,$3,$4,$5,'manual_only',$6,$7)`,
+      [id, normal.catalogVersionId, normal.name, hash, runKind,
+        integrationKitDisplayMode ?? null, integrationNodeColorMode ?? null],
     );
     const out = safety.redact(await read(c, id));
     await writeRunAudit(c, "CREATE", id, 201, "ok");

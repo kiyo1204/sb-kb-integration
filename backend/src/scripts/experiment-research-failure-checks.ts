@@ -1,7 +1,8 @@
 // Route failure unit check. This pool never opens a database connection.
 import assert from "node:assert/strict";
 import express from "express";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import { buildSessionRawExport } from "../research-export.js";
 import { registerStage1AnalysisRoutes } from "../stage1-analysis.js";
 import { registerExperimentResearchRoutes } from "../experiment-research.js";
 export async function checkResearchConnectionFailure() {
@@ -40,6 +41,16 @@ export async function checkResearchConnectionFailure() {
         503,
         "research_unavailable",
       ],
+      [
+        `/api/research/experiment-runs/${id}/research.xlsx`,
+        503,
+        "research_unavailable",
+      ],
+      [
+        `/api/research/experiment-runs/${id}/research.json`,
+        503,
+        "research_unavailable",
+      ],
     ] as const) {
       const response: Response = await fetch(`http://127.0.0.1:${address.port}` + path);
       assert.equal(response.status, status);
@@ -55,5 +66,60 @@ export async function checkResearchConnectionFailure() {
   } finally {
     console.error = original;
     await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
+  }
+}
+
+export async function checkResearchDisplayInconsistency() {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const pairs = [[null, "uniform"], ["kit_only", null], ["invalid-sensitive-value", "uniform"], ["kit_only", "unknown"]];
+  const missing = { id, displayCatalogMatches: false, displayKit: null, displayColor: null };
+  const runRows = [missing, ...pairs.map(([displayKit, displayColor]) => ({
+    id, displayCatalogMatches: true, displayKit, displayColor,
+  }))];
+  let row = runRows[0];
+  const fakePool = {
+    connect: async () => ({
+      query: async (statement: string) => ({
+        rows: statement.includes("FROM experiment_runs r LEFT JOIN") ? [row] : [],
+      }),
+      release() {},
+    }),
+    query: async () => ({ rows: [] }),
+  } as unknown as Pool;
+  const app = express();
+  app.use((_q, r, next) => {
+    r.locals.principal = { role: "researcher" };
+    next();
+  });
+  registerExperimentResearchRoutes(app, fakePool);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((done) => server.once("listening", done));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    for (const invalid of runRows) {
+      row = invalid;
+      for (const suffix of ["research", "research.json", "research.xlsx"]) {
+        const response: Response = await fetch("http://127.0.0.1:" + address.port + "/api/research/experiment-runs/" + id + "/" + suffix);
+        assert.equal(response.status, 409);
+        assert.equal(response.headers.get("content-disposition"), null);
+        const body = await response.text();
+        assert.equal(JSON.parse(body).error, "research_data_inconsistent");
+        assert.doesNotMatch(body, /invalid-sensitive-value|unknown/);
+      }
+    }
+    for (const [integrationKitDisplayMode, integrationNodeColorMode] of pairs) {
+      const sessionClient = {
+        query: async (statement: string) => ({
+          rows: statement.includes('FROM sessions WHERE id =')
+            ? [{ protocolKey: "SBKB_INTEGRATION_V1" }]
+            : [{ integrationKitDisplayMode, integrationNodeColorMode }],
+        }),
+      } as unknown as PoolClient;
+      const result = await buildSessionRawExport(sessionClient, id, { includeDisplaySettings: true });
+      assert.equal(result.kind, "inconsistent");
+    }
+  } finally {
+    await new Promise<void>((done, fail) => server.close((error) => error ? fail(error) : done()));
   }
 }

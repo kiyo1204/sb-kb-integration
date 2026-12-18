@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import type { IntegrationDisplaySettings } from "./integration-display-settings.js";
 
 export const STAGE1_PROTOCOL_KEY = "STAGE1_4" as const;
 
@@ -168,7 +169,7 @@ export type Session = {
 };
 
 export type SessionFlow = {
-  session: Omit<Session, "stages">;
+  session: Omit<Session, "stages"> & IntegrationDisplaySettings;
   stages: SessionStage[];
   currentStage: SessionStage | null;
   nextStage: SessionStage | null;
@@ -179,7 +180,7 @@ export type CurrentStageValidation =
   | { kind: "session_not_in_progress"; sessionStatus: SessionStatus }
   | { kind: "stage_not_current"; currentStageId: string | null };
 
-type SessionStageJoinRow = Omit<Session, "stages"> & {
+type SessionStageJoinRow = SessionFlow["session"] & {
   stageId: string | null;
   stageSessionId: string;
   stageType: SessionStageType;
@@ -191,10 +192,10 @@ type SessionStageJoinRow = Omit<Session, "stages"> & {
   mapId: string | null;
 };
 
-export async function getSession(
+async function readSession(
   client: Pool | PoolClient,
   sessionId: string,
-): Promise<Session | null> {
+): Promise<{ session: Session; displaySettings: IntegrationDisplaySettings } | null> {
   // One query keeps the Session and its Stage list in the same DB snapshot.
   const result = await client.query<SessionStageJoinRow>(
     `
@@ -210,6 +211,8 @@ export async function getSession(
         session.research_kit_definition_id AS "researchKitDefinitionId",
         session.study_group AS "studyGroup", session.group_activity_seconds AS "groupActivitySeconds",
         CASE WHEN integration_is_manual_only(session.id) THEN 'manual_only' ELSE 'timed' END AS "integrationDeadlineMode",
+        run.integration_kit_display_mode AS "integrationKitDisplayMode",
+        run.integration_node_color_mode AS "integrationNodeColorMode",
         stage.id AS "stageId",
         stage.session_id AS "stageSessionId",
         stage.stage_type AS "stageType",
@@ -220,6 +223,9 @@ export async function getSession(
         stage.created_at AS "stageCreatedAt",
         map.id AS "mapId"
       FROM sessions AS session
+      LEFT JOIN experiment_run_sessions AS membership
+        ON membership.session_id = session.id AND session.protocol_key = 'SBKB_INTEGRATION_V1'
+      LEFT JOIN experiment_run_catalog AS run ON run.run_id = membership.run_id
       LEFT JOIN session_stages AS stage ON stage.session_id = session.id
       LEFT JOIN maps AS map ON map.session_stage_id = stage.id
       WHERE session.id = $1::uuid
@@ -231,7 +237,13 @@ export async function getSession(
   const session = result.rows[0];
   if (!session) return null;
 
-  return {
+  const displaySettings: IntegrationDisplaySettings = session.integrationKitDisplayMode === null
+    ? { integrationKitDisplayMode: null, integrationNodeColorMode: null }
+    : {
+        integrationKitDisplayMode: session.integrationKitDisplayMode,
+        integrationNodeColorMode: session.integrationNodeColorMode,
+      };
+  const resultSession: Session = {
     id: session.id,
     status: session.status,
     createdAt: session.createdAt,
@@ -261,6 +273,11 @@ export async function getSession(
           ],
     ),
   };
+  return { session: resultSession, displaySettings };
+}
+
+export async function getSession(client: Pool | PoolClient, sessionId: string): Promise<Session | null> {
+  return (await readSession(client, sessionId))?.session ?? null;
 }
 
 export async function getCurrentStage(
@@ -284,8 +301,9 @@ export async function getSessionFlow(
   client: Pool | PoolClient,
   sessionId: string,
 ): Promise<SessionFlow | null> {
-  const session = await getSession(client, sessionId);
-  if (!session) return null;
+  const result = await readSession(client, sessionId);
+  if (!result) return null;
+  const { session, displaySettings } = result;
 
   const currentStage =
     session.status === "IN_PROGRESS"
@@ -299,7 +317,7 @@ export async function getSessionFlow(
 
   const { stages, ...sessionSummary } = session;
   return {
-    session: sessionSummary,
+    session: { ...sessionSummary, ...displaySettings },
     stages,
     currentStage,
     nextStage,

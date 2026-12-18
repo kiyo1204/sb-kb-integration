@@ -61,3 +61,9 @@ ID・連番・時刻・自由記述は文字列 (`inlineStr`) として保持し
 教材時間の新版はNULLを取り得る。研究JSONのモードと秒数の対応、外部分析の取扱い、人工JSON例は配信と復旧の文書を参照。CSV18列、研究Excel11シート、閲覧用操作ログExcelの構成を維持する。
 
 [配信と復旧](integration-duration-rollout.md)
+
+## 実施作成時の統合マップ表示条件（項目19E）
+
+`Overview` の既存行の後に、`integrationKitDisplayMode`、`integrationNodeColorMode` の順で2行を追加する。列は従来の `key,value` の2列、値は英語コードの文字列セル。保存時に両項目がNULLなら両方を `legacy_unset` と表示する。これは設定導入前の未設定を表すExcel用の文字列で、新規既定値に読み替えない。19Eより前のファイルは行がない。正常な0人実施でも条件を収録し、現行実施の設定やカタログが不整合なら409で出力を中止する。
+
+割当と行動の解釈は [研究JSON・イベント出力](research-event-export.md#実施作成時の統合マップ表示条件項目19e) に従う。実施・参加者は `runId` とSession IDで照合する。11シートの構成、既存行・セル位置と他シートの列を維持する。Overviewの固定行数やExcelのテーブル範囲で読み取る外部処理では、末尾2行を受理できるか確認する。閲覧用操作ログExcelはこの追加の対象外。

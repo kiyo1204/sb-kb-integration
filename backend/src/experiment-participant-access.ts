@@ -23,6 +23,7 @@ import {
 import { isExperimentRunHidden } from "./experiment-run-visibility.js";
 import { validMapLabel } from "./research-event-map-v2.js";
 import { markIntegrationDurationWriter } from "./integration-duration-config.js";
+import { readStoredIntegrationDisplaySettings } from "./integration-display-settings.js";
 type Actor = ReturnType<typeof principalOf>;
 type DB = Pick<PoolClient, "query">;
 export type ExperimentProof = {
@@ -515,6 +516,8 @@ export async function participantView(
     flowMode: experimentLearnerMode(),
     learnerFlowAvailable: experimentLearnerEnabled(),
     startAvailable: experimentLearnerEnabled(),
+    integrationDisplayStartBlocked: run.state === "PREPARING" &&
+      !readStoredIntegrationDisplaySettings(run.integrationKitDisplayMode, run.integrationNodeColorMode),
     message: experimentAvailabilityMessage(),
   });
 }
