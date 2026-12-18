@@ -340,7 +340,10 @@ try {
           await expect(zoom.locator('[aria-label="現在の倍率"]')).toHaveText("80%");
           const expected = await dropConceptAfterResize(page, viewport, part);
           await expect(part).toBeDisabled();
-          const imported = fixture.map.concepts.at(-1)!;
+          // A busy part is disabled before its import has completed.
+          await expect(part).toHaveAttribute("data-part-state", "使用済み");
+          const imported = fixture.map.concepts.find(concept => concept.id === mockId(8007));
+          assert.ok(imported, "the imported concept must exist in the server-side fixture");
           assert.deepEqual({ positionX: imported.positionX, positionY: imported.positionY }, expected);
         } else {
           await dragKitPart(page, part, { x: frame.x + frame.width - 95, y: frame.y + 118 });
