@@ -2575,6 +2575,22 @@ try {
     await activeTutorialPanel.getByRole("searchbox", { name: "キット一覧を検索" }).waitFor();
     await checkIntegrationCanvas(integrationSection, "practice-kit", directory);
     await checkKitPalette(integrationSection.locator(".learner-kit-palette"), width === 1366);
+    if (width === 1366) {
+      const handle = sources.getByRole("separator", { name: "統合マップの資料幅を調整" });
+      await handle.scrollIntoViewIfNeeded();
+      const before = (await sources.boundingBox())!;
+      const bounds = (await handle.boundingBox())!;
+      const x = bounds.x + bounds.width / 2;
+      const y = Math.max(8, Math.min(height - 8, bounds.y + bounds.height / 2));
+      await tutorialPage.mouse.move(x, y);
+      await tutorialPage.mouse.down();
+      await expect(handle).toHaveClass(/is-resizing/);
+      await tutorialPage.mouse.move(x + 36, y, { steps: 5 });
+      await tutorialPage.mouse.up();
+      await expect.poll(async () => Math.abs((await sources.boundingBox())!.width - before.width - 36)).toBeLessThanOrEqual(1);
+      await expect(handle).not.toHaveClass(/is-resizing/);
+      await checkIntegrationCanvas(integrationSection, "practice-kit-resized", directory);
+    }
     assert.equal(await activeTutorialPanel.locator(".tutorial-task-progress ol li").count(), 3);
     const integrationTasks = await activeTutorialPanel.locator(".tutorial-task-progress ol li").allInnerTexts();
     assert.equal(integrationTasks.length, 3);
@@ -4408,6 +4424,16 @@ try {
     const deadlineFrame = deadlineSection.locator(":scope > .concept-canvas-viewport");
     if (width === 1440) {
       await deadlineSection.getByRole("slider", { name: "資料の表示サイズ" }).press("End");
+      const handle = deadlineSection.getByRole("separator", { name: "統合マップの資料幅を調整" });
+      await handle.scrollIntoViewIfNeeded();
+      const bounds = (await handle.boundingBox())!;
+      const x = bounds.x + bounds.width / 2;
+      const y = Math.max(8, Math.min(height - 8, bounds.y + bounds.height / 2));
+      await submissionPage.mouse.move(x, y);
+      await submissionPage.mouse.down();
+      await submissionPage.mouse.move(x - 32, y, { steps: 4 });
+      await submissionPage.mouse.up();
+      await expect.poll(async () => Number(await deadlineSection.getByRole("slider", { name: "資料の表示サイズ" }).inputValue())).toBeLessThan(4);
       await deadlineSection.getByRole("button", { name: "マップを縮小" }).click();
       await deadlineFrame.evaluate((frame) => {
         window.scrollTo(0, 180);
@@ -4451,6 +4477,7 @@ try {
     );
     assert.ok(submissionFlow.requestCount() >= 2);
     assert.deepEqual(await readDeadlineView("zero"), editingView);
+    await expect(deadlineSection.getByRole("separator", { name: "統合マップの資料幅を調整" })).toHaveCount(0);
     if (width === 1366) await observeMapAccessDenial();
     assert.equal(await submissionLabel.innerText(), "提出状態を確認中", "access denial does not confirm submission");
     await assertIntegrationTimerHidden(submissionPage);
