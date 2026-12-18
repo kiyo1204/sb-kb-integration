@@ -62,7 +62,7 @@ try {
         }));
         await page.goto(new URL(fixture.path, site.resolvedUrls!.local[0]).href);
         const node = (id: string) => page.locator(`[data-concept-id="${id}"]`);
-        const blue = fixture.colorMode === "by_origin";
+        const byOrigin = fixture.colorMode === "by_origin";
         async function verifyColors() {
           const plain = node(fixture.plain[0]!);
           await expect(plain).toHaveCSS("background-color", "rgb(255, 255, 255)");
@@ -75,12 +75,12 @@ try {
             await expect(node(id)).toHaveCSS("border-top-color", normalStyle.border);
           }
           for (const id of fixture.colored) {
-            await expect(node(id)).toHaveCSS("background-color", blue ? "rgb(247, 250, 255)" : "rgb(255, 255, 255)");
-            await expect(node(id)).toHaveCSS("border-top-color", blue ? "rgb(156, 179, 204)" : normalStyle.border);
+            await expect(node(id)).toHaveCSS("background-color", byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
+            await expect(node(id)).toHaveCSS("border-top-color", byOrigin ? "rgb(234, 88, 12)" : normalStyle.border);
             await expect(node(id)).toHaveCSS("box-shadow", normalStyle.shadow);
             await expect(node(id).locator("h3")).toHaveCSS("color", normalStyle.ink);
             const ink = luminance(normalStyle.ink);
-            const fill = luminance(blue ? "rgb(247, 250, 255)" : "rgb(255, 255, 255)");
+            const fill = luminance(byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
             const contrast = (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
             assert.ok(contrast >= 4.5, "Concept label contrast " + contrast);
           }
@@ -122,6 +122,10 @@ try {
           await expect(selected).not.toHaveCSS("outline-style", "none");
           await page.keyboard.press("Enter");
           await expect(selected).toHaveCSS("background-color", "rgb(239, 246, 255)");
+          await expect(selected).toHaveCSS("border-top-color", "rgb(29, 78, 216)");
+          await page.getByRole("button", { name: "編集欄を閉じる" }).click();
+          await expect(selected).not.toHaveClass(/is-editing/);
+          await verifyColors();
           await page.reload();
           await verifyColors();
 
@@ -148,7 +152,7 @@ try {
           await page.mouse.down();
           await page.mouse.move(box.x + box.width / 2 - 28, box.y + box.height / 2 - 16, { steps: 4 });
           await expect(dragged).toHaveCSS("z-index", "2");
-          await expect(dragged).toHaveCSS("background-color", blue ? "rgb(247, 250, 255)" : "rgb(255, 255, 255)");
+          await expect(dragged).toHaveCSS("background-color", byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
           await page.mouse.up();
           await expect(page.locator(".canvas-feedback")).toHaveAttribute("role", "alert");
           await expect(dragged).toHaveCSS("left", position);
