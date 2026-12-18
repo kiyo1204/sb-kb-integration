@@ -2227,11 +2227,11 @@ span.kit-practice-feedback.is-mismatch::before {
   border: 3px solid #65778b;
 }
 
-/* Match the learner kit concept swatch. Keep the existing interaction styles. */
+/* Learner integration concepts with KB origin retain the existing interaction styles. */
 .map-editor-page.is-learner .concept-node.is-kb-kit-origin:not(.is-editing),
 .map-study-preview .concept-node.is-kb-kit-origin {
-  background: #f7faff;
-  border-color: #9cb3cc;
+  background: #ffedd5;
+  border-color: #ea580c;
 }
 
 .map-editor-page.is-learner .concept-canvas:not(.is-read-only) .concept-node.is-editing {
