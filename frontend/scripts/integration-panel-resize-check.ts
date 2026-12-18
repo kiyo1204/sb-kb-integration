@@ -6,7 +6,7 @@ import { dragKitPart } from "./kit-drawer-drop-check";
 
 export async function verifyIntegrationPanelResize(
   page: Page, materials: Locator, output: string, label: string,
-  switchReference: boolean,
+  expectedReferenceText: string | null,
 ) {
   const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
   const slider = materials.getByRole("slider", { name: "資料の表示サイズ" });
@@ -152,9 +152,12 @@ export async function verifyIntegrationPanelResize(
   await handle.press("ArrowRight");
   await widthIs(42);
   const beforeSwitch = await read();
-  if (switchReference) {
+  if (expectedReferenceText !== null) {
     await materials.getByRole("button", { name: "KBマップを参照", exact: true }).click();
-    await expect(materials.getByRole("region", { name: "KB参照マップ" })).toBeVisible();
+    const reference = materials.getByRole("region", { name: "KB参照マップ" });
+    await expect(reference).toBeVisible();
+    // The pane can be visible while its asynchronous read is still loading.
+    await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
     await expect.poll(async () => (await read()).width).toBe(beforeSwitch.width);
     await screenshot("kb-reference");
     await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
