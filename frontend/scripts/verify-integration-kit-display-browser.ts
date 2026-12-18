@@ -124,7 +124,7 @@ try {
         await expect.poll(() => ({
           completed: owner.kbCompleted,
           unsettled: owner.kb - owner.kbCompleted - owner.kbAborted,
-        })).toEqual({ completed: expected, unsettled: 0 });
+        }), { message: "KB reference reads for case " + index }).toEqual({ completed: expected, unsettled: 0 });
         assert.ok(owner.kbAborted <= expected, "At most one reference cancellation per expected display.");
       };
       const editor = page.locator(".map-editor-page.is-integration");
@@ -295,7 +295,11 @@ try {
         const saved = editor.getByRole("status").filter({ hasText: /^保存済み$/ });
         await expect(saved).toBeVisible();
         await expect(editor.getByRole("button", { name: "元に戻す", exact: true })).toBeDisabled();
-        resizeMeasurements = await verifyIntegrationPanelResize(page, materials, output, String(index), kitOnly ? null : expectedReferenceText);
+        resizeMeasurements = await verifyIntegrationPanelResize(page, materials, output, String(index), kitOnly ? null : async () => {
+          await expect(reference).toBeVisible();
+          await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
+          await expectKbReads(fixture, skipped ? 0 : 2);
+        });
         await expect(saved).toBeVisible();
         await expect(editor.getByRole("button", { name: "元に戻す", exact: true })).toBeDisabled();
         assert.equal(JSON.stringify(fixture.map), state, "resizing must not change the server-side map fixture");
