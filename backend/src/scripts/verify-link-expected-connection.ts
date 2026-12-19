@@ -211,7 +211,44 @@ try {
   checks.push("parallel same-key replay once; distinct-key same-expectation one success/one conflict");
 
   const gone=await call(`/maps/${sb.id}/links`,{...connection(a,b),label:"MOCK deleted relation"});
+  // The existing label and delete APIs retain their independent event semantics.
+  const name = { label: "MOCK renamed before deletion" };
+  const nameKey = randomUUID();
+  const renameResponse = (payload: unknown, requestKey: string) =>
+    fetch(base + `/api/links/${gone.id}/label`, {
+      method: "PATCH",
+      headers: { Authorization: "Bearer " + auth, "Content-Type": "application/json", "Idempotency-Key": requestKey, ...extra },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+    });
+  const nameSaved = await renameResponse(name, nameKey);
+  assert.equal(nameSaved.status, 200);
+  const nameReplay = await renameResponse(name, nameKey);
+  assert.equal(nameReplay.status, 200);
+  assert.equal(nameReplay.headers.get("X-Operation-Replayed"), "true");
+  assert.deepEqual(await nameSaved.json(), await nameReplay.json());
+  const rejectedName = await renameResponse({ label: "" }, randomUUID());
+  assert.equal(rejectedName.status, 400);
+  const stillSaved = (await pool.query("SELECT label,source_concept_id,target_concept_id FROM links WHERE id=$1", [gone.id])).rows[0];
+  assert.deepEqual(stillSaved, { label: name.label, source_concept_id: a, target_concept_id: b });
+  const deleteCancellation = await fetch(base + `/api/maps/${sb.id}/operation-cancellations/DELETE_LINK/${gone.id}`, {
+    method: "POST", headers: { Authorization: "Bearer " + auth, "Idempotency-Key": randomUUID(), ...extra },
+    signal: AbortSignal.timeout(15000),
+  });
+  assert.equal(deleteCancellation.status, 201);
+  assert.equal((await deleteCancellation.json()).operationOutcome, "CANCELLED");
+  assert.equal((await pool.query("SELECT 1 FROM links WHERE id=$1", [gone.id])).rowCount, 1);
   await call(`/links/${gone.id}`,{},"DELETE");
+  const nameAndDeleteEvents = (await pool.query<{event_type: string; outcome: string; count: number}>(
+    "SELECT event_type,outcome,count(*)::int AS count FROM research_events WHERE target_id=$1 AND event_type IN ('EDIT_LINK','DELETE_LINK') GROUP BY event_type,outcome ORDER BY event_type,outcome",
+    [gone.id],
+  )).rows;
+  assert.deepEqual(nameAndDeleteEvents, [
+    { event_type: "DELETE_LINK", outcome: "CANCELLED", count: 1 },
+    { event_type: "DELETE_LINK", outcome: "SUCCESS", count: 1 },
+    { event_type: "EDIT_LINK", outcome: "REJECTED", count: 1 },
+    { event_type: "EDIT_LINK", outcome: "SUCCESS", count: 1 },
+  ]);
+  checks.push("name update/replay once, rejected name retains link, delete cancellation and success events");
   assert.equal((await patch(body(c,d,connection(a,b)),randomUUID(),gone.id)).status,404);
   assert.equal((await pool.query("SELECT 1 FROM links WHERE id=$1",[gone.id])).rowCount,0);
   checks.push("deleted link cannot be recreated by conditional reconnect");

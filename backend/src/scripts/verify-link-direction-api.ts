@@ -247,6 +247,18 @@ try {
   assert.equal(sbHistory.filter(e=>e.event_type==='ADD_LINK').length,1);
   assert.equal(sbHistory.filter(e=>e.event_type==='DELETE_LINK').length,0);
   assert.equal(sbHistory.filter(e=>e.event_type==='RECONNECT_LINK').length,5);
+  const sbEditorEvents = (await pool.query<{ event_type: string; outcome: string; count: number }>(
+    "SELECT event_type,outcome,count(*)::int AS count FROM research_events WHERE map_id=$1 AND (target_id=$2 OR event_type IN ('UNDO','REDO')) GROUP BY event_type,outcome",
+    [sb.id, sbLinks[0].id],
+  )).rows;
+  const eventCount = (type: string, outcome: string) =>
+    sbEditorEvents.find(event => event.event_type === type && event.outcome === outcome)?.count ?? 0;
+  assert.equal(eventCount("EDIT_LINK", "SUCCESS"), 1, "actual SB rename writes one success; the no-op adds none");
+  assert.equal(eventCount("RECONNECT_LINK", "CANCELLED"), 0, "temporary saved-link cancellation does not generate a new event");
+  assert.ok(eventCount("UNDO", "SUCCESS") > 0);
+  assert.ok(eventCount("REDO", "SUCCESS") > 0);
+  assert.equal(sbLinks[0].label, "MOCK SB saved relation");
+  console.log("SB editor recorded", JSON.stringify(sbEditorEvents));
   assert.equal(new Set(sbHistory.map(e=>e.target_id)).size,1);
   console.log(JSON.stringify({
     result: "PASS",

@@ -290,6 +290,7 @@ try {
     const editConnectionButton = page
       .getByRole("complementary", { name: "マップ編集", exact: true })
       .getByRole("button", { name: "接続を編集", exact: true });
+    const disconnectSbButton = page.getByRole("complementary", { name: "マップ編集", exact: true }).getByRole("button", { name: "接続を解除", exact: true });
     await page.evaluate(() => {
       const targetWindow = window as Window & {
         __sbLinkPointerTrace?: Array<Record<string, unknown>>;
@@ -319,7 +320,7 @@ try {
 
     async function beginFromDrawer() {
       await page.locator(root + " .link-connector-label").click();
-      await editConnectionButton.click();
+      await (map.type === "PRIOR" ? disconnectSbButton : editConnectionButton).click();
       await region.waitFor();
     }
 
@@ -444,21 +445,46 @@ try {
     assert.equal(await page.locator(root + ".is-selected").count(), 1);
     assert.equal(
       await page
-        .getByRole("button", { name: "接続を編集", exact: true })
+        .getByRole("button", { name: "接続を解除", exact: true })
         .count(),
       1,
     );
     assert.equal(await page.locator(".is-reconnecting").count(), 0);
     assert.equal(patches, 0);
     assert.deepEqual(await label.boundingBox(), beforeClick);
-    assert.deepEqual(
-      await page.locator(".concept-canvas").boundingBox(),
-      canvasBefore,
-    );
+    const canvasAfter = await page.locator(".concept-canvas").boundingBox();
+    assert.ok(canvasBefore && canvasAfter);
+    assert.deepEqual({ x: canvasAfter.x, y: canvasAfter.y, height: canvasAfter.height },
+      { x: canvasBefore.x, y: canvasBefore.y, height: canvasBefore.height });
+    assert.ok(canvasAfter.width <= canvasBefore.width, "the SB drawer may narrow the surface");
+    const viewportAfter = await page.locator(".concept-canvas-viewport").boundingBox();
+    const drawerAfter = await page.locator(".sb-link-editor-drawer").boundingBox();
+    assert.ok(viewportAfter && drawerAfter && drawerAfter.x >= viewportAfter.x + viewportAfter.width);
+    assert.deepEqual([map.links[0].id, map.links[0].sourceConceptId, map.links[0].targetConceptId, map.links[0].labelPositionX, map.links[0].labelPositionY], [lid, id(5), id(6), 450, 180]);
     await page.clock.resume();
     await page
       .getByRole("button", { name: "編集欄を閉じる", exact: true })
       .click();
+
+    // Preserve a nonzero scroll position and magnification when the selected label remains visible.
+    const sbViewport = page.locator(".concept-canvas-viewport");
+    const sbZoomControls = page.getByRole("group", { name: "マップの表示倍率" });
+    for (let step = 0; step < 12 && !(await sbZoomControls.innerText()).includes("150%"); step++)
+      await sbZoomControls.getByRole("button", { name: "マップを拡大", exact: true }).click();
+    assert.match(await sbZoomControls.innerText(), /150%/);
+    const readSbScroll = () => sbViewport.evaluate(el => [el.scrollLeft, el.scrollTop]);
+    await sbViewport.evaluate(el => el.scrollTo(24, 33));
+    assert.deepEqual(await readSbScroll(), [24, 33], "nonzero scroll must be achievable before selection");
+    const sbSelectionGraph = structuredClone(map.links[0]);
+    await label.click();
+    await disconnectSbButton.waitFor();
+    assert.deepEqual(await readSbScroll(), [24, 33]);
+    assert.match(await sbZoomControls.innerText(), /150%/);
+    assert.deepEqual(map.links[0], sbSelectionGraph);
+    await page.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+    assert.deepEqual(await readSbScroll(), [24, 33], "closing preserves the nonzero scroll position");
+    await sbZoomControls.getByRole("button", { name: "全体表示", exact: true }).click();
+
     await begin();
     const savedBeforeDraft = structuredClone(map.links[0]);
     const unconnectedWarning = page.locator(
@@ -521,7 +547,7 @@ try {
     );
     assert.deepEqual(map.links[0], savedBeforeDraft, "cancel leaves the persisted link unchanged");
     await page.locator(root + " .link-connector-label").click();
-    await page.getByRole("button", { name: "接続を編集", exact: true }).focus();
+    await page.getByRole("button", { name: "接続を解除", exact: true }).focus();
     await page.keyboard.press("Enter");
     await region.waitFor();
     await drag(page, "source", id(6));
@@ -1080,7 +1106,7 @@ try {
       assert.equal(await page.locator(".is-reconnecting").count(), 0);
       assert.equal(
         await page
-          .getByRole("button", { name: "接続を編集", exact: true })
+          .getByRole("button", { name: /^(接続を編集|接続を解除)$/ })
           .count(),
         0,
       );

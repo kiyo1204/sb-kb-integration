@@ -1647,7 +1647,7 @@ try {
     assert.deepEqual(await readPracticeDrawerLayout(sbDrawer), conceptDrawerLayout);
     await sbDrawer.getByRole("button", { name: "リンクを削除", exact: true }).waitFor();
     assert.equal(await sbDrawer.getByRole("button", { name: "接続を編集", exact: true }).count(), 0);
-    await closeSbDrawer.click();
+    await sbDrawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
     await sbDrawer.waitFor({ state: "detached" });
     await sbLabel.click();
     await sbDrawer.getByRole("button", { name: "接続を解除", exact: true }).click();
@@ -4706,16 +4706,23 @@ try {
   await mobileDrawer.waitFor({ state: "detached" });
   await mobileSbLabel.press("Enter");
   await mobileDrawer.getByRole("heading", { name: "リンクを編集", exact: true }).waitFor();
-  assert.deepEqual(await readPracticeDrawerLayout(mobileDrawer), mobileConceptLayout);
+  const mobileLinkLayout = await readPracticeDrawerLayout(mobileDrawer);
+  assert.deepEqual({ ...mobileLinkLayout, top: mobileConceptLayout.top }, mobileConceptLayout);
+  const mobileCanvasFrame = await mobileSbPanel.locator(".concept-canvas-viewport").boundingBox();
+  const mobileLinkDrawerFrame = await mobileDrawer.boundingBox();
+  assert.ok(mobileCanvasFrame && mobileLinkDrawerFrame &&
+    mobileLinkDrawerFrame.y >= mobileCanvasFrame.y + mobileCanvasFrame.height,
+    "SB link drawer appears beneath the canvas at 390px");
+  const closeMobileLinkDrawer = mobileDrawer.getByRole("button", { name: "編集欄を閉じる", exact: true });
   await assertNoHorizontalOverflow(mobilePage, "390px SB link editor", 390);
-  await closeMobileDrawer.press("Enter");
+  await closeMobileLinkDrawer.press("Enter");
   await mobileDrawer.waitFor({ state: "detached" });
   await mobileSbLabel.press("Space");
-  await closeMobileDrawer.waitFor();
-  for (let tab = 0; tab < 12 && !await closeMobileDrawer.evaluate((element) => element === document.activeElement); tab++) {
+  await closeMobileLinkDrawer.waitFor();
+  for (let tab = 0; tab < 12 && !await closeMobileLinkDrawer.evaluate((element) => element === document.activeElement); tab++) {
     await mobilePage.keyboard.press("Tab");
   }
-  assert.ok(await closeMobileDrawer.evaluate((element) => element === document.activeElement));
+  assert.ok(await closeMobileLinkDrawer.evaluate((element) => element === document.activeElement));
   await mobilePage.keyboard.press("Tab");
   assert.ok(await mobileDrawer.getByLabel("リンク名").evaluate((element) => element === document.activeElement));
   await mobilePage.keyboard.press("Tab");

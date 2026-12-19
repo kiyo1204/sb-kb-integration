@@ -255,10 +255,40 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  sb-link-editor-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_ENV: development
+      BROWSER_CHANNEL: chromium
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: SB link editor (synthetic API, 13 cases)
+        working-directory: frontend
+        env:
+          SB_LINK_EDITOR_DELETED_ONLY: ''
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/sb-link-editor-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-XXXXXX")"
+          export SB_LINK_EDITOR_OUTPUT="$directory/results"
+          unset SB_LINK_EDITOR_BASELINE_ROOT
+          node --import tsx scripts/verify-sb-link-editor-browser.ts
+
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,
     # cancelled or failed dependency cannot be reported as a successful check.
-    needs: [mock-db-regressions, synthetic-browser-regressions, run-deletion-regressions, integration-display-regressions]
+    needs: [mock-db-regressions, synthetic-browser-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -269,9 +299,11 @@ jobs:
           SYNTHETIC_BROWSER_RESULT: ${{ needs.synthetic-browser-regressions.result }}
           RUN_DELETION_RESULT: ${{ needs.run-deletion-regressions.result }}
           INTEGRATION_DISPLAY_RESULT: ${{ needs.integration-display-regressions.result }}
+          SB_LINK_EDITOR_RESULT: ${{ needs.sb-link-editor-regressions.result }}
         run: |
-          printf 'Mock DB: %s\nSynthetic browser: %s\nRun deletion: %s\nIntegration display: %s\n' "$MOCK_DB_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT"
+          printf 'Mock DB: %s\nSynthetic browser: %s\nRun deletion: %s\nIntegration display: %s\nSB link editor: %s\n' "$MOCK_DB_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT" "$SB_LINK_EDITOR_RESULT"
           test "$MOCK_DB_RESULT" = success &&
           test "$SYNTHETIC_BROWSER_RESULT" = success &&
           test "$RUN_DELETION_RESULT" = success &&
-          test "$INTEGRATION_DISPLAY_RESULT" = success
+          test "$INTEGRATION_DISPLAY_RESULT" = success &&
+          test "$SB_LINK_EDITOR_RESULT" = success

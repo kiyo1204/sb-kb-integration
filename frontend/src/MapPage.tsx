@@ -11,6 +11,8 @@ import {
 import { LearnerMapActions } from "./LearnerMapControls";
 import { KitPartActions } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
+import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
+import { confirmDiscardSbLinkName, confirmSbLinkDeletion } from "./sb-link-editor-confirmation";
 import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId, requestDigest} from "./client-identity";
@@ -4096,6 +4098,10 @@ function MapEditorShell({
     drawer.kind === "edit-link"
       ? map.links.find((link) => link.id === drawer.linkId)
       : undefined;
+  const sbLinkEditor = isLearner && map.type === "PRIOR" && map.sessionProtocolKey === "SBKB_INTEGRATION_V1";
+  function discardSbLinkName() {
+    return !sbLinkEditor || !activeLink || confirmDiscardSbLinkName(activeLink.label, linkLabel);
+  }
   const conceptDisplayLabelsById =
     map.type === "INTEGRATION"
       ? buildDuplicateConceptDisplayLabels(map.concepts)
@@ -4153,6 +4159,7 @@ function MapEditorShell({
       setReconnectionNotice("接続編集中のリンクを完成または取消してから、別の接続を編集してください。");
       return;
     }
+    if (!discardSbLinkName()) return;
     const draft: ReconnectionDraft = { id: link.id, mapId: map.id, original: { ...link }, originalPosition: { ...position }, context: captureObservationContext(map.sessionId ?? "", true),
       kind: "reconnect", kitLinkItemId: link.kitLinkItemId ?? null, label: link.label,
       position, sourceConceptId: null, targetConceptId: null, saving: false, error: null };
@@ -4263,7 +4270,7 @@ function MapEditorShell({
   }
 
   function cancelDrawer() {
-    if (clientStale || drawerSaving) return;
+    if (clientStale || drawerSaving || !discardSbLinkName()) return;
     if (drawerFeedback?.type !== "success") {
       const cancellation =
         drawer.kind === "add-concept"
@@ -4284,14 +4291,14 @@ function MapEditorShell({
   }
 
   function openAddConcept() {
-    if (interactionLocked || !canCreateConcept || drawerSaving) return;
+    if (interactionLocked || !canCreateConcept || drawerSaving || !discardSbLinkName()) return;
     setConceptLabel("");
     setDrawerFeedback(null);
     setDrawer({ kind: "add-concept" });
   }
 
   function openAddLink() {
-    if (interactionLocked || !canCreateLink || drawerSaving || reconnectionRef.current) return;
+    if (interactionLocked || !canCreateLink || drawerSaving || reconnectionRef.current || !discardSbLinkName()) return;
     setLinkCreation(null);
     setLinkCreationFeedback(null);
     setLinkLabel("");
@@ -4323,14 +4330,16 @@ function MapEditorShell({
 
   function openConceptEditor(concept: Concept) {
     if (interactionLocked || drawerSaving || (!canEditConceptStructure && !canReturnKitParts) || linkCreation) return;
+    if (!discardSbLinkName()) return;
     setConceptLabel(concept.label);
     setDrawerFeedback(null);
     setDrawer({ kind: "edit-concept", conceptId: concept.id });
   }
 
   function openLinkEditor(link: MapLink) {
-    if (interactionLocked || drawerSaving || linkCreation) return;
-    if (reconnectionRef.current) return;
+    if (interactionLocked || drawerSaving || linkCreation || reconnectionRef.current) return sbLinkEditor ? false : undefined;
+    if (sbLinkEditor && activeLink?.id === link.id) return;
+    if (!discardSbLinkName()) return false;
 
     setLinkLabel(link.label);
     setDrawerFeedback(null);
@@ -4501,15 +4510,28 @@ function MapEditorShell({
       return;
     }
 
+    if (sbLinkEditor && saveStatus === "saved" && label === activeLink.label) {
+      closeDrawer();
+      return;
+    }
+    const context = sbLinkEditor ? captureObservationContext(map.sessionId ?? "", true) : null;
     setDrawerSaving(true);
     setDrawerFeedback(null);
     try {
       await onSaveLinkLabel(activeLink, label);
+      if (sbLinkEditor) {
+        if (context && isObservationContextCurrent(context)) {
+          setDrawer({ kind: "closed" });
+          setDrawerFeedback(null);
+        }
+        return;
+      }
       setDrawerFeedback({
         type: "success",
         message: "リンク名を保存しました。",
       });
     } catch (error) {
+      if (context && !isObservationContextCurrent(context)) return;
       setDrawerFeedback({
         type: "error",
         message:
@@ -4524,7 +4546,9 @@ function MapEditorShell({
 
   async function handleLinkDelete() {
     if (!activeLink || drawerSaving || interactionLocked) return;
-    if (!canReturnKitParts && !window.confirm(`「${activeLink.label}」を削除しますか？`)) {
+    if (!canReturnKitParts && !(sbLinkEditor
+      ? confirmSbLinkDeletion(activeLink.label, linkLabel)
+      : window.confirm(`「${activeLink.label}」を削除しますか？`))) {
       void onCancelOperation("DELETE_LINK", activeLink.id);
       return;
     }
@@ -4925,7 +4949,7 @@ function MapEditorShell({
       <section
         hidden={submittedGraphUnverified}
         style={submittedGraphUnverified ? { display: "none" } : undefined}
-        className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && isLearner && map.type === "PRIOR" && drawer.kind === "edit-link" ? " is-sb-link-selection" : ""}${map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && isLearner && map.type === "INTEGRATION" && drawer.kind === "edit-link" ? " is-integration-link-selection" : ""}`}
+        className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${sbLinkEditor && activeLink ? " has-sb-link-editor" : ""}${map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && isLearner && map.type === "INTEGRATION" && drawer.kind === "edit-link" ? " is-integration-link-selection" : ""}`}
       >
         <div className="map-editor-canvas-column">
           {((isLearner && !readOnly && !deadlineReached && !(experimentLayout && (map.type === "PRIOR" || map.type === "KB"))) || reserveIntegrationDeadlineLayout) && (
@@ -5030,6 +5054,7 @@ function MapEditorShell({
             onPracticeKitDraftsChange={map.type === "KB" ? setKitDrafts : undefined}
             learnerConnectionGestures={reconnectionAllowed}
             selectedMapConceptId={activeConcept?.id}
+            selectedSbLinkId={sbLinkEditor ? activeLink?.id : undefined}
             reconnectionDraft={validReconnection}
             onReconnectionStart={reconnectionAllowed ? beginReconnection : undefined}
             onReconnectionUpdate={updateReconnection}
@@ -5056,7 +5081,25 @@ function MapEditorShell({
           />
         </div>
 
-        {drawer.kind !== "closed" && (
+        {sbLinkEditor && activeLink ? (
+          <SbLinkEditorDrawer
+            inputId="map-editor-link-edit-label"
+            label={activeLink.label}
+            value={linkLabel}
+            sourceLabel={sourceLabel}
+            targetLabel={targetLabel}
+            onChange={(value) => { setLinkLabel(value); setDrawerFeedback(null); }}
+            onClose={cancelDrawer}
+            onDisconnect={() => canvasFitRef.current?.editConnection?.(activeLink)}
+            onDelete={() => void handleLinkDelete()}
+            onSave={(event) => void handleLinkLabelSave(event)}
+            disabled={drawerSaving || interactionLocked || !canEditLinkLabel}
+            closeDisabled={clientStale || drawerSaving || additionalBusy}
+            disconnectDisabled={!reconnectionAllowed || validReconnection !== null || linkCreation !== null}
+            saving={drawerSaving}
+            feedback={saveStatus !== "unverified" ? drawerFeedback : null}
+          />
+        ) : drawer.kind !== "closed" && (
           <aside
             className={`map-editor-drawer${canReturnKitParts ? " kit-part-drawer" : ""}`}
             aria-label="マップ編集"
@@ -5552,6 +5595,7 @@ export function ConceptCanvas({
   practiceReconnectionDraft = null, onPracticeKitDraftsChange,
   learnerConnectionGestures = false,
   selectedMapConceptId,
+  selectedSbLinkId,
   onReconnectionStart,
   onReconnectionUpdate,
   onReconnectionCancel,
@@ -5633,12 +5677,13 @@ export function ConceptCanvas({
   ) => Promise<ConceptPosition | null>;
   onLinkPositionSave?: (linkId: string, position: Point) => Promise<boolean>;
   onMapConceptSelect?: (concept: Concept) => void;
-  onMapLinkSelect?: (link: MapLink) => void;
+  onMapLinkSelect?: (link: MapLink) => void | false;
   reconnectionDraft?: ReconnectionDraft | null;
   practiceReconnectionDraft?: PracticeReconnectionDraft | null;
   onPracticeKitDraftsChange?: (drafts: readonly PracticeReconnectionConnector[]) => void;
   learnerConnectionGestures?: boolean;
   selectedMapConceptId?: string;
+  selectedSbLinkId?: string;
   onReconnectionStart?: (link: MapLink, position: Point) => void;
   onReconnectionUpdate?: (connector: PracticeReconnectionConnector) => void | Promise<void>;
   onReconnectionCancel?: () => void;
@@ -5802,6 +5847,30 @@ export function ConceptCanvas({
   } | null>(null);
   const canvasSectionRef = useRef<HTMLElement>(null);
   const canvasViewportRef = useRef<HTMLDivElement>(null);
+  const sbDrawerScroll = useRef<{ before: number; revealed: number } | null>(null);
+  useLayoutEffect(() => {
+    const viewport = canvasViewportRef.current;
+    if (!viewport) return;
+    if (!selectedSbLinkId) {
+      const previous = sbDrawerScroll.current;
+      sbDrawerScroll.current = null;
+      if (previous && viewport.scrollLeft === previous.revealed) viewport.scrollLeft = previous.before;
+      return;
+    }
+    const label = connectorElementsRef.current.get(selectedSbLinkId)?.querySelector(".link-connector-label");
+    if (!label) return;
+    const bounds = label.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    const left = frame.left + viewport.clientLeft;
+    const right = left + viewport.clientWidth;
+    const offset = bounds.right > right ? bounds.right - right : bounds.left < left ? bounds.left - left : 0;
+    if (offset) {
+      const previous = sbDrawerScroll.current;
+      const before = previous && viewport.scrollLeft === previous.revealed ? previous.before : viewport.scrollLeft;
+      viewport.scrollLeft += offset;
+      sbDrawerScroll.current = { before, revealed: viewport.scrollLeft };
+    }
+  }, [selectedSbLinkId]);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [canvasZoom, setCanvasZoom] = useState(restoredView?.zoom ?? 1);
   const usesSnapshotFit = readOnly && snapshotZoom !== undefined;
@@ -6345,7 +6414,7 @@ export function ConceptCanvas({
     endpoint: "source" | "target",
     start: Point,
   ) {
-    if (readOnly || (kind === "saved" && reconnectionDraft) || !event.isPrimary || event.button !== 0) return;
+    if (readOnly || (kind === "saved" && (reconnectionDraft || (mapType === "PRIOR" && practiceReconnectionDraft))) || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     const handleBounds = event.currentTarget.getBoundingClientRect();
@@ -6672,6 +6741,10 @@ export function ConceptCanvas({
       return;
     }
 
+    const currentLink = links.find((candidate) => candidate.id === link.id);
+    if (!currentLink) return;
+    link = currentLink;
+    if (usesMapEditorDrawers && onMapLinkSelect?.(link) === false) return;
     setSelectedLinkId(link.id);
     setEditingLinkLabel(link.label);
     setLinkLabelFeedback(null);
@@ -6680,8 +6753,9 @@ export function ConceptCanvas({
     setLinkReconnectFeedback(null);
     setConfirmingDeleteLinkId(null);
     setLinkDeleteFeedback(null);
-    if (usesMapEditorDrawers) onMapLinkSelect?.(link);
   }
+  const selectLinkRef = useRef(selectLink);
+  useLayoutEffect(() => { selectLinkRef.current = selectLink; });
 
   function cancelLinkLabelEdit() {
     if (
@@ -7186,7 +7260,7 @@ export function ConceptCanvas({
     if (practiceLinkClickTimerRef.current !== null) window.clearTimeout(practiceLinkClickTimerRef.current);
     practiceLinkClickTimerRef.current = window.setTimeout(() => {
       practiceLinkClickTimerRef.current = null;
-      selectLink(link);
+      selectLinkRef.current(link);
     }, 280);
   }
   function geometryForEdge(edge: LinkEdge) {
