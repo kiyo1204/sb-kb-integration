@@ -26,7 +26,7 @@ export async function verifyIntegrationPanelResize(
   const original = page.viewportSize()!;
   const records: Record<string, unknown>[] = [];
   const screenshot = async (name: string) => {
-    records.push({ name, ...await read(), size: await materials.locator(".integration-materials-size input").inputValue() });
+    records.push({ name, ...await read(), widthPercent: await handle.isVisible() ? await handle.getAttribute("aria-valuenow") : null });
     if (label === "4" || label === "14") {
       await page.screenshot({ path: join(output, "resize-" + label + "-" + name + ".png"), fullPage: true });
     }
@@ -60,24 +60,24 @@ export async function verifyIntegrationPanelResize(
   await screenshot("hover");
   await handle.press("Home");
   await widthIs(25);
-  await expect(slider).toHaveValue("0");
+  await expect(handle).toHaveAttribute("aria-valuenow", "25");
   await screenshot("min");
   await handle.press("End");
   await widthIs(57);
-  await expect(slider).toHaveValue("4");
+  await expect(handle).toHaveAttribute("aria-valuenow", "57");
   await screenshot("max");
   await handle.press("ArrowLeft");
   await widthIs(56);
   await handle.press("ArrowRight");
   await widthIs(57);
-  await slider.press("Home");
+  await expect(slider).toHaveCount(0);
+  await handle.press("Home");
+  await handle.press("ArrowRight");
+  await widthIs(26);
   await handle.press("End");
-  await expect(slider).toHaveValue("4");
-  await slider.press("ArrowLeft");
-  await widthIs(49);
-  await slider.press("Home");
-  await slider.press("ArrowRight");
-  await slider.press("ArrowRight");
+  await widthIs(57);
+  await handle.press("Home");
+  for (let i = 0; i < 16; i++) await handle.press("ArrowRight");
   await widthIs(41);
 
   const before = await read();
@@ -146,10 +146,8 @@ export async function verifyIntegrationPanelResize(
     await page.mouse.up();
     await widthIs(edge === "right" ? 57 : 25);
   }
-  await slider.press("Home");
-  await slider.press("ArrowRight");
-  await slider.press("ArrowRight");
-  await handle.press("ArrowRight");
+  await handle.press("Home");
+  for (let i = 0; i < 17; i++) await handle.press("ArrowRight");
   await widthIs(42);
   const beforeSwitch = await read();
   if (confirmReferenceReady !== null) {
@@ -159,7 +157,17 @@ export async function verifyIntegrationPanelResize(
     await confirmReferenceReady();
     await expect.poll(async () => (await read()).width).toBe(beforeSwitch.width);
     await screenshot("kb-reference");
+    if (await slider.isVisible()) {
+      await slider.press("End");
+      await widthIs(57);
+      await slider.press("Home");
+      await widthIs(25);
+      await handle.press("Home");
+      for (let i = 0; i < 17; i++) await handle.press("ArrowRight");
+      await widthIs(42);
+    }
     await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
+    await expect(slider).toHaveCount(0);
     await expect.poll(async () => (await read()).width).toBe(beforeSwitch.width);
   }
   const active = await startDrag();
@@ -189,9 +197,8 @@ export async function verifyIntegrationPanelResize(
     }
     assert.equal((await read()).overflow, 0);
   }
-  await slider.press("Home");
-  await slider.press("ArrowRight");
-  await slider.press("ArrowRight");
+  await handle.press("Home");
+  for (let i = 0; i < 16; i++) await handle.press("ArrowRight");
   await widthIs(41);
   assert.deepEqual(await graph(), initialNodes, "resizing must preserve concept IDs and logical positions");
   return records;

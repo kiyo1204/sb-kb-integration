@@ -4423,8 +4423,8 @@ try {
     const deadlineSection = submissionPage.locator(".has-integration-sources");
     const deadlineFrame = deadlineSection.locator(":scope > .concept-canvas-viewport");
     if (width === 1440) {
-      await deadlineSection.getByRole("slider", { name: "資料の表示サイズ" }).press("End");
       const handle = deadlineSection.getByRole("separator", { name: "統合マップの資料幅を調整" });
+      await handle.press("End");
       await handle.scrollIntoViewIfNeeded();
       const bounds = (await handle.boundingBox())!;
       const x = bounds.x + bounds.width / 2;
@@ -4433,7 +4433,7 @@ try {
       await submissionPage.mouse.down();
       await submissionPage.mouse.move(x - 32, y, { steps: 4 });
       await submissionPage.mouse.up();
-      await expect.poll(async () => Number(await deadlineSection.getByRole("slider", { name: "資料の表示サイズ" }).inputValue())).toBeLessThan(4);
+      await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBeLessThan(57);
       await deadlineSection.getByRole("button", { name: "マップを縮小" }).click();
       await deadlineFrame.evaluate((frame) => {
         window.scrollTo(0, 180);
@@ -4448,7 +4448,7 @@ try {
     const readDeadlineView = async (phase: string) => {
       const m = await readIntegrationCanvas(deadlineSection);
       const view = await deadlineSection.evaluate((section) => ({
-        size: section.querySelector<HTMLInputElement>('input[type="range"]')!.value,
+        materialsWidth: (section as HTMLElement).style.getPropertyValue("--integration-materials-width"),
         guidance: section.querySelector(":scope > .canvas-connection-area")!.getBoundingClientRect().top,
         controls: section.querySelector(":scope > .concept-canvas-view-controls")!.getBoundingClientRect().top,
         page: [scrollX, scrollY],

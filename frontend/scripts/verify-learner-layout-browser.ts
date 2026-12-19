@@ -469,8 +469,9 @@ try {
         const palette = materials.locator(".learner-kit-palette");
         await checkKitPalette(palette);
         if (width === 1366 || width === 1440) {
-          const slider = materials.getByRole("slider", { name: "資料の表示サイズ" });
-          await slider.press("End");
+          await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveCount(0);
+          const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
+          await handle.press("End");
           if (width === 1440) {
             await page.setViewportSize({ width, height: 900 });
             const maximum = await checkIntegrationCanvas(section, "kit-maximum");
@@ -482,13 +483,13 @@ try {
             for (const boundary of [721, 760, 761]) {
               await page.setViewportSize({ width: boundary, height: 768 });
               for (const key of ["Home", "ArrowRight", "ArrowRight", "End"]) {
-                await slider.press(key);
+                await handle.press(key);
                 await checkKitPalette(palette);
               }
             }
             await page.setViewportSize({ width, height: 768 });
           }
-          await slider.press("Home");
+          await handle.press("Home");
         }
         assert.equal((await readIntegrationCanvas(section)).windowWidth, width);
         if (width === 390) {
