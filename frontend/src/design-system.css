@@ -2461,7 +2461,8 @@ span.kit-practice-feedback.is-mismatch::before {
 }
 
 .is-experiment .integration-materials .kit-palette {
-  --kit-list-limit: min(46vh, 390px);
+  /* Reuse the space previously occupied by the size control. */
+  --kit-list-limit: calc(min(46vh, 390px) + 52px);
   max-height: var(--kit-list-limit);
   overflow: auto;
   margin: 0;
@@ -2519,10 +2520,6 @@ span.kit-practice-feedback.is-mismatch::before {
   }
 
   .integration-materials-resize-handle {
-    display: none;
-  }
-
-  .integration-materials .integration-materials-size.is-width-only {
     display: none;
   }
 

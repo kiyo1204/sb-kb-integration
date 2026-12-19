@@ -7484,7 +7484,7 @@ export function ConceptCanvas({
                     onClick={() => setShowKbReference(false)}>キット一覧</button>
                 </div>
               )}
-              <label className={`integration-materials-size${kbReferenceVisible ? "" : " is-width-only"}`}>
+              {kbReferenceVisible && <label className="integration-materials-size">
                 表示サイズ
                 <input type="range" min={0} max={materialsMaxSize} step="any" value={materialsSize}
                   aria-label="資料の表示サイズ"
@@ -7497,7 +7497,7 @@ export function ConceptCanvas({
                     const decrease = event.key === "ArrowLeft" || event.key === "ArrowDown";
                     setMaterialsSize((size) => clampMaterialsSize(size + (decrease ? -1 : 1)));
                   }} />
-              </label>
+              </label>}
             </>
           )}
           {integrationKbReference && kbReferenceVisible && (

@@ -253,6 +253,9 @@ try {
       } else {
         await expect(referenceButton).toBeVisible();
         await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
+        if (!skipped && !failKb) {
+          await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toBeVisible();
+        }
         await expectKbReads(fixture, skipped ? 0 : 1);
         await page.screenshot({ path: join(output, "reference-" + index + ".png"), fullPage: true });
         await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
@@ -317,16 +320,24 @@ try {
         assert.equal(fixture.sb, 0);
       }
 
+      await expect(materials.locator(".integration-materials-size")).toHaveCount(0);
+      const paletteLimit = await palette.evaluate((element) => ({
+        limit: parseFloat(getComputedStyle(element).maxHeight), viewport: innerHeight,
+      }));
+      assert.ok(Math.abs(paletteLimit.limit - (Math.min(paletteLimit.viewport * 0.46, 390) + 52)) <= 1,
+        "the kit list receives the space released by the size control");
       const search = palette.getByRole("searchbox", { name: "キット一覧を検索" });
       await search.fill("人工のキット概念");
       await expect(palette.locator(".kit-palette-part.is-link")).toHaveCount(0);
       await search.press("Escape");
       await expect(palette.locator(".kit-palette-part.is-link")).toHaveCount(1);
       const size = materials.getByRole("slider", { name: "資料の表示サイズ" });
+      await expect(size).toHaveCount(0);
       if (width > 720) {
-        await expect(size).toBeVisible();
-        await size.press("ArrowRight");
-        await expect(size).toHaveValue("3");
+        const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
+        await expect(handle).toBeVisible();
+        await handle.press("ArrowRight");
+        await expect(handle).toHaveAttribute("aria-valuenow", "42");
       } else {
         await materials.getByRole("button", { name: "資料を閉じる", exact: true }).click();
         await expect(palette).toBeHidden();
@@ -391,9 +402,12 @@ try {
       await openMaterials();
       if (resize) {
         await expect(materials.getByRole("separator", { name: "統合マップの資料幅を調整" })).toHaveAttribute("aria-valuenow", "41");
-        // A skipped KB reference intentionally hides the size slider. The
-        // underlying size is still restored when returning to the kit list.
-        await expect(materials.locator(".integration-materials-size input")).toHaveValue("2");
+        if (kitOnly) {
+          await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveCount(0);
+        } else {
+          // The reference size remains available in the DOM when a skipped reference hides it.
+          await expect(materials.locator(".integration-materials-size input")).toHaveValue("2");
+        }
       }
       if (kitOnly) {
         await assertKitOnly();

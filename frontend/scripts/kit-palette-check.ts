@@ -114,8 +114,8 @@ async function checkSearchResize(palette: Locator, kb: boolean, practice: boolea
   const initialWidth = await palette.evaluate((root) => root.style.width);
   const viewport = (width: number) => page.setViewportSize({ ...original, width });
   const materials = page.locator(".integration-materials:visible");
-  const slider = materials.getByRole("slider", { name: "資料の表示サイズ" });
-  const savedSize = kb ? 0 : Number(await slider.inputValue());
+  const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
+  const savedWidth = kb ? 0 : Number(await handle.getAttribute("aria-valuenow"));
   try {
     const baseline = new Map<number, number>();
     for (const width of [720, 390, 340, 320, original.width]) {
@@ -150,17 +150,18 @@ async function checkSearchResize(palette: Locator, kb: boolean, practice: boolea
     }
     await setWidth(initialWidth);
     if (!kb) {
+      await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveCount(0);
       for (const key of ["Home", "End"]) {
-        await slider.press(key);
+        await handle.press(key);
         await expect(search).toHaveValue(query);
-        await expect(slider).toBeFocused();
+        await expect(handle).toBeFocused();
       }
       await materials.getByRole("button", { name: "KBマップを参照", exact: true }).click();
       await expect(search).toHaveCount(0);
       await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
       await expect(search).toHaveValue(query);
-      await slider.press("Home");
-      for (let step = 0; step < savedSize; step++) await slider.press("ArrowRight");
+      await handle.press("Home");
+      for (let step = 25; step < savedWidth; step++) await handle.press("ArrowRight");
       await search.focus();
       await checkFocusedPart(palette, query);
     }
