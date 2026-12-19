@@ -187,13 +187,36 @@
 .is-experiment .experiment-state-guidance p { margin: 0; }
 .is-experiment .experiment-submission-note { font-size: 12px; margin-top: 4px; }
 
-/* Keep SB and integration links under the pointer during double-click selection. */
-.map-editor-workspace.is-sb-link-selection.has-drawer,
+/* Keep integration links under the pointer during double-click selection. */
 .map-editor-workspace.is-integration-link-selection.has-drawer {
   grid-template-columns: minmax(0, 1fr);
 }
-.map-editor-workspace.is-sb-link-selection > .map-editor-drawer,
+
 .map-editor-workspace.is-integration-link-selection > .map-editor-drawer {
   grid-column: 1;
   grid-row: 2;
+}
+
+
+/* The shared SB link drawer follows the practice layout. Only its placement changes at narrow widths. */
+.map-editor-workspace.has-sb-link-editor.has-drawer {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 28%);
+}
+.sb-link-editor-accessible-endpoints {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .map-editor-workspace.has-sb-link-editor.has-drawer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .map-editor-workspace.has-sb-link-editor > .sb-link-editor-drawer {
+    grid-column: 1;
+    grid-row: 2;
+  }
 }

@@ -1,5 +1,7 @@
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
+import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
+import { confirmDiscardSbLinkName, confirmSbLinkDeletion } from "./sb-link-editor-confirmation";
 import { KitPartActions } from "./KitPartActions";
 import { readKitLinkResults } from "./kit-link-results";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -316,7 +318,7 @@ function SbPracticeCanvas({
   onProgress: (progress: SbPracticeProgress) => void;
   retainedTasks: readonly string[];
 }) {
-  const { value: progress, update, status, storageBlocked, retry, saved } = usePracticeProgress(
+  const { value: progress, valueRef, update, status, storageBlocked, retry, saved } = usePracticeProgress(
     sessionId,
     "PRIOR",
     createInitialSbPracticeProgress,
@@ -333,6 +335,7 @@ function SbPracticeCanvas({
   const [linkLabel, setLinkLabel] = useState("");
   const [editLabel, setEditLabel] = useState("");
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
+  const [reconnectionNotice, setReconnectionNotice] = useState<string | null>(null);
   const tasks = sbPracticeTasks;
   const allTasksComplete = isPracticeStepComplete("PRIOR", progress);
   useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
@@ -348,8 +351,28 @@ function SbPracticeCanvas({
     ? links.find((link) => link.id === drawer.linkId)
     : undefined;
 
+  function discardLinkName() {
+    return !activeLink || confirmDiscardSbLinkName(activeLink.label, editLabel);
+  }
+
+  // A successful local save can reach the graph before the saving draft is cleared.
+  const validReconnection = reconnectionDraft && links.some((link) =>
+    link.id === reconnectionDraft.id && link.label === reconnectionDraft.original.label &&
+    ((link.sourceConceptId === reconnectionDraft.original.sourceConceptId &&
+      link.targetConceptId === reconnectionDraft.original.targetConceptId) ||
+      (reconnectionDraft.saving &&
+        link.sourceConceptId === reconnectionDraft.sourceConceptId &&
+        link.targetConceptId === reconnectionDraft.targetConceptId)))
+    ? reconnectionDraft : null;
+  if (reconnectionDraft && !validReconnection) {
+    setReconnectionDraft(null);
+    setReconnectionNotice("元のリンクが変更または削除されたため、接続編集を終了しました。");
+  }
+
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
-    if (reconnectionDraft) return;
+    if (validReconnection || linkCreation || storageBlocked || !discardLinkName()) return;
+    if (!valueRef.current.links.some((candidate) => candidate.id === link.id)) return;
+    setReconnectionNotice(null);
     setDrawer({ kind: "closed" });
     setReconnectionDraft({
       id: link.id,
@@ -367,12 +390,19 @@ function SbPracticeCanvas({
   }
 
   async function savePracticeReconnection(link: MapLink, sourceConceptId: string, targetConceptId: string, position?: { x: number; y: number }) {
+    const original = valueRef.current.links.find((candidate) => candidate.id === link.id);
+    if (!original || original.label !== link.label ||
+      original.sourceConceptId !== link.sourceConceptId || original.targetConceptId !== link.targetConceptId) {
+      setReconnectionDraft(null);
+      setReconnectionNotice("元のリンクが変更または削除されたため、接続編集を終了しました。");
+      throw new Error("元のリンクが変更または削除されたため、接続編集を終了しました。");
+    }
+    const changed = original.sourceConceptId !== sourceConceptId || original.targetConceptId !== targetConceptId;
     const saved = update((current) => ({
       ...current,
-      completedTasks: (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId) &&
-        !current.completedTasks.includes("link.reconnect")
+      completedTasks: changed && !current.completedTasks.includes("link.reconnect")
         ? [...current.completedTasks, "link.reconnect"] : current.completedTasks,
-      links: current.links.map((candidate) => candidate.id === link.id
+      links: current.links.map((candidate) => candidate.id === original.id
         ? { ...candidate, sourceConceptId, targetConceptId,
           ...(position && { labelPositionX: position.x, labelPositionY: position.y }),
         }
@@ -382,7 +412,7 @@ function SbPracticeCanvas({
   }
 
   async function handleReconnectionUpdate(connector: PracticeReconnectionConnector) {
-    const current = reconnectionDraft;
+    const current = validReconnection;
     if (!current || current.id !== connector.id || current.saving) return;
     const next = { ...current, ...connector };
     if (next.error || !next.sourceConceptId || !next.targetConceptId) {
@@ -481,7 +511,11 @@ function SbPracticeCanvas({
   function saveSelection(event: FormEvent) {
     event.preventDefault();
     const label = editLabel.trim();
-    if (!label) return;
+    if (!label || storageBlocked) return;
+    if (activeLink && (status === "ready" || status === "disabled") && label === activeLink.label) {
+      setDrawer({ kind: "closed" });
+      return;
+    }
     const saved = activeConcept
       ? saveConceptLabel(activeConcept.id, label)
       : update((current) => ({
@@ -507,7 +541,8 @@ function SbPracticeCanvas({
         links: current.links.filter((link) => link.sourceConceptId !== conceptId && link.targetConceptId !== conceptId),
       }));
     } else if (activeLink) {
-      update((current) => ({ ...current, completedTasks: markDeletion(current.completedTasks), links: current.links.filter((link) => link.id !== activeLink.id) }));
+      if (!confirmSbLinkDeletion(activeLink.label, editLabel)) return;
+      if (!update((current) => ({ ...current, completedTasks: markDeletion(current.completedTasks), links: current.links.filter((link) => link.id !== activeLink.id) }))) return;
     }
     setDrawer({ kind: "closed" });
   }
@@ -521,6 +556,7 @@ function SbPracticeCanvas({
               type="button"
               disabled={storageBlocked}
               onClick={() => {
+                if (!discardLinkName()) return;
                 setConceptLabel("");
                 setDrawer({ kind: "add-concept" });
               }}
@@ -529,8 +565,9 @@ function SbPracticeCanvas({
             </button>
             <button
               type="button"
-              disabled={!!linkCreation || storageBlocked}
+              disabled={!!linkCreation || !!validReconnection || storageBlocked}
               onClick={() => {
+                if (!discardLinkName()) return;
                 setLinkLabel("");
                 setDrawer({ kind: "add-link" });
               }}
@@ -547,6 +584,7 @@ function SbPracticeCanvas({
           completed: completedTasks.includes(task.key),
         }))} />
         {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
+        {reconnectionNotice && <p role="status">{reconnectionNotice}</p>}
         {hasSeed && (
           <p className="tutorial-practice-description">
             「光合成」に関係する概念を追加し、リンクでつないでみましょう。
@@ -565,7 +603,7 @@ function SbPracticeCanvas({
           </div>
         )}
 
-        <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}`}>
+        <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${activeLink ? " has-sb-link-editor" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               mapId={mapId}
@@ -628,26 +666,43 @@ function SbPracticeCanvas({
               }
               onMapLinkCreationCancel={() => update((current) => ({ ...current, linkCreation: null }))}
               onMapConceptSelect={(concept) => {
-                if (linkCreation || concept.id === practiceSbSeedId) return;
+                if (linkCreation || concept.id === practiceSbSeedId || !discardLinkName()) return;
                 setEditLabel(concept.label);
                 setDrawer({ kind: "edit-concept", conceptId: concept.id });
               }}
               onMapLinkSelect={(link) => {
-                if (linkCreation || reconnectionDraft) return;
+                if (linkCreation || validReconnection) return false;
+                if (activeLink?.id === link.id) return;
+                if (!discardLinkName()) return false;
                 setEditLabel(link.label);
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
               learnerConnectionGestures
               selectedMapConceptId={activeConcept?.id}
+              selectedSbLinkId={activeLink?.id}
               fitRef={canvasTools}
-              practiceReconnectionDraft={reconnectionDraft}
+              practiceReconnectionDraft={validReconnection}
               onReconnectionStart={beginPracticeReconnection}
               onReconnectionUpdate={handleReconnectionUpdate}
               onReconnectionCancel={() => setReconnectionDraft(null)}
             />
           </div>
 
-          {drawer.kind !== "closed" && (
+          {activeLink ? (
+            <SbLinkEditorDrawer
+              label={activeLink.label}
+              value={editLabel}
+              sourceLabel={concepts.find((concept) => concept.id === activeLink.sourceConceptId)?.label ?? "概念が見つかりません"}
+              targetLabel={concepts.find((concept) => concept.id === activeLink.targetConceptId)?.label ?? "概念が見つかりません"}
+              onChange={setEditLabel}
+              onClose={() => { if (discardLinkName()) setDrawer({ kind: "closed" }); }}
+              onDisconnect={() => canvasTools.current?.editConnection?.(activeLink)}
+              onDelete={deleteSelection}
+              onSave={saveSelection}
+              disabled={storageBlocked}
+              disconnectDisabled={!!validReconnection || !!linkCreation}
+            />
+          ) : drawer.kind !== "closed" && (
             <PracticeEditorDrawer
               drawer={drawer}
               close={() => setDrawer({ kind: "closed" })}

@@ -662,6 +662,29 @@ try {
         "initial link position and completed reconnect save; failed follow-up position is rejected",
       );
       console.log("REAL_LINK_POSITION_PATCH_STATUSES", JSON.stringify(positionPatchStatuses));
+
+      // The shared SB drawer uses the real name API and closes only after confirmation.
+      const beforeRename = (await fullSnapshot()).links.find((l: { id: string }) => l.id === link.id);
+      assert.ok(beforeRename);
+      const renameDrawer = page.getByRole("complementary", { name: "マップ編集", exact: true });
+      let nameRequests = 0;
+      page.on("request", (request) => {
+        if (request.method() === "PATCH" && request.url().endsWith("/links/" + link.id + "/label")) nameRequests++;
+      });
+      await page.locator(saved + " .link-connector-label").click();
+      await renameDrawer.getByLabel("リンク名", { exact: true }).fill("MOCK SB saved relation");
+      const nameResponse = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/links/" + link.id + "/label"));
+      await renameDrawer.getByRole("button", { name: "保存", exact: true }).click();
+      assert.equal((await nameResponse).status(), 200);
+      await renameDrawer.waitFor({ state: "detached" });
+      const afterRename = (await fullSnapshot()).links.find((l: { id: string }) => l.id === link.id);
+      const withoutUpdatedAt = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).filter(([key]) => key !== "updatedAt"));
+      assert.deepEqual(withoutUpdatedAt(afterRename), { ...withoutUpdatedAt(beforeRename), label: "MOCK SB saved relation" }, "name save preserves the complete saved link");
+      await page.locator(saved + " .link-connector-label").click();
+      await renameDrawer.getByRole("button", { name: "保存", exact: true }).click();
+      await renameDrawer.waitFor({ state: "detached" });
+      assert.equal(nameRequests, 1, "unchanged name closes without a duplicate write");
+      console.log("PASS actual SB name save, drawer closure and no-op save");
     } else {
       // Only an explicit fresh edit captures the newly saved connection.
       await page.locator(saved+" .link-connector-label").dblclick();
@@ -678,7 +701,7 @@ try {
   } else {
     await page.locator(saved + " .link-connector-label").dblclick();
     assert.equal(await page.locator(".is-reconnecting").count(), 0);
-    assert.equal(await page.getByRole("button", { name: "接続を編集", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /^(接続を編集|接続を解除)$/ }).count(), 0);
   }
   console.log(
     "PASS real learner Map browser: pending retention and completed links through node create, reload, reconnect; navigation clears temporary state; create/reload, reconnect/reload, Esc then pointerup unchanged, separate cancellation telemetry",
