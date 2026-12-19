@@ -246,7 +246,7 @@ export default function ExperimentParticipantsPage({
       }
       setNotice(
         r.withdrawn
-          ? "参加者Sessionの登録を取り消しました。アクセスコードは無効化され、学習・監査履歴は保持されます。"
+          ? "参加者セッションの登録を取り消しました。アクセスコードは無効化され、学習・監査履歴は保持されます。"
           : r.codeDelivery === "NOT_REPLAYED"
             ? "受付済みの操作です。発行済みコードは再表示できません。必要なら参加者行から再発行してください。"
             : "管理操作を保存しました。",
@@ -325,14 +325,14 @@ export default function ExperimentParticipantsPage({
                 <p>
                   使用教材：
                   <a href={`/research/materials/${r.catalogVersionId}`}>
-                    {r.materialTitle} v{r.materialVersion}
+                    {r.materialTitle}（教材版 {r.materialVersion}）
                   </a>{" "}
                   / 実施区分：{runListLabels[r.runKind]} / 状態：
                   {r.state === "ENDED"
                     ? "終了"
                     : r.state === "RUNNING"
                       ? "実施中"
-                      : "準備中"}{" "}
+                      : r.state === "PREPARING" ? "準備中" : "未対応の状態"}{" "}
                   / 統合マップ：{integrationDeadlineLabel(r.integrationDeadlineMode, r.integrationSeconds)}
                 </p>
               </div>
@@ -406,13 +406,13 @@ export default function ExperimentParticipantsPage({
               {view?.integrationDisplayStartBlocked ? integrationDisplayInvalidMessage : view?.flowMode === "enabled"
                 ? "学習者フローは有効です。登録した参加者が1人以上いる状態で、研究者が実施を開始してください。"
                 : view?.startAvailable
-                  ? "模擬検証専用です。合成データだけを使用してください。開始には参加者Sessionが1人以上必要です。"
-                  : "学習者フローは無効です。管理者が .env の STAGE1_EXPERIMENT_LEARNER_ENABLED=1 を設定し、APIを再作成する必要があります。"}
+                  ? "模擬検証専用です。合成データだけを使用してください。開始には参加者セッションが1人以上必要です。"
+                  : "学習者向け機能は現在利用できません。管理者に利用設定の確認を依頼してください。"}
             </p>
             <div className="participant-summary-grid">
               {[
                 ["参加予定", r.plannedParticipants],
-                ["登録Session", participants.length],
+                ["登録セッション", participants.length],
                 [
                   r.state === "ENDED" ? "終了時に未開始" : "未開始",
                   participants.filter((p) => p.status === "NOT_STARTED").length,
@@ -468,7 +468,7 @@ export default function ExperimentParticipantsPage({
                     )
                   }
                 >
-                  実施のMap状態CSV
+                  実施のマップ状態CSV
                 </button>
                 <button
                   className="session-secondary-button"
@@ -505,7 +505,7 @@ export default function ExperimentParticipantsPage({
             </section>
             <SubmittedMapExports key={[runId, r.state, participants.length, withdrawals.length].join(":")} runId={runId} runKind={r.runKind} />
             <section className="material-panel material-series">
-              <h2>参加者Session一覧</h2>
+              <h2>参加者セッション一覧</h2>
               <form className="participant-register" onSubmit={register}>
                 <label htmlFor="participant-label">
                   参加者ラベル（仮名）
@@ -522,14 +522,14 @@ export default function ExperimentParticipantsPage({
                   className="session-primary-button"
                   disabled={busy || r.hidden || r.state === "ENDED" || !label.trim()}
                 >
-                  {view?.flowMode === "enabled" ? "＋ 参加者Session・利用コードを追加" : "＋ 参加者Session・検証用コードを追加"}
+                  {view?.flowMode === "enabled" ? "＋ 参加者セッション・利用コードを追加" : "＋ 参加者セッション・検証用コードを追加"}
                 </button>
               </form>
               <p className="material-muted">
-                予定人数は登録上限ではありません。コード平文は一覧に保存・再表示しません。学習者のライブMapは表示しません。
+                予定人数は登録上限ではありません。コード平文は一覧に保存・再表示しません。学習者の操作中のマップは表示しません。
               </p>
               {participants.length === 0 ? (
-                <p>参加者Sessionはまだありません。</p>
+                <p>参加者セッションはまだありません。</p>
               ) : (
                 <div className="material-table-scroll" role="region" aria-label="参加者一覧の表" tabIndex={0}>
                   <table className="participants-table">
@@ -537,7 +537,7 @@ export default function ExperimentParticipantsPage({
                       <tr>
                         <th>参加者</th>
                         <th>活動（現在／終了時）</th>
-                        <th>完了Stage数</th>
+                        <th>完了活動数</th>
                         <th>参加者状態</th>
                         <th>操作</th>
                       </tr>
@@ -559,18 +559,18 @@ export default function ExperimentParticipantsPage({
                 </div>
               )}
               <p className="participant-data-scope">
-                この一覧は取得時点の参加者Session状態、特定できた進行中Stage、完了Stage数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みMap・履歴は各参加者のリンクから確認してください。
+                この一覧は取得時点の参加者セッションの状態、特定できた進行中の活動、完了活動数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みマップ・履歴は各参加者のリンクから確認してください。
               </p>
             </section>
             <section className="material-panel material-series" aria-labelledby="experiment-session-delete-heading">
               <h2 id="experiment-session-delete-heading">セッションの削除</h2>
               <p className="material-muted">
-                ここでは準備中の実施に限り、未開始・未接続・学習記録なしの参加者Sessionの<strong>登録を取り消せます</strong>。
+                ここでは準備中の実施に限り、未開始・未接続・学習記録なしの参加者セッションの<strong>登録を取り消せます</strong>。
                 物理削除ではありません。登録と利用コードを無効化し、参加者一覧と通常の研究用出力から除外します。
-                既存のSession・登録履歴・監査記録は保持します。
+                既存のセッション・登録履歴・監査記録は保持します。
               </p>
               <div className="participant-withdrawal">
-                <label htmlFor="withdraw-participant-session">登録を取り消す参加者Session</label>
+                <label htmlFor="withdraw-participant-session">登録を取り消す参加者セッション</label>
                 <select
                   id="withdraw-participant-session"
                   value={withdrawSessionId}
@@ -591,7 +591,7 @@ export default function ExperimentParticipantsPage({
                   onClick={() => {
                     if (!withdrawParticipant) return;
                     if (window.confirm(
-                      `「${withdrawParticipant.label}」の登録を取り消します。利用コードは失効し、再利用できません。Sessionの記録・監査履歴は保存され、復元できません。続行しますか？`,
+                      `「${withdrawParticipant.label}」の登録を取り消します。利用コードは失効し、再利用できません。セッションの記録・監査履歴は保存され、復元できません。続行しますか？`,
                     ))
                       void perform(
                         `/${runId}/participants/${withdrawParticipant.id}/withdraw`,
@@ -619,13 +619,13 @@ export default function ExperimentParticipantsPage({
                       <li key={item.id}>
                         <strong>{item.label}</strong>
                         <span>取消日時：{new Date(item.withdrawnAt).toLocaleString("ja-JP")}</span>
-                        <code>Session ID：{item.id}</code>
+                        <code>セッションID：{item.id}</code>
                       </li>
                     ))}
                   </ul>
                 )}
                 <p className="material-muted">
-                  取消済みSessionは参加者一覧と通常の研究用出力には含まれません。
+                  取消済みセッションは参加者一覧と通常の研究用出力には含まれません。
                   登録履歴と監査記録は保持され、ここから復元・再発行はできません。
                 </p>
               </details>
@@ -665,7 +665,7 @@ function ParticipantRow({
       <td>
         {p.label}
         <br />
-        <a href={`/research/stage1/${p.id}/analysis`}>保存Map・履歴・研究用出力</a>
+        <a href={`/research/stage1/${p.id}/analysis`}>保存マップ・履歴・研究用出力</a>
       </td>
       <td>{currentActivity(p, ended)}</td>
       <td>{p.completedStages} / 4</td>
@@ -677,7 +677,7 @@ function ParticipantRow({
         </span>
         {ended && p.status !== "COMPLETED" && (
           <small className="participant-ended-note">
-            実施終了による停止です。参加者Sessionの状態は変更していません。
+            実施終了による停止です。参加者セッションの状態は変更していません。
           </small>
         )}
       </td>
@@ -728,7 +728,7 @@ function ParticipantRow({
             onClick={() => {
               if (
                 window.confirm(
-                  "選択した画面へ切り替えます。旧画面の更新・提出・再送を受け付けません。未同期Map変更は移送・適用しません。続行しますか？",
+                  "選択した画面へ切り替えます。旧画面の更新・提出・再送を受け付けません。未同期のマップ変更は移送・適用しません。続行しますか？",
                 )
               )
                 void perform(`/${runId}/participants/${p.id}/client-switch`, {

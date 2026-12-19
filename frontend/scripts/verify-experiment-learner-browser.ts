@@ -356,7 +356,7 @@ learnerFlow: try {
         new URL(res.url()).pathname === `/api/research/experiment-runs/${runId}/participants` &&
         res.request().method() === "POST",
       );
-      await researcherPage.getByRole("button", { name: /参加者Session・.*コードを追加/ }).click();
+      await researcherPage.getByRole("button", { name: /参加者セッション・.*コードを追加/ }).click();
       const registration = await registered;
       assert.equal(registration.status(), 201);
       const participant = await registration.json();

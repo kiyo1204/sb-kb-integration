@@ -147,13 +147,13 @@ export function ResearchDeliveryStatus({ sessionId }: { sessionId: string }) {
           </h3>
           {r.last_response === "STORAGE" ? (
             <p>
-              未送信・ACK済み・過去の欠損件数は不明です。新たに保持できなかった観測は{" "}
+              未送信・受信応答済み・過去の欠損件数は不明です。新たに保持できなかった観測は{" "}
               {r.storage_lost}件です。
             </p>
           ) : (
             <>
               <p>
-                送信待ち {r.pending}件／再送待ち {r.retrying}件／ACK済み{" "}
+                送信待ち {r.pending}件／再送待ち {r.retrying}件／受信応答済み{" "}
                 {r.acknowledged}件／送信試行 {r.attempts}回／最終応答：
                 {responseNames[r.last_response]}
               </p>
@@ -176,7 +176,7 @@ export function ResearchDeliveryStatus({ sessionId }: { sessionId: string }) {
         </p>
       ))}
       <p className="research-delivery-caution">
-        ACK（受信応答）と保存件数は同じ指標ではありません。Mapの保存・操作の成否は「マップ操作履歴」や研究用出力で確認してください。
+        受信応答と保存件数は同じ指標ではありません。マップの保存・操作の成否は「マップ操作履歴」や研究用出力で確認してください。
       </p>
     </section>
   );

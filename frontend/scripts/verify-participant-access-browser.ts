@@ -192,7 +192,7 @@ try {
     .fill("TEST ONLY browser P1");
   await researcherPage
     .getByRole("button", {
-      name: "＋ 参加者Session・検証用コードを追加",
+      name: "＋ 参加者セッション・検証用コードを追加",
       exact: true,
     })
     .click();
@@ -206,7 +206,7 @@ try {
   );
   await researcherPage
     .getByRole("button", {
-      name: "＋ 参加者Session・検証用コードを追加",
+      name: "＋ 参加者セッション・検証用コードを追加",
       exact: true,
     })
     .click();
@@ -323,7 +323,7 @@ try {
     .fill("TEST ONLY browser P2");
   await researcherPage
     .getByRole("button", {
-      name: "＋ 参加者Session・検証用コードを追加",
+      name: "＋ 参加者セッション・検証用コードを追加",
       exact: true,
     })
     .click();
@@ -412,7 +412,7 @@ try {
   researcherPage.once("dialog", (d) => d.accept());
   await researcherPage.getByRole("button", { name: "登録を取り消す", exact: true }).click();
   await researcherPage.getByRole("status")
-    .filter({ hasText: "参加者Sessionの登録を取り消しました" }).waitFor();
+    .filter({ hasText: "参加者セッションの登録を取り消しました" }).waitFor();
   const afterWithdrawal = await api(`${root}/${run.id}/participants`);
   assert.equal(afterWithdrawal.participants.length, 1);
   assert.equal(afterWithdrawal.withdrawals.length, 1);

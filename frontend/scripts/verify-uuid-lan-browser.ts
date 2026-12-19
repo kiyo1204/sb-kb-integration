@@ -179,6 +179,7 @@ try {
     regIds: string[] = [];
   let lose = true;
   await p.route("**/api" + regPath, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     const r = await route.fetch();
     assert.ok(r.ok());
     const d = await r.json();
@@ -195,7 +196,7 @@ try {
   });
   const register = () =>
     p
-      .getByRole("button", { name: /参加者Session・検証用コードを追加/ })
+      .getByRole("button", { name: /参加者セッション・検証用コードを追加/ })
       .click();
   await register();
   await p.getByRole("alert").waitFor();
@@ -214,7 +215,14 @@ try {
   no.on("dialog", (d) => void d.accept());
   let writes = 0;
   await no.route("**/api/**", async (route) => {
-    if (!["GET", "HEAD"].includes(route.request().method())) writes++;
+    const request = route.request();
+    // Availability checks use POST and only read the current deletion policy.
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/research/run-deletion-auth/availability") {
+      assert.deepEqual(request.postDataJSON(), {});
+      assert.equal(request.headers()["idempotency-key"], undefined);
+      return route.continue();
+    }
+    if (!["GET", "HEAD"].includes(request.method())) writes++;
     return route.continue();
   });
   const checkError = () =>
@@ -237,10 +245,11 @@ try {
   await no.goto(lan + "/research/experiment-runs/" + runId);
   await no.locator("#participant-label").fill("TEST ONLY no source");
   await no
-    .getByRole("button", { name: /参加者Session・検証用コードを追加/ })
+    .getByRole("button", { name: /参加者セッション・検証用コードを追加/ })
     .click();
   await checkError();
   await no.goto(lan + "/research/materials/" + material.id + "/test");
+  await no.getByLabel("R05テスト専用の統合制限時間（秒）", { exact: false }).fill("180");
   await no.getByRole("button", { name: "テストを開始", exact: true }).click();
   await checkError();
   // Direct helper failure verifies no weak substitute when the random source is absent.

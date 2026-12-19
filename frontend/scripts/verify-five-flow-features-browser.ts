@@ -39,6 +39,7 @@ const ROUTE_FETCH_TIMEOUT_MS = 30_000;
 const vite = await createServer({ server: { host: "127.0.0.1", port: 0 } });
 let browser: Browser | undefined;
 let page: Page | undefined;
+let displayTimes: { capturedAt: string | null | undefined; submittedAt: string | null } | undefined;
 let verificationError: unknown;
 let verificationFailed = false;
 const routeErrors: unknown[] = [];
@@ -63,7 +64,12 @@ try {
         url: base + url.pathname + url.search,
         timeout: ROUTE_FETCH_TIMEOUT_MS,
       });
-      await route.fulfill({ response });
+      if (displayTimes && url.pathname.endsWith("/descriptive-features") && route.request().method() === "GET") {
+        const data = await response.json();
+        await route.fulfill({ response, json: { ...data, start: { ...data.start, capturedAt: displayTimes.capturedAt }, completion: { ...data.completion, submittedAt: displayTimes.submittedAt } } });
+      } else {
+        await route.fulfill({ response });
+      }
     } catch (error) {
       routeErrors.push(error);
       try {
@@ -81,7 +87,17 @@ try {
   assert.ok((await panel.innerText()).includes(f.featureVersion));
   assert.ok((await panel.innerText()).includes(f.protocolKey));
   assert.ok((await panel.innerText()).includes(f.completion.eventId!));
-  assert.ok((await panel.innerText()).includes(f.completion.submittedAt!));
+  assert.ok(f.completion.submittedAt, "available completion has a submission time");
+  const submittedTime = new Date(f.completion.submittedAt);
+  assert.ok(Number.isFinite(submittedTime.getTime()));
+  const expectedTime = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(submittedTime);
+  assert.ok((await panel.innerText()).includes("受理済み提出時刻：" + expectedTime));
+  const labels: Record<string, Record<string, string>> = {
+    history: { EVENT: "新イベント", LEGACY: "旧操作ログ" },
+    actor: { LEARNER: "学習者", RESEARCHER: "研究者", SYSTEM: "システム", UNKNOWN: "不明", UNRECORDED: "未記録" },
+    outcome: { SUCCESS: "成功", FAILURE: "失敗", REJECTED: "拒否", CANCELLED: "取消", UNKNOWN: "不明", UNRECORDED: "未記録" },
+  };
+  const display = (value: string, category: string) => Object.hasOwn(labels[category], value) ? labels[category][value] + "（" + value + "）" : "未対応の値（" + value + "）";
   const displayedGroups = await panel
     .locator("table")
     .nth(1)
@@ -94,9 +110,9 @@ try {
   assert.deepEqual(
     displayedGroups,
     f.operationResults.rows.map((r) => [
-      r.historySource,
-      r.actorType,
-      r.outcome,
+      display(r.historySource, "history"),
+      display(r.actorType, "actor"),
+      display(r.outcome, "outcome"),
       String(r.count),
     ]),
   );
@@ -150,6 +166,23 @@ try {
       f.completion.serverTimestamp ?? "",
     );
   }
+  // Exercise display boundaries through the rendered panel without changing stored data.
+  for (const sample of [
+    { capturedAt: "2025-12-31T15:00:01Z", submittedAt: "2026-01-01T00:00:00Z", startText: "2026/01/01 00:00:01", submittedText: "2026/01/01 09:00:00" },
+    { capturedAt: null, submittedAt: null, startText: "記録なし", submittedText: "未提出" },
+    { capturedAt: undefined, submittedAt: null, startText: "記録なし", submittedText: "未提出" },
+    { capturedAt: "invalid-date", submittedAt: "invalid-date", startText: "日時を確認できません", submittedText: "日時を確認できません" },
+  ]) {
+    displayTimes = sample;
+    await page.reload();
+    await panel.getByText("開始記録：" + sample.startText, { exact: false }).waitFor();
+    const text = await panel.innerText();
+    assert.ok(text.includes("開始記録：" + sample.startText));
+    assert.ok(text.includes("受理済み提出時刻：" + sample.submittedText));
+  }
+  const stored = await read("/research/stage1/sessions/" + f.sessionId + "/descriptive-features");
+  assert.equal(stored.start.capturedAt, f.start.capturedAt);
+  assert.equal(stored.completion.submittedAt, f.completion.submittedAt);
 } catch (error) {
   verificationFailed = true;
   verificationError = error;

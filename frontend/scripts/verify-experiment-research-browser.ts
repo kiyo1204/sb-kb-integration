@@ -91,7 +91,7 @@ try {
     .waitFor();
   if(process.env.EXPERIMENT_MISSING_SNAPSHOT==="1") {
     const section=page.locator("section.session-card").filter({has:page.getByRole("heading",{name:"統合開始時・提出状態",exact:true})});
-    await section.getByText("状態記録なし／算出不可：INITIAL_SNAPSHOT_MISSING_OR_INVALID",{exact:true}).first().waitFor();
+    await section.getByText("状態記録なし／算出不可：初期状態の記録がないか不整合（INITIAL_SNAPSHOT_MISSING_OR_INVALID）",{exact:true}).first().waitFor();
     assert.equal(await section.locator(".map-history-preview").count(),0,"no fabricated start/submission map");
     const raw=await (await fetch(base+`/api/research/sessions/${session}/export`,{headers:{Authorization:"Bearer "+token}})).json();
     assert.equal(raw.integrationStates.start.state,null);assert.equal(raw.integrationStates.submission.state,null);
@@ -147,7 +147,7 @@ try {
     r.url().endsWith("/map-states.csv"),
   );
   await page
-    .getByRole("button", { name: "保存Map・開始／提出状態CSV", exact: true })
+    .getByRole("button", { name: "保存マップ・開始／提出状態CSV", exact: true })
     .click();
   const file = await response;
   assert.equal(file.status(), 200);

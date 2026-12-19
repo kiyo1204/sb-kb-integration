@@ -481,11 +481,11 @@ async function verifyParticipants(
   );
   fixture.release();
   await page
-    .getByText("参加者Sessionはまだありません。", { exact: true })
+    .getByText("参加者セッションはまだありません。", { exact: true })
     .waitFor();
   await page.getByRole("button", { name: "状態を更新", exact: true }).waitFor();
   await page
-    .getByRole("button", { name: "＋ 参加者Session・利用コードを追加", exact: true })
+    .getByRole("button", { name: "＋ 参加者セッション・利用コードを追加", exact: true })
     .waitFor();
   assert.equal(
     await page.getByRole("link", { name: "実施一覧へ戻る" }).getAttribute("href"),
@@ -543,9 +543,9 @@ async function verifyParticipants(
   await operationPage.goto(
     new URL(path.slice(1), vite.resolvedUrls!.local[0]!).toString(),
   );
-  await operationPage.getByText("参加者Sessionはまだありません。", { exact: true }).waitFor();
+  await operationPage.getByText("参加者セッションはまだありません。", { exact: true }).waitFor();
   const registerButton = operationPage.getByRole("button", {
-    name: "＋ 参加者Session・利用コードを追加",
+    name: "＋ 参加者セッション・利用コードを追加",
     exact: true,
   });
   await operationPage.getByLabel("参加者ラベル（仮名）").fill("合成確認用");
@@ -672,7 +672,7 @@ try {
       }
       if (item.name === "hidden-run-detail") {
         await page.getByRole("button", { name: "元の実施区分へ復元", exact: true }).waitFor();
-        assert.equal(await page.getByRole("button", { name: /参加者Session・利用コードを追加/ }).isDisabled(), true);
+        assert.equal(await page.getByRole("button", { name: /参加者セッション・利用コードを追加/ }).isDisabled(), true);
       }
       if (item.name === "research-export") {
         const actions = page.getByRole("group", { name: "研究用出力" });
@@ -718,7 +718,7 @@ try {
         await page.getByRole("heading", { name: "通常実施" }).waitFor();
         assert.equal(
           (await page
-            .getByText("登録済み参加者Session数", { exact: false })
+            .getByText("登録済み参加者数", { exact: false })
             .count()) > 0,
           true,
         );
