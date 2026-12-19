@@ -91,7 +91,7 @@ try {
       const registered = page.waitForResponse((reply) =>
         reply.request().method() === "POST" && new URL(reply.url()).pathname.endsWith("/participants"),
       );
-      await page.getByRole("button", { name: "＋ 参加者Session・利用コードを追加" }).click();
+      await page.getByRole("button", { name: "＋ 参加者セッション・利用コードを追加" }).click();
       assert.equal((await registered).status(), 201);
       await page.getByRole("button", { name: "コード表示を閉じる" }).click();
       await expect(page.getByRole("row").filter({ hasText: name })).toHaveCount(1);

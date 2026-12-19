@@ -123,7 +123,7 @@ try {
   await endedParticipant.getByText("終了時：Scratch-Build", { exact: true }).waitFor();
   await endedParticipant
     .getByText(
-      "実施終了による停止です。参加者Sessionの状態は変更していません。",
+      "実施終了による停止です。参加者セッションの状態は変更していません。",
       {
         exact: true,
       },
@@ -272,7 +272,7 @@ try {
     .waitFor();
   await bParticipant
     .getByText(
-      "実施終了による停止です。参加者Sessionの状態は変更していません。",
+      "実施終了による停止です。参加者セッションの状態は変更していません。",
       { exact: true },
     )
     .waitFor();

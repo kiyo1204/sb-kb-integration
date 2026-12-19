@@ -147,7 +147,7 @@ try {
   );
   await page
     .getByRole("alert")
-    .filter({ hasText: "保存形式は32bit" })
+    .filter({ hasText: "保存形式は32ビット" })
     .waitFor();
   await page.locator("#run-planned").fill("2");
   await page
@@ -326,7 +326,7 @@ try {
     await other.getByRole("heading", { name: runName, exact: true }).waitFor();
     await other.getByText(/先に元の実施区分へ復元してください/).waitFor();
     assert.ok(await other.getByRole("button", { name: /^実施開始/ }).isDisabled());
-    assert.ok(await other.getByRole("button", { name: /参加者Session・.*コードを追加/ }).isDisabled());
+    assert.ok(await other.getByRole("button", { name: /参加者セッション・.*コードを追加/ }).isDisabled());
     const rawExport = other.getByRole("button", { name: "実施の研究用JSON", exact: true });
     assert.ok(await rawExport.isEnabled());
     const [file] = await Promise.all([other.waitForEvent("download"), rawExport.click()]);
@@ -357,7 +357,7 @@ try {
     await discovered.waitFor();
     await other.goto(detailUrl);
     await other.locator("#participant-label").fill("TEST ONLY restored participant");
-    await other.getByRole("button", { name: /参加者Session・.*コードを追加/ }).click();
+    await other.getByRole("button", { name: /参加者セッション・.*コードを追加/ }).click();
     await other.getByRole("cell", { name: "TEST ONLY restored participant" }).waitFor();
   }
   await other.close();

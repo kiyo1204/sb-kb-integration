@@ -249,11 +249,11 @@ function CreateRun() {
                 />
               </label>
               <p id="run-planned-help" className="material-muted">
-                計画値として記録します。0も保存でき、登録人数の上限には使いません。登録済み参加者Session数とは別に扱います。
+                計画値として記録します。0も保存でき、登録人数の上限には使いません。登録済み参加者数とは別に扱います。
               </p>
               {planned !== "" && !validCount && (
                 <p role="alert" className="session-error">
-                  非負の整数を入力してください。保存形式は32bit整数（0〜2,147,483,647）です。参加者登録の上限ではありません。
+                  非負の整数を入力してください。保存形式は32ビット整数（0〜2,147,483,647）です。参加者登録の上限ではありません。
                 </p>
               )}
               <label htmlFor="run-kind">
@@ -348,7 +348,7 @@ function CreateRun() {
               </p>
             </div>
             <p className="material-muted">
-              この作成画面では参加者Sessionを作りません。作成後の実施詳細から参加者登録・コード管理ができます。実施詳細でフローの利用可否を確認し、開始・終了を行ってください。
+              この作成画面では参加者セッションを作りません。作成後の実施詳細から参加者登録・アクセスコード管理ができます。実施詳細でフローの利用可否を確認し、開始・終了を行ってください。
             </p>
           </aside>
         </div>
@@ -526,7 +526,7 @@ function RunList() {
         {notice && <p role="status">{notice}</p>}
         {saved && (
           <p role="status" className="run-created-note">
-            「{saved.name}」は準備中で保存されています。登録済み参加者Sessionは
+            「{saved.name}」は準備中で保存されています。登録済み参加者は
             {saved.registeredSessions}件です。
           </p>
         )}
@@ -541,7 +541,7 @@ function RunList() {
           <p className="material-muted">
             {showHidden
               ? "復元すると、すべての研究者の元の実施区分に表示されます。実施区分と状態は変わりません。"
-              : "登録済み数は現在有効なSessionの数です。参加者登録や実施開始は実施詳細から行います。"}
+              : "登録済み数は現在有効な参加者セッションの数です。参加者登録や実施開始は実施詳細から行います。"}
           </p>
           {location.state === "active" && (
             <p className="material-muted">終了済みの実施は、実施状態を「終了済み」に切り替えると確認できます。</p>
@@ -590,13 +590,11 @@ function RunList() {
                       <th scope="col" role="columnheader">実施名</th>
                       <th scope="col" role="columnheader">使用教材版</th>
                       <th scope="col" role="columnheader">予定人数</th>
-                      <th scope="col" role="columnheader">
-                        登録済み参加者
-                        <br />
-                        Session数
+                      <th scope="col" role="columnheader" aria-label="登録済み参加者セッション数" title="登録済み参加者セッション数">
+                        登録数
                       </th>
                       <th scope="col" role="columnheader">状態</th>
-                      <th scope="col" role="columnheader">{showHidden ? "非表示日時（JST）" : "作成日時（JST）"}</th>
+                      <th scope="col" role="columnheader">{showHidden ? "非表示日時（日本時間）" : "作成日時（日本時間）"}</th>
                       <th scope="col" role="columnheader">操作</th>
                     </tr>
                   </thead>
@@ -628,7 +626,7 @@ function RunList() {
                               : r.state === "RUNNING" ? "実施中" : r.state === "ENDED" ? "終了済み" : "未対応の状態"}
                           </span>
                         </div></td>
-                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">{showHidden ? "非表示日時（JST）" : "作成日時（JST）"}</span><div>{date(r.hiddenAt ?? r.createdAt)}</div></td>
+                        <td role="cell"><span className="run-mobile-label" aria-hidden="true">{showHidden ? "非表示日時（日本時間）" : "作成日時（日本時間）"}</span><div>{date(r.hiddenAt ?? r.createdAt)}</div></td>
                         <td role="cell">
                           <span className="run-mobile-label" aria-hidden="true">操作</span>
                           <div className="run-action-buttons">

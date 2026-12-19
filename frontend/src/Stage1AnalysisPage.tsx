@@ -1,4 +1,5 @@
 import { integrationDeadlineLabel } from "./integration-deadline-label";
+import { researchCodeLabel, researchCodeLabels, researchDateTime } from "./research-display-labels";
 import "./experiment-research.css";
 import {ResearchDeliveryStatus} from "./DeliveryStatus";
 import {FiveFlowFeatures} from "./FiveFlowFeatures";
@@ -65,13 +66,13 @@ const mapName = (type: string) => ({ PRIOR: "Scratch-Build", KB: "Kit-Build", IN
 function savedMapStatus(status: string) {
   if (status === "SUBMITTED") return "提出済み";
   if (status === "DRAFT") return "下書き（未提出）";
-  return `保存状態：${status}（提出済みとは限りません）`;
+  return `未対応の状態（${status}）`;
 }
 const elapsed = (ms: number | null) => ms === null ? "不明" : `${Math.floor(ms / 60000)}分${Math.floor(ms / 1000) % 60}秒`;
 const activityNames: Record<string,string> = { LESSON:"授業動画", PRIOR_MAP:"Scratch-Build", KB_MAP:"Kit-Build", INTEGRATION_MAP:"統合マップ", PRE_ASSESSMENT:"事前評価", POST_ASSESSMENT:"事後評価", SELF_STUDY:"個人学習", SURVEY:"アンケート" };
 const statusNames: Record<string,string> = { COMPLETED:"完了", IN_PROGRESS:"進行中", NOT_STARTED:"未開始", PENDING:"未開始", SKIPPED:"スキップ" };
 const outcomeNames: Record<string,string> = { SUCCESS:"成功", FAILURE:"失敗", REJECTED:"拒否", CANCELLED:"取消", UNKNOWN:"不明" };
-const timestamp = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : "記録なし";
+const timestamp = researchDateTime;
 function surveyAnswer(value: unknown): string {
   if (value === null || value === undefined) return "未回答";
   if (typeof value === "string" || typeof value === "number") return String(value);
@@ -166,7 +167,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
   const [status,setStatus]=useState("");
   const reload=useCallback(async()=>{
     const response=await apiFetch(`/api/research/stage1/sessions/${sessionId}/analysis`);
-    if(!response.ok)throw new Error(await apiErrorMessage(response,"完了した活動 1 セッションの分析データを取得できませんでした。"));
+    if(!response.ok)throw new Error(await apiErrorMessage(response,"セッションの分析データを取得できませんでした。接続を確認してください。"));
     const next=(await response.json()) as Analysis;
     setData(next);
     if(!selectedMapId) {
@@ -177,9 +178,9 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
   useEffect(()=>{
     let mounted=true;
     apiFetch(`/api/research/stage1/sessions/${sessionId}/analysis`)
-      .then(async(r)=>{if(!r.ok)throw new Error(await apiErrorMessage(r,"分析データを取得できませんでした。セッションが完了しているか確認してください。"));return (await r.json()) as Analysis;})
+      .then(async(r)=>{if(!r.ok)throw new Error(await apiErrorMessage(r,"分析データを取得できませんでした。対象のセッションと接続を確認してください。"));return (await r.json()) as Analysis;})
       .then(d=>{if(mounted){setData(d);const first=d.maps.find(m=>m.type==="PRIOR"||m.type==="KB"||m.type==="INTEGRATION");if(first)setSelectedMapId(current=>current||first.id);}})
-      .catch(e=>{if(mounted)setError(String(e instanceof Error?e.message:e));});
+      .catch(e=>{if(mounted)setError(e instanceof TypeError ? "通信できませんでした。接続を確認して再読み込みしてください。" : e instanceof Error ? e.message : "分析データを取得できませんでした。");});
     return()=>{mounted=false;};
   },[sessionId]);
 
@@ -273,7 +274,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
         <div className="stage1-analysis-heading">
           <p className="eyebrow">研究者用 / 参加者別記録</p>
           <h1>{data?.experiment ? "参加者別の保存マップ・履歴" : "再構成行動の分析"}</h1>
-          <p>フロー：{!data?"記録確認中":data.session.protocolKey==="SBKB_INTEGRATION_V1"?"Scratch-Build・Kit-Build統合（アンケートなし）":data.session.protocolKey==="STAGE1_5"?"5活動（群なし・アンケート）":data.session.protocolKey==="STAGE1_6"?"6活動（群別・事前事後評価）":"4活動（旧形式）"}</p>
+          <p>フロー：{!data?"記録確認中":data.session.protocolKey==="SBKB_INTEGRATION_V1"?"Scratch-Build・Kit-Build統合（アンケートなし）":data.session.protocolKey==="STAGE1_5"?"5活動（群なし・アンケート）":data.session.protocolKey==="STAGE1_6"?"6活動（群別・事前事後評価）":data.session.protocolKey==="STAGE1_4"?"4活動（旧形式）":"未対応の形式"}</p>
           <p>セッション：{sessionId} 仮名ID：{data?.session.participantCode??"—"}</p>
           {data?.experiment && <p className="analysis-reading-note">実施管理から開いた参加者の保存記録です。マップの表示操作では研究データを変更しません。</p>}
         </div>
@@ -288,7 +289,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
           <button type="button" onClick={() => void downloadApiFile(`/api/research/stage1/sessions/${sessionId}/operations.csv`).catch(e => setError(e instanceof Error ? e.message : "CSVを取得できませんでした。"))}>操作イベントCSV</button>
           {data?.session.protocolKey === "STAGE1_4" && <><button type="button" onClick={() => void downloadApiFile(`/api/research/stage1/sessions/${sessionId}/evaluations.csv`).catch(e => setError(e instanceof Error ? e.message : "CSVを取得できませんでした。"))}>命題評価CSV</button>
           <button type="button" onClick={() => void downloadApiFile(`/api/research/stage1/sessions/${sessionId}/reflections.csv`).catch(e => setError(e instanceof Error ? e.message : "CSVを取得できませんでした。"))}>振り返りCSV</button></>}
-          {data?.experiment && <button type="button" onClick={()=>void downloadApiFile(`/api/research/stage1/sessions/${sessionId}/map-states.csv`).catch(e=>setError(e instanceof Error?e.message:"CSVを取得できませんでした。"))}>保存Map・開始／提出状態CSV</button>}
+          {data?.experiment && <button type="button" onClick={()=>void downloadApiFile(`/api/research/stage1/sessions/${sessionId}/map-states.csv`).catch(e=>setError(e instanceof Error?e.message:"CSVを取得できませんでした。"))}>保存マップ・開始／提出状態CSV</button>}
         </div>
         <nav className="stage1-analysis-navigation" aria-label="関連画面">
           {data?.experiment ? <a href={`/research/experiment-runs/${data.experiment.runId}`}>実施・参加者一覧へ戻る</a> : <a href={`/sessions/${sessionId}`}>セッションへ戻る</a>}
@@ -309,20 +310,20 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
           {data.experiment && <section className="session-card"><h2>実施と固定教材版</h2>
             <p>実施ID：{data.experiment.runId} · 教材：{data.experiment.materialTitle}（版 {data.experiment.materialVersion}）</p>
             <p>教材版ID：{data.experiment.materialVersionId} · 統合マップ：{integrationDeadlineLabel(data.experiment.integrationDeadlineMode, data.experiment.integrationSeconds)}</p>
-            <p>Session状態：{statusNames[data.session.status??""]??data.session.status}。編集中の保存状態は完成状態ではありません。以下は記述的な保存記録で、理解・困難・学習成果を示しません。</p></section>}
+            <p>セッションの状態：{statusNames[data.session.status??""]??`未対応の状態（${data.session.status ?? "記録なし"}）`}。編集中の保存状態は完成状態ではありません。以下は記述的な保存記録で、理解・困難・学習成果を示しません。</p></section>}
           <section className="session-card activity-overview">
             <h2>活動概要</h2>
             <p>記録された活動の時系列です。時刻や経過時間は記録上の観測値で、実際の学習時間を示すものではありません。</p>
             {data.session.studyGroup && <p>群：{data.session.studyGroup}{data.session.groupActivitySeconds != null ? ` · 群活動記録：${data.session.groupActivitySeconds}秒` : ""}</p>}
             {data.stages.length===0 ? <p>活動記録はありません。</p> : <ol className="activity-timeline">{[...data.stages].sort((a,b)=>a.orderIndex-b.orderIndex).map(stage=><li key={stage.id}>
-              <div className="activity-timeline-heading"><strong>{activityNames[stage.stageType]??stage.stageType}</strong><span className={`activity-state state-${stage.status.toLowerCase()}`}>{statusNames[stage.status]??stage.status}</span></div>
+              <div className="activity-timeline-heading"><strong>{activityNames[stage.stageType]??`未対応の活動（${stage.stageType}）`}</strong><span className={`activity-state state-${stage.status.toLowerCase()}`}>{statusNames[stage.status]??`未対応の状態（${stage.status}）`}</span></div>
               <dl><div><dt>記録された開始時刻</dt><dd>{timestamp(stage.startedAt)}</dd></div><div><dt>記録された完了時刻</dt><dd>{timestamp(stage.completedAt)}</dd></div>
               {stage.startedAt&&stage.completedAt&&Number.isFinite(Date.parse(stage.startedAt))&&Number.isFinite(Date.parse(stage.completedAt))&&<div><dt>記録時刻の差</dt><dd>{elapsed(Math.max(0,Date.parse(stage.completedAt)-Date.parse(stage.startedAt)))}</dd></div>}</dl>
             </li>)}</ol>}
           </section>
           <section className="session-card analysis-saved-maps" id="analysis-saved-maps" aria-labelledby="analysis-saved-maps-heading">
             <h2 id="analysis-saved-maps-heading">保存されたマップ</h2>
-            <p>{data.experiment?"保存時点のマップを閲覧します。下書きと提出済みは区別して表示します。現在の保存行と操作履歴の復元状態は別の情報です。":"既存のマップ Editorを提出後read-onlyとして再利用します。完成形と操作履歴は別の情報です。"}</p>
+            <p>{data.experiment?"保存時点のマップを閲覧します。下書きと提出済みは区別して表示します。現在の保存行と操作履歴の復元状態は別の情報です。":"提出後のマップを読み取り専用で表示します。完成形と操作履歴は別の情報です。"}</p>
             {data.maps.length === 0 && <p role="status">保存マップの記録はありません。</p>}
             {data.experiment ? <>
               <div className="analysis-map-picker" role="group" aria-label="保存マップを選択">
@@ -344,14 +345,14 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
                 </div>
                 <p>表示倍率の変更やスクロールは閲覧専用です。ここでの操作によって保存内容は変わりません。</p>
                 {map.type==="INTEGRATION"&&data.operations.some(op=>op.mapId===map.id&&op.operationType==="MERGE_CONCEPT")&&(
-                  <p className="analysis-reading-note">Mergeを実行した後に解除した場合、現在の保存Mapには統合結果が残りません。<a href="#analysis-map-history">操作履歴</a>からMerge前後の記録を確認してください。</p>
+                  <p className="analysis-reading-note">概念を統合してから解除した場合、現在の保存マップには統合結果が残りません。<a href="#analysis-map-history">操作履歴</a>から統合前後の記録を確認してください。</p>
                 )}
                 <ReadOnlyMapSnapshot key={map.id}
                   snapshot={{snapshotVersion:1,mapId:map.id,mapType:map.type,basedOnMapId:map.basedOnMapId??null,kitDefinitionId:map.kitDefinitionId??null,concepts:map.concepts,links:map.links} as HistoricalMapSnapshot}
                   title={`${mapName(map.type)}：保存時点（${savedMapStatus(map.status)}）`} allowZoom/>
                 <details className="analysis-map-provenance">
                   <summary>このマップの出所情報・保存状態を確認</summary>
-                  <p>保存状態：{map.status}。以下は現在の保存行の出所情報で、履歴再生や提出時のsnapshotを示すものではありません。</p>
+                  <p>保存状態：{savedMapStatus(map.status)}。以下は現在の保存行の出所情報で、履歴再生や提出時の保存状態を示すものではありません。</p>
                   {map.conceptProvenance === undefined && map.linkProvenance === undefined
                     ? <p>出所情報は取得されていません。</p>
                     : <pre>{JSON.stringify({conceptProvenance:map.conceptProvenance,linkProvenance:map.linkProvenance},null,2)}</pre>}
@@ -369,7 +370,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
             <div className="map-history-compare">{(["start","submission"] as const).map(point=>{const record=data.integrationStates![point];return <div key={point}>
               <h3>{point==="start"?"統合開始時":"提出時"}</h3>
               <p>記録時刻：{timestamp(record.capturedAt??record.submittedAt)}{record.eventId?` · 提出イベント：${record.eventId}`:""}</p>
-              {record.state?<ReadOnlyMapSnapshot snapshot={record.state} title={point==="start"?"保存された初期snapshot":"提出時の保存snapshot"} allowZoom/>:<p>状態記録なし／算出不可：{record.reason==="NOT_SUBMITTED"?"未提出":record.reason}</p>}
+              {record.state?<ReadOnlyMapSnapshot snapshot={record.state} title={point==="start"?"保存された初期状態":"提出時の保存状態"} allowZoom/>:<p>状態記録なし／算出不可：{record.reason === "NOT_SUBMITTED" ? "未提出" : record.reason ? researchCodeLabel(record.reason, researchCodeLabels.reason) : "理由の記録なし"}</p>}
               {record.state&&<details><summary>この時点の出所情報</summary><pre>{JSON.stringify(record.state,null,2)}</pre></details>}
             </div>;})}</div></section>}
           <section className="session-card map-history-section" id="analysis-map-history">
@@ -396,10 +397,10 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
                 <div className="stage1-analysis-log operation-history">
                   {replayOperations.map(op=>(
                     <details key={op.id} className={op.sequenceNumber===String(historySequence)?"is-selected":""} onToggle={event=>{if(event.currentTarget.open){setSelectedOperationId(op.id);selectReplaySequence(Number(op.sequenceNumber));}}}>
-                      <summary><strong>#{op.sequenceNumber} {operationName(op.operationType)}</strong><span>{timestamp(op.serverTimestamp)}</span><span>結果：{op.outcome ? outcomeNames[op.outcome]??op.outcome : "記録なし"}</span><span>対象：{op.targetLabel||targetLabel(op,map,op.id===selectedOperationId?displayedReplay:null)}</span></summary>
+                      <summary><strong>#{op.sequenceNumber} {operationName(op.operationType)}</strong><span>{timestamp(op.serverTimestamp)}</span><span>結果：{op.outcome ? outcomeNames[op.outcome]??`未対応の結果（${op.outcome}）` : "記録なし"}</span><span>対象：{op.targetLabel||targetLabel(op,map,op.id===selectedOperationId?displayedReplay:null)}</span></summary>
                       <div className="operation-details">
                         <p>{mapName(op.mapType)} · {op.historySource==="EVENT"?"新イベント":"旧操作ログ"} · 記録された経過時間：{elapsed(op.elapsedMs)}</p>
-                        {op.reasonCode&&<p>理由コード：{op.reasonCode}</p>}{op.historySource==="EVENT"&&op.relatedEventId&&<p>関連イベントID：{op.relatedEventId}</p>}{op.historySource==="EVENT"&&op.relatedLegacyOperationLogId&&<p>関連旧操作ログID：{op.relatedLegacyOperationLogId}</p>}{op.historySource!=="EVENT"&&op.relatedOperationLogId&&<p>関連操作ログID：{op.relatedOperationLogId}</p>}{op.eventId&&<p>イベントID：{op.eventId}</p>}{op.schemaVersion!=null&&<p>イベント形式：schema {op.schemaVersion}</p>}{op.eventSequenceNumber&&<p>イベント通番：{op.eventSequenceNumber}</p>}{op.actorType&&<p>記録された実行者種別：{op.actorType}</p>}
+                        {op.reasonCode&&<p>理由コード：{op.reasonCode}</p>}{op.historySource==="EVENT"&&op.relatedEventId&&<p>関連イベントID：{op.relatedEventId}</p>}{op.historySource==="EVENT"&&op.relatedLegacyOperationLogId&&<p>関連旧操作ログID：{op.relatedLegacyOperationLogId}</p>}{op.historySource!=="EVENT"&&op.relatedOperationLogId&&<p>関連操作ログID：{op.relatedOperationLogId}</p>}{op.eventId&&<p>イベントID：{op.eventId}</p>}{op.schemaVersion!=null&&<p>イベント形式の版：{op.schemaVersion}</p>}{op.eventSequenceNumber&&<p>イベント通番：{op.eventSequenceNumber}</p>}{op.actorType&&<p>記録された実行者種別：{researchCodeLabel(op.actorType, researchCodeLabels.actor)}</p>}
                         <details><summary>変更前後の記録</summary><div className="stage1-analysis-compare"><div><h4>変更前</h4><pre>{op.before==null?"状態記録なし":JSON.stringify(op.before,null,2)}</pre></div><div><h4>変更後</h4><pre>{op.after==null?"状態記録なし":JSON.stringify(op.after,null,2)}</pre></div></div></details>
                       </div>
                     </details>
@@ -415,7 +416,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
               <p className="map-history-step-caption" role="status">
                 #{historySequence}{" · "}{operationName(displayedReplay.operation.operationType)}
                 {" · "}{timestamp(displayedReplay.operation.serverTimestamp)}
-                {" · "}{displayedReplay.operation.outcome ? outcomeNames[displayedReplay.operation.outcome]??displayedReplay.operation.outcome : "結果記録なし"}
+                {" · "}{displayedReplay.operation.outcome ? outcomeNames[displayedReplay.operation.outcome]??`未対応の結果（${displayedReplay.operation.outcome}）` : "結果記録なし"}
               </p>
             )}
             {displayedReplay?.status==="REPLAYABLE"&&displayedReplay.beforeState&&displayedReplay.afterState&&changes&&(

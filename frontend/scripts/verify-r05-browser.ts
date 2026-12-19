@@ -288,12 +288,12 @@ try {
   assert.equal(persistedLink.targetConceptId, linkTarget.id);
 
   await page
-    .getByRole("button", { name: "このMapを提出", exact: true })
+    .getByRole("button", { name: "このマップを提出", exact: true })
     .click();
   await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
   assert.ok(
     await page
-      .getByRole("button", { name: "このMapを提出", exact: true })
+      .getByRole("button", { name: "このマップを提出", exact: true })
       .isDisabled(),
   );
   await page.getByRole("button", { name: "一致を確認", exact: true }).click();
@@ -348,7 +348,7 @@ try {
   await page.getByRole("button", { name: "一致を確認", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "一致：" }).waitFor();
   await page
-    .getByRole("button", { name: "このMapを提出", exact: true })
+    .getByRole("button", { name: "このマップを提出", exact: true })
     .click();
   await page
     .getByRole("heading", { name: "統合マップ", exact: true })
@@ -358,7 +358,7 @@ try {
     0,
   );
   await page
-    .getByRole("button", { name: "このMapを提出", exact: true })
+    .getByRole("button", { name: "このマップを提出", exact: true })
     .click();
   await page
     .getByRole("status")
@@ -398,7 +398,7 @@ try {
   assert.equal(deleteKeys[0], deleteKeys[1]);
 
   await page.waitForFunction(
-    () => !document.body.textContent?.includes("Map・履歴の確認"),
+    () => !document.body.textContent?.includes("マップ・履歴の確認"),
   );
   await page
     .getByRole("status")

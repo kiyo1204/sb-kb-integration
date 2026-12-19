@@ -63,7 +63,7 @@ const sections: Array<[Section, string]> = [
   ["video", "動画"],
   ["sb", "Scratch-Build 課題説明"],
   ["kb", "Kit-Build 課題説明"],
-  ["integration", "統合 課題説明"],
+  ["integration", "統合マップの課題説明"],
   ["kit", "ゴールマップ・キット"],
   ["seeds", "初期概念"],
   ["test", "テスト実行"],
@@ -75,7 +75,7 @@ const fields: Array<[Field, string, Section, string]> = [
   ["kbInstructions", "Kit-Build 課題説明", "kb", "material-kb"],
   [
     "integrationInstructions",
-    "統合 課題説明",
+    "統合マップの課題説明",
     "integration",
     "material-integration",
   ],
@@ -96,7 +96,7 @@ function localIssues(b: Body, assets: Asset[]): Issue[] {
   if (!asset?.available)
     issues.push({
       field: "kitId",
-      message: "利用可能なGoal Map／Kitを選んでください。",
+      message: "利用可能なゴールマップ・キットを選んでください。",
     });
   if (
     !b.seedConceptItemIds.length ||
@@ -109,7 +109,9 @@ function localIssues(b: Body, assets: Asset[]): Issue[] {
   return issues;
 }
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await apiFetch("/api/research/materials" + path, init);
+  const r = await apiFetch("/api/research/materials" + path, init).catch(() => {
+    throw new MaterialHttpError(undefined, "通信できませんでした。接続と保存状態を確認してから再試行してください。");
+  });
   const body = await r.json().catch(() => null);
   if (!r.ok)
     throw new MaterialHttpError(
@@ -253,7 +255,7 @@ function MaterialList() {
                       <th>版</th>
                       <th>教材名</th>
                       <th>状態</th>
-                      <th>更新日時（JST）</th>
+                      <th>更新日時（日本時間）</th>
                       <th>操作</th>
                     </tr>
                   </thead>
@@ -268,7 +270,7 @@ function MaterialList() {
                           >
                             {v.state === "PUBLISHED"
                               ? "完成済み・固定"
-                              : "下書き"}
+                              : v.state === "DRAFT" ? "下書き" : "未対応の状態"}
                           </span>
                         </td>
                         <td>{date(v.updatedAt)}</td>
@@ -516,7 +518,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
               {version.version}
               {dirty
                 ? " · 未保存の変更あり"
-                : ` · 保存済み ${date(version.updatedAt)} JST`}
+                : ` · 保存済み ${date(version.updatedAt)}（日本時間）`}
             </p>
           </div>
           <div className="material-actions">
@@ -647,11 +649,11 @@ function MaterialEditor({ versionId }: { versionId: string }) {
             {active === "kb" &&
               instructions("kbInstructions", "material-kb", "Kit-Build 課題説明")}
             {active === "integration" &&
-              instructions("integrationInstructions", "material-integration", "統合 課題説明")}
+              instructions("integrationInstructions", "material-integration", "統合マップの課題説明")}
             {active === "kit" && (
               <>
                 <label htmlFor="material-kit">
-                  ゴールマップ／Kit *
+                  ゴールマップ・キット *
                   <select
                     id="material-kit"
                     value={b.kitId ?? ""}
@@ -687,9 +689,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
                   </p>
                 )}
                 <p>
-                  完成登録時にGoal
-                  Map／Kitと部品を固定します。完成後に内容を変える場合は別のGoal
-                  Map／Kitを選んでください。
+                  完成登録時にゴールマップ・キットと部品を固定します。完成後に内容を変える場合は別のゴールマップ・キットを選んでください。
                 </p>
                 <p>
                   <a
@@ -697,12 +697,12 @@ function MaterialEditor({ versionId }: { versionId: string }) {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    ゴールマップの作成・Kit登録へ
+                    ゴールマップの作成・キット登録へ
                   </a>
                   （別タブ）
                 </p>
                 <p className="material-muted">
-                  既存のJSON取込みは別IDの資材を作成します。固定済み資材を上書きしません。
+                  JSONを取り込むと、新しいIDのゴールマップが作成されます。固定済みの内容は上書きしません。
                 </p>
               </>
             )}
@@ -737,7 +737,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
                     </label>
                   ))}
                   {!selected && (
-                    <p>先にゴールマップ／Kitを選択してください。</p>
+                    <p>先にゴールマップ・キットを選択してください。</p>
                   )}
                 </fieldset>
                 <p>選択数：{b.seedConceptItemIds.length}</p>
@@ -746,7 +746,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
             {active === "test" && (
               <>
                 <p>
-                  テスト実行は完成済み教材版を対象とします。研究データと分離してMap・履歴を保存します。
+                  テスト実行は完成済み教材版を対象とします。研究データと分離してマップ・履歴を保存します。
                 </p>
                 {readOnly && (
                   <a href={`/research/materials/${version.id}/test`}>
@@ -762,7 +762,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
               id="material-test-info"
               className="material-muted material-test-info"
             >
-              完成版のテストは専用画面で実行します。通常の実施や参加者Sessionは作成しません。
+              完成版のテストは専用画面で実行します。通常の実施や参加者セッションは作成しません。
             </p>
           </section>
           <aside className="material-panel material-checklist">

@@ -113,7 +113,7 @@ try {
       .isDisabled(),
     true,
   );
-  await nav("統合 課題説明");
+  await nav("統合マップの課題説明");
   assert.equal(await page.locator("#material-time").count(), 0);
   await nav("基本情報");
   await page.locator("#material-title").fill("TEST ONLY browser material");
@@ -146,7 +146,7 @@ try {
   await page.locator("#material-sb").fill("TEST ONLY SB課題説明");
   await nav("Kit-Build 課題説明");
   await page.locator("#material-kb").fill("TEST ONLY KB課題説明");
-  await nav("統合 課題説明");
+  await nav("統合マップの課題説明");
   await page.locator("#material-integration").fill("TEST ONLY 統合課題説明");
   await nav("ゴールマップ・キット");
   await page.locator("#material-kit").selectOption(fixture.kitDefinitionId);
