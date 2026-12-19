@@ -234,7 +234,7 @@ export default function HomePage({
                   <p className="home-card-kicker">結果確認</p>
                   <h2>実施の結果を確認</h2>
                   <p className="home-card-description">
-                    実施詳細から参加者の進行状況、保存Map・履歴と研究用出力を確認します。
+                    実施詳細から参加者の進行状況、保存マップ・履歴と研究用出力を確認します。
                   </p>
                   <a className="home-secondary-button" href="/research/experiment-runs">
                     実施一覧へ <span aria-hidden="true">→</span>
@@ -268,12 +268,12 @@ export default function HomePage({
                   <div className="home-system-rows" aria-live="polite">
                     <StatusRow
                       label="API"
-                      detail="Backend API / health check"
+                      detail="APIの接続確認"
                       state={health.api}
                     />
                     <StatusRow
-                      label="SQL"
-                      detail="PostgreSQL database"
+                      label="DB"
+                      detail="PostgreSQLの接続確認"
                       state={health.database}
                     />
                   </div>
@@ -291,7 +291,7 @@ export default function HomePage({
               >
                 <section className="home-researcher-utility-group">
                   <h3>教材準備の補助</h3>
-                  <p>教材準備に使うゴールマップとKitを管理します。</p>
+                  <p>教材準備に使うゴールマップとキットを管理します。</p>
                   <a className="home-secondary-link" href="/research/goal-maps">
                     ゴールマップ・キットを管理
                   </a>
@@ -304,7 +304,7 @@ export default function HomePage({
 
         {accessMode === "researcher" && (
           <footer className="home-development-note">
-            学習者には参加Session専用コードを渡してください。研究者コードは共有しないでください。
+            学習者には参加者セッション専用コードを渡してください。研究者コードは共有しないでください。
           </footer>
         )}
         {accessMode === "signed-out" && (

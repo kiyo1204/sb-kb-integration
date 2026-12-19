@@ -202,7 +202,7 @@ export function RunResearchSelection({ runs }: { runs: Target[] }) {
       {counts && (
         <>
           <p role="status">
-            対象 {counts.length}件の参加者Session ／ 活動完了{" "}
+            対象 {counts.length}件の参加者セッション ／ 活動完了{" "}
             {counts.filter((s) => s.status === "COMPLETED").length}件
           </p>
           <ul>

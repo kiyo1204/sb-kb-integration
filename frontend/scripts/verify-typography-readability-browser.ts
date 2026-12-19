@@ -64,12 +64,12 @@ const participantModes = [
   {
     flowMode: "disabled",
     startLabel: "実施開始（未公開）",
-    guidance: "学習者フローは無効です。管理者が .env の STAGE1_EXPERIMENT_LEARNER_ENABLED=1 を設定し、APIを再作成する必要があります。",
+    guidance: "学習者向け機能は現在利用できません。管理者に利用設定の確認を依頼してください。",
   },
   {
     flowMode: "preview",
     startLabel: "実施開始（模擬検証専用）",
-    guidance: "模擬検証専用です。合成データだけを使用してください。開始には参加者Sessionが1人以上必要です。",
+    guidance: "模擬検証専用です。合成データだけを使用してください。開始には参加者セッションが1人以上必要です。",
   },
 ] as const;
 const participants = [{

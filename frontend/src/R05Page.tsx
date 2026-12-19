@@ -386,7 +386,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
         const preview = await request("/" + id + "/deletion-preview");
         if (
           !confirm(
-            `テスト ${id} のMap ${preview.mapCount}件・履歴 ${preview.historyCount}件を削除します。テスト実施済み記録と研究データは保持します。よろしいですか？`,
+            `テスト ${id} のマップ ${preview.mapCount}件・履歴 ${preview.historyCount}件を削除します。テスト実施済み記録と研究データは保持します。よろしいですか？`,
           )
         )
           return;
@@ -478,7 +478,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
       </header>
       <div className="materials-content">
         <p className="session-card r05-intro">
-          研究者専用のテストです。Map・履歴は研究データと分離して保存します。参加者の実施・コードは作成しません。中断・画面を閉じた後の再開はできません。
+          研究者専用のテストです。マップ・履歴は研究データと分離して保存します。参加者の実施・コードは作成しません。中断・画面を閉じた後の再開はできません。
         </p>
         {error && (
           <p className="r05-feedback r05-feedback-error" role="alert">
@@ -598,7 +598,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
               </div>
               {run && !active && !view.acceptance && (
                 <p className="r05-completion-note">
-                  この画面では中断したテストを再開できません。Map・履歴の確認と削除ができます。削除完了後に新しいテストを開始できます。
+                  この画面では中断したテストを再開できません。マップ・履歴の確認と削除ができます。削除完了後に新しいテストを開始できます。
                 </p>
               )}
               {run && (
@@ -644,7 +644,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                   src={view.material.body.videoRef}
                   style={{ maxWidth: "100%" }}
                 />
-                <p>動画参照の固定は、URL先の内容不変を保証しません。</p>
+                <p>動画の参照先を固定しても、参照先の内容が変わる可能性があります。</p>
                 <label>
                   <input
                     type="checkbox"
@@ -663,10 +663,10 @@ export default function R05Page({ versionId }: { versionId: string }) {
             )}
             {run && (
               <section className="session-card r05-map-picker">
-                <h2>Map・履歴の確認</h2>
-                <p>活動Mapの保存状態と、記録された操作履歴を確認できます。</p>
+                <h2>マップ・履歴の確認</h2>
+                <p>活動マップの保存状態と、記録された操作履歴を確認できます。</p>
                 <label>
-                  表示するMap
+                  表示するマップ
                   <select
                     value={selection}
                     onChange={(e) => {
@@ -693,7 +693,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                     role="status"
                   >
                     <strong>{map.submitted_at ? "提出済み" : "未提出"}</strong>
-                    <span>選択中Map本体の現在の状態</span>
+                    <span>選択中のマップ本体の現在の状態</span>
                     {map.submitted_at && (
                       <time dateTime={map.submitted_at}>
                         提出時刻：{new Date(map.submitted_at).toLocaleString()}
@@ -703,7 +703,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                 </div>
                 {historyState && (
                   <p className="r05-history-view-note" role="status">
-                    履歴の状態を表示中です。上の提出状態は選択中Map本体の現在の記録です。
+                    履歴の状態を表示中です。上の提出状態は選択中のマップ本体の現在の記録です。
                   </p>
                 )}
                 <details>
@@ -973,7 +973,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                       }
                       onClick={() => perform("SUBMIT")}
                     >
-                      このMapを提出
+                      このマップを提出
                     </button>
                   </div>
                 )}
@@ -986,7 +986,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
                     (h) => h.test_map_id === map.id,
                   ).length === 0 ? (
                     <p className="r05-history-empty">
-                      このMapの保存済み操作履歴はありません。
+                      このマップの保存済み操作履歴はありません。
                     </p>
                   ) : (
                     (view.data?.history ?? [])

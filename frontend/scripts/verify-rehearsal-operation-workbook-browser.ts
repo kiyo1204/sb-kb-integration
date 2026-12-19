@@ -23,10 +23,10 @@ try {
   );
   await page.goto(vite.resolvedUrls!.local[0] + "research/experiment-runs/" + runId);
   const actions = page.getByRole("group", { name: "研究用出力" });
-  for (const name of ["実施の研究用JSON", "実施のMap状態CSV", "実施の研究用Excel（11シート）"]) {
+  for (const name of ["実施の研究用JSON", "実施のマップ状態CSV", "実施の研究用Excel（11シート）"]) {
     await actions.getByRole("button", { name, exact: true }).waitFor();
   }
-  const links = page.getByRole("link", { name: "保存Map・履歴・研究用出力", exact: true });
+  const links = page.getByRole("link", { name: "保存マップ・履歴・研究用出力", exact: true });
   await links.first().waitFor();
   assert.equal(await links.count(), 3, "each rehearsal participant has a research link");
   const button = actions.getByRole("button", { name: "操作ログ（閲覧用）", exact: true });

@@ -156,7 +156,7 @@ try {
   );
   assert.match(
     await endedActive.getByRole("cell").nth(3).innerText(),
-    /実施終了時に進行中[\s\S]*Sessionの状態は変更していません/,
+    /実施終了時に進行中[\s\S]*参加者セッションの状態は変更していません/,
   );
   assert.equal(
     await endedNotStarted.getByRole("cell").nth(1).innerText(),

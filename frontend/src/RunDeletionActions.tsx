@@ -474,9 +474,9 @@ function DeletionDialog({
       <h2 id="run-deletion-title">{confirmed ? "削除結果" : recovery ? "削除結果・発行履歴の照会" : "実施の完全削除を確認"}</h2>
       <dl className="run-deletion-facts">
         {run && <><dt>実施名</dt><dd>{run.name}</dd><dt>実施区分</dt><dd>{runListLabels[run.runKind]}</dd>
-          <dt>固定教材版</dt><dd>{run.materialTitle} v{run.materialVersion}</dd>
+          <dt>固定教材版</dt><dd>{run.materialTitle}（教材版 {run.materialVersion}）</dd>
           <dt>作成日時（日本時間）</dt><dd>{date(run.createdAt)}</dd>
-          <dt>実施状態</dt><dd>{run.state === "PREPARING" ? "準備中" : run.state === "RUNNING" ? "実施中" : "終了"}</dd>
+          <dt>実施状態</dt><dd>{run.state === "PREPARING" ? "準備中" : run.state === "RUNNING" ? "実施中" : run.state === "ENDED" ? "終了済み" : "未対応の状態"}</dd>
           <dt>登録人数</dt><dd>{run.registeredSessions}人</dd></>}
         {target && <><dt>実施ID</dt><dd><code>{target}</code></dd></>}
       </dl>

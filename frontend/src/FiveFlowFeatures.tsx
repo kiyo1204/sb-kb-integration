@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiFetch, downloadApiFile } from "./auth-client";
+import { researchCodeLabel, researchCodeLabels, researchDateTime } from "./research-display-labels";
 type CountState = {
   status: string;
   reason: string | null;
@@ -72,14 +73,14 @@ export function FiveFlowFeatures({ sessionId }: { sessionId: string }) {
         記述的・探索的な値です。困難・理解・学習成果・因果効果を示す指標ではありません。
       </p>
       <p>
-        定義版：{value.featureVersion} · プロトコル：{value.protocolKey}
+        定義版：{value.featureVersion} · プロトコル：{researchCodeLabel(value.protocolKey, researchCodeLabels.protocol)}
       </p>
       <p>
-        開始記録：{value.start.capturedAt ?? "記録なし"} · 受理済み提出時刻：
-        {value.completion.submittedAt ?? "未提出"}
+        開始記録：{researchDateTime(value.start.capturedAt)} · 受理済み提出時刻：
+        {value.completion.submittedAt ? researchDateTime(value.completion.submittedAt) : "未提出"}
       </p>
       <p>
-        完成状態の根拠：{value.completion.eventType ?? "記録なし"} · Event ID：
+        完成状態の根拠（イベント名）：{value.completion.eventType ?? "記録なし"} · イベントID：
         {value.completion.eventId ?? "記録なし"}
       </p>
       <div style={{ overflowX: "auto" }}>
@@ -90,8 +91,8 @@ export function FiveFlowFeatures({ sessionId }: { sessionId: string }) {
           <thead>
             <tr>
               <th>集計時点</th>
-              <th>active概念</th>
-              <th>非表示Merge元</th>
+              <th>有効な概念</th>
+              <th>非表示の統合元</th>
               <th>リンク</th>
               <th>算出状態</th>
             </tr>
@@ -121,9 +122,9 @@ export function FiveFlowFeatures({ sessionId }: { sessionId: string }) {
           </tbody>
         </table>
       </div>
-      <h3>保存済みMap操作イベント</h3>
+      <h3>保存済みマップ操作イベント</h3>
       <p>
-        取得時点：{value.sampledAt} · 集計範囲：{value.operationResults.scope} ·
+        取得時点：{researchDateTime(value.sampledAt)} · 集計範囲：{researchCodeLabel(value.operationResults.scope, researchCodeLabels.scope)} ·
         合計{value.operationResults.total}
         件。操作主体・結果・旧ログを区別します。全試行数や未送信操作数ではありません。
       </p>
@@ -142,9 +143,9 @@ export function FiveFlowFeatures({ sessionId }: { sessionId: string }) {
               <tr
                 key={JSON.stringify([r.historySource, r.actorType, r.outcome])}
               >
-                <td>{r.historySource}</td>
-                <td>{r.actorType}</td>
-                <td>{r.outcome}</td>
+                <td>{researchCodeLabel(r.historySource, researchCodeLabels.history)}</td>
+                <td>{researchCodeLabel(r.actorType, researchCodeLabels.actor)}</td>
+                <td>{researchCodeLabel(r.outcome, researchCodeLabels.outcome)}</td>
                 <td>{r.count}</td>
               </tr>
             ))}
@@ -152,7 +153,7 @@ export function FiveFlowFeatures({ sessionId }: { sessionId: string }) {
         </table>
       </div>
       <p>
-        UNKNOWNは結果不明、UNRECORDEDは結果・主体の未記録です。成功へ補完しません。
+        結果不明と未記録は区別します。成功へ補完しません。
       </p>
       <button
         type="button"

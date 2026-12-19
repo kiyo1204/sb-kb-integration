@@ -747,7 +747,7 @@ try {
       if (scenario.name === "r05-unsubmitted") {
         await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
         await page
-          .getByRole("heading", { name: "Map・履歴の確認", exact: true })
+          .getByRole("heading", { name: "マップ・履歴の確認", exact: true })
           .waitFor();
         await page
           .getByRole("heading", { name: "保存済み操作履歴", exact: true })
@@ -855,7 +855,7 @@ try {
         await page.keyboard.press("Enter");
         await page.getByRole("heading", { name: "Scratch-Build", exact: true }).waitFor();
         await relationInput.fill("");
-        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByRole("button", { name: "このマップを提出", exact: true }).click();
         await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
         const canvasViewport = page.locator(".concept-canvas-viewport");
         if (viewport.width <= 768) {
@@ -896,20 +896,20 @@ try {
         });
         await page.getByRole("button", { name: "一致を確認", exact: true }).click();
         await page.getByRole("status").filter({ hasText: "一致：概念" }).waitFor();
-        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByRole("button", { name: "このマップを提出", exact: true }).click();
         await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
         await page.getByText(/R05の制限時間：180秒/).waitFor();
-        const mapPicker = page.getByRole("combobox", { name: "表示するMap" });
+        const mapPicker = page.getByRole("combobox", { name: "表示するマップ" });
         await mapPicker.selectOption(ids.priorMap);
         await page.locator(".r05-history-section summary").click();
         await page.getByRole("button", { name: "変更前を見る", exact: true }).click();
         await page.getByText(/履歴の状態を表示中です/).waitFor();
-        assert.equal(await page.getByRole("button", { name: "このMapを提出", exact: true }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "このマップを提出", exact: true }).count(), 0);
         assert.equal((await readLayout(page)).scrollWidth, viewport.width);
         await page.getByRole("button", { name: "現在状態へ戻る", exact: true }).click();
         await mapPicker.selectOption("CURRENT");
         await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
-        await page.getByRole("button", { name: "このMapを提出", exact: true }).click();
+        await page.getByRole("button", { name: "このマップを提出", exact: true }).click();
         await page.getByText("テスト実施済み（手動提出）", { exact: true }).waitFor();
       }
       if (scenario.name === "r05-submitted") {
@@ -981,7 +981,7 @@ try {
           "independent previews must not share zoom state");
         const provenance = page.locator(".analysis-map-provenance");
         await provenance.locator("summary").click();
-        await provenance.getByText("保存状態：SUBMITTED", { exact: false }).waitFor();
+        await provenance.getByText("保存状態：提出済み", { exact: false }).waitFor();
         await provenance.locator("pre").waitFor();
         await page
           .getByText("状態記録なし／算出不可：未提出", { exact: true })

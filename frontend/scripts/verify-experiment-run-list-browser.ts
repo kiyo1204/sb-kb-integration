@@ -310,12 +310,12 @@ try {
     assert.equal(await preview.isDisabled(), true);
     await checkbox(selected[1]!.id).check();
     await preview.click();
-    await selection.getByText(/対象 1件の参加者Session/).waitFor();
+    await selection.getByText(/対象 1件の参加者セッション/).waitFor();
     await checkbox(selected[0]!.id).check();
     await selection.getByText(/両方が集計と出力/).waitFor();
     assert.equal(await download.count(), 0);
     await preview.click();
-    await selection.getByText(/対象 2件の参加者Session .*活動完了 1件/).waitFor();
+    await selection.getByText(/対象 2件の参加者セッション .*活動完了 1件/).waitFor();
     for (let attempt = 1; attempt <= 5; attempt++) {
       const exportId = "30000000-0000-4000-8000-" + String(attempt).padStart(12, "0");
       const [zip, cleanup] = await Promise.all([
