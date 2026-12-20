@@ -17,6 +17,7 @@ import { readKitLinkResults } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId, requestDigest} from "./client-identity";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
+import { useAdaptiveConceptLabelSizes } from "./adaptive-concept-label-size";
 import MapContents, { type MapContentTarget } from "./MapContents";
 import {
   useCallback,
@@ -5034,6 +5035,7 @@ function MapEditorShell({
             kitConcepts={map.kitConcepts}
             kitLinks={map.kitLinks}
             readOnly={interactionLocked}
+            preserveAdaptiveLabelSizes={interactionLocked && map.status === "DRAFT"}
             reserveReadOnlyConnectionArea={reserveIntegrationDeadlineLayout}
             canEditConceptStructure={canEditConceptStructure}
             canEditLinkLabel={canEditLinkLabel}
@@ -5571,6 +5573,7 @@ export function ConceptCanvas({
   alignIntegrationCanvas = false,
   deadlineLayout,
   readOnly,
+  preserveAdaptiveLabelSizes = false,
   snapshotZoom,
   showZoomControls = false,
   showMapContents = false,
@@ -5634,6 +5637,7 @@ export function ConceptCanvas({
   alignIntegrationCanvas?: boolean;
   deadlineLayout?: DeadlineCanvasLayout;
   readOnly: boolean;
+  preserveAdaptiveLabelSizes?: boolean;
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
   showZoomControls?: boolean;
@@ -5715,10 +5719,11 @@ export function ConceptCanvas({
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
   const alignIntegration = alignIntegrationCanvas && mapType === "INTEGRATION" && Boolean(integrationKbReference);
-  const conceptDisplayLabelsById = displayLabelsByConceptId ??
-    (mapType === "INTEGRATION"
-      ? buildDuplicateConceptDisplayLabels(concepts)
-      : undefined);
+  const conceptDisplayLabelsById = useMemo(
+    () => displayLabelsByConceptId ??
+      (mapType === "INTEGRATION" ? buildDuplicateConceptDisplayLabels(concepts) : undefined),
+    [displayLabelsByConceptId, mapType, concepts],
+  );
   const edges = useMemo(
     () => mapLinksToEdges(links.filter(l => l.id !== (reconnectionDraft?.id ?? practiceReconnectionDraft?.id)), concepts, mapId),
     [concepts, links, mapId, practiceReconnectionDraft, reconnectionDraft],
@@ -5872,6 +5877,7 @@ export function ConceptCanvas({
     }
   }, [selectedSbLinkId]);
   const canvasRef = useRef<HTMLDivElement>(null);
+  useAdaptiveConceptLabelSizes(canvasRef, concepts, conceptDisplayLabelsById, readOnly, preserveAdaptiveLabelSizes || (readOnly && positionSaving));
   const [canvasZoom, setCanvasZoom] = useState(restoredView?.zoom ?? 1);
   const usesSnapshotFit = readOnly && snapshotZoom !== undefined;
   const arrowMarkerId = `concept-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;

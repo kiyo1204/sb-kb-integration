@@ -309,7 +309,7 @@ try {
           });
           throw error;
         }
-        await expect(page.locator(".map-editor-canvas-column > .is-map-editor-canvas > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", "18px");
+        await expect(page.locator(".map-editor-canvas-column > .is-map-editor-canvas > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", screen === "prior" ? "20px" : "21px");
         const saveStatus = page.locator(".map-editor-save-status");
         await saveStatus.filter({ hasText: /^保存済み$/ }).waitFor();
         await expect(saveStatus).toHaveAttribute("role", "status");
@@ -971,7 +971,7 @@ try {
         await section.locator(":scope > .concept-canvas-viewport > .concept-canvas.is-read-only").waitFor();
         await expect(section).not.toHaveClass(/align-integration-canvas/);
         await expect(page.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
-        await expect(section.locator(":scope > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", "18px");
+        await expect(section.locator(":scope > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", "21px");
         const direct = await readIntegrationCanvas(section);
         assert.equal(direct.zoom, 1);
         assert.deepEqual(direct.scroll, [0, 0]);

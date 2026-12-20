@@ -26,3 +26,23 @@ export function buildDuplicateConceptDisplayLabels(
   }
   return displayLabels;
 }
+
+const conceptLabelSegmenter = typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter("ja", { granularity: "grapheme" })
+  : undefined;
+
+/** Font size for the rendered label, including any duplicate-name suffix. */
+export function conceptLabelFontSize(displayLabel: string): number {
+  if (!conceptLabelSegmenter || !displayLabel) return 18;
+
+  // Counts beyond the last boundary cannot affect the result.
+  let length = 0;
+  const segments = conceptLabelSegmenter.segment(displayLabel)[Symbol.iterator]();
+  while (!segments.next().done) {
+    if (++length > 15) return 16;
+  }
+  if (length <= 3) return 22;
+  if (length <= 6) return 21;
+  if (length <= 10) return 20;
+  return 18;
+}

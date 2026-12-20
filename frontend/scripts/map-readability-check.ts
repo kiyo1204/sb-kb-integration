@@ -69,12 +69,12 @@ export async function checkReadabilityGraph(canvas: Locator) {
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
-  assert.deepEqual(snapshot.card, [40, 70, 190, 88]);
+  assert.deepEqual(snapshot.card, [40, 70, 190, 80]);
   assert.deepEqual(snapshot.center, [400, 215]);
   assert.equal(snapshot.widths[0], 150);
   assert.ok(snapshot.widths.slice(1).every(width => width > 0 && width < 150));
   assert.ok(snapshot.wrapped && !snapshot.clipped && !snapshot.overflow);
-  assert.deepEqual(snapshot.styles, [["18px", "rgb(0, 0, 0)"], ["14px", "rgb(0, 0, 0)"]]);
+  assert.deepEqual(snapshot.styles, [["22px", "rgb(0, 0, 0)"], ["14px", "rgb(0, 0, 0)"]]);
   assert.equal(new Set(snapshot.paths).size, 3);
   assert.match(snapshot.paths[2]!, / C /);
   assert.ok(snapshot.names[0]?.endsWith("水 → " + longLabel + " → 水"));

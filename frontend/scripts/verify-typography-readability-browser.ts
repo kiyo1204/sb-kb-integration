@@ -341,7 +341,7 @@ try {
     const node = column.locator(".concept-node h3").first();
     const label = column.locator(".link-connector-label").first();
     const save = page.locator(".map-editor-save-status");
-    assert.equal(await node.evaluate((element) => getComputedStyle(element).fontSize), "18px");
+    assert.equal(await node.evaluate((element) => getComputedStyle(element).fontSize), type === "PRIOR" ? "20px" : "21px");
     assert.equal(await label.evaluate((element) => getComputedStyle(element).fontSize), "14px");
     assert.equal(await save.evaluate((element) => getComputedStyle(element).fontSize), "12px");
     for (const factor of [1, 1.25, 1.5, 2]) {
