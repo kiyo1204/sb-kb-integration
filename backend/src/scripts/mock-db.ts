@@ -66,6 +66,7 @@ export function parse(args: string[]) {
       "run-deletion",
       "run-deletion-passkeys",
       "run-deletion-ui",
+      "practice-skip",
       "scale",
       "serve",
     ].includes(action)
@@ -98,6 +99,8 @@ export function parse(args: string[]) {
     throw new Error("require_stage1_mock_database_name");
   if ((["run-deletion", "run-deletion-passkeys", "run-deletion-ui"].includes(action)) && !/^stage1_mock_run_delete_[a-f0-9]{8}$/.test(name))
     throw new Error("require_run_deletion_mock_database_name");
+  if (action === "practice-skip" && !/^stage1_mock_practice_skip_[a-f0-9]{12}$/.test(name))
+    throw new Error("require_practice_skip_mock_database_name");
   if (action !== "reset" && flags.has("--execute"))
     throw new Error("execute_only_for_reset");
   return { action, flags, name };
@@ -306,6 +309,7 @@ function child(script: string, url: string, password: string) {
     "run-deletion": "test:run-deletion",
     "run-deletion-passkeys": "test:run-deletion-passkeys",
     "run-deletion-ui": "test:run-deletion-ui",
+    "practice-skip": "test:practice-skip",
     scale: "test:event-scale",
     serve: "dev",
   };
@@ -361,7 +365,7 @@ export async function main(args: string[]) {
   let released = false;
   try {
     await guard(c, manifest);
-    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "run-deletion-passkeys", "run-deletion-ui", "scale", "serve"].includes(action)) {
+    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "run-deletion-passkeys", "run-deletion-ui", "practice-skip", "scale", "serve"].includes(action)) {
       c.release();
       released = true;
       await pool.end();

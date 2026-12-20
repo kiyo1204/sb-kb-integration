@@ -1,3 +1,4 @@
+import { useCommandGuard } from "./learner-commands";
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -109,13 +110,14 @@ export default function IntegrationPractice({
   const [drawer, setDrawer] = useState<PracticeDrawer>({ kind: "closed" });
   const [conceptLabel, setConceptLabel] = useState("");
   const [linkLabel, setLinkLabel] = useState("");
-  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
+  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void; hasUnsavedInteraction?: () => boolean }>(null);
   const [editLabel, setEditLabel] = useState("");
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
   const [kitDrafts, setKitDrafts] = useState<readonly PracticeReconnectionConnector[]>([]);
   const readOnly = submitted || storageBlocked;
   const editingLink = !!linkCreation || !!reconnectionDraft || kitDrafts.length > 0;
   const busy = readOnly || editingLink || drawer.kind !== "closed";
+  useCommandGuard(command => command === "skip-practice" && active && (status !== "ready" || editingLink || drawer.kind !== "closed" || canvasTools.current?.hasUnsavedInteraction?.()) ? "保存中・編集中の練習内容を確認してください。" : null);
   const activeConcept = drawer.kind === "edit-concept" ? concepts.find(({ id }) => id === drawer.conceptId) : undefined;
   const activeLink = drawer.kind === "edit-link" ? links.find(({ id }) => id === drawer.linkId) : undefined;
 

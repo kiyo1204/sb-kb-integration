@@ -1,3 +1,4 @@
+import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "./auth-client";
 export default function ExperimentLearnerGate() {
@@ -73,6 +74,7 @@ export default function ExperimentLearnerGate() {
   return (
     <main className="page">
       <section className="session-card">
+        <LearnerCommandMenuSlot />
         <p className="eyebrow">新実験フロー / 未公開</p>
         <h1>学習者フローはまだ利用できません</h1>
         <p>

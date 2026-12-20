@@ -1,4 +1,6 @@
-import { useCommandGuard } from "./learner-commands";
+import { LearnerCommandMenuSlot } from "./LearnerCommands";
+import { CommandContext, useCommandGuard, usePracticeSkipCommand } from "./learner-commands";
+import { capturePracticeSkipScope, isPracticeSkipScopeCurrent, practiceSkipStorageProblem, type PracticeSkipScope } from "./practice-skip";
 import {Survey,ResearchSurvey} from "./Survey";
 import TutorialPage from "./TutorialPage";
 import CompletedSessionMaps from "./CompletedSessionMaps";
@@ -6,8 +8,8 @@ import type { IntegrationNodeColorMode } from "./integration-display-settings";
 import { hasCompletedPracticeProgress } from "./practice-completion";
 import { getPracticeOwnerDigest } from "./practice-progress";
 import {LearnerDeliveryStatus,ResearchDeliveryStatus} from "./DeliveryStatus";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { apiFetch, uiText } from "./auth-client";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { apiFetch, subscribeObservationContext, uiText } from "./auth-client";
 import { isTransientAccessStatus } from "./experiment-access-status";
 import { useObservedLearningScreen, type ObservedLearningEvent } from "./learning-events";
 import { LearnerAssessment, ResearchAssessment } from "./Assessment";
@@ -46,6 +48,7 @@ type SessionFlow = {
     integrationNodeColorMode?: IntegrationNodeColorMode | null;
   };
   serverNow: string;
+  practiceSkipAllowed?: boolean;
   kitBuildSkipped?: boolean;
   currentMapSubmitted: boolean;
   currentIntegrationMapExists: boolean;
@@ -151,6 +154,24 @@ function SessionDashboard({
   const [error, setError] = useState<string | null>(null);
   const [practicing, setPracticing] = useState(false);
   const [practiceCompleted, setPracticeCompleted] = useState(() => hasCompletedPracticeProgress(sessionId));
+  const [practiceWaiver, setPracticeWaiver] = useState<PracticeSkipScope | null>(null);
+  const commandContext = useContext(CommandContext);
+  const skipInFlight = useRef(false);
+  const startInFlight = useRef(false);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const practiceSkipped = !!practiceWaiver && isPracticeSkipScopeCurrent(practiceWaiver, sessionId) &&
+    flow?.session.status === "NOT_STARTED" && flow.practiceSkipAllowed === true && !practiceCompleted;
+  useEffect(() => subscribeObservationContext(() => setPracticeWaiver(null)), []);
+  useEffect(() => {
+    if (!practiceWaiver) return;
+    const offline = () => {
+      setPracticeWaiver(null);
+      setError("接続状態を確認できないため、練習の省略を取り消しました。");
+    };
+    window.addEventListener("offline", offline);
+    return () => window.removeEventListener("offline", offline);
+  }, [practiceWaiver]);
+  useEffect(() => { if (practiceSkipped) startButton.current?.focus(); }, [practiceSkipped]);
   const [practiceBlocked, setPracticeBlocked] = useState(false);
   const [practiceConnectionUncertain, setPracticeConnectionUncertain] = useState(false);
   const [practiceRetry, setPracticeRetry] = useState(0);
@@ -183,7 +204,7 @@ function SessionDashboard({
   // closes practice. A network/5xx failure instead pauses local interactions
   // without discarding their in-memory content until the same client is checked.
   useEffect(() => {
-    if (!practicing) return;
+    if (!practicing && !practiceSkipped) return;
     let active = true;
     let checking = false;
     const controller = new AbortController();
@@ -194,15 +215,30 @@ function SessionDashboard({
         const response = await apiFetch(`/api/sessions/${sessionId}/flow`, { signal: controller.signal });
         if (!active) return;
         if (response.ok) {
+          const refreshed = await response.json().catch(() => null) as SessionFlow | null;
+          if (!active) return;
+          if (refreshed?.session?.id === sessionId) {
+            setFlow(previous => previous && previous.practiceSkipAllowed !== refreshed.practiceSkipAllowed ? {...previous, practiceSkipAllowed: refreshed.practiceSkipAllowed} : previous);
+          }
+          if (practiceSkipped && (refreshed?.session?.id !== sessionId ||
+              refreshed.session.status !== "NOT_STARTED" || refreshed.practiceSkipAllowed !== true)) {
+            setPracticeWaiver(null);
+            setError("練習の省略許可を再確認できません。");
+          }
           setPracticeConnectionUncertain(false);
         } else if (isTransientAccessStatus(response.status)) {
+          if (practiceSkipped) {setPracticeWaiver(null);setError("接続状態を確認できないため、練習の省略を取り消しました。");}
           setPracticeConnectionUncertain(true);
         } else {
+          setPracticeWaiver(null);
           setPracticing(false);
           setPracticeBlocked(true);
         }
       } catch {
-        if (active) setPracticeConnectionUncertain(true);
+        if (active) {
+          if (practiceSkipped) {setPracticeWaiver(null);setError("接続状態を確認できないため、練習の省略を取り消しました。");}
+          setPracticeConnectionUncertain(true);
+        }
       } finally { checking = false; }
     };
     void check();
@@ -218,7 +254,7 @@ function SessionDashboard({
       window.removeEventListener("focus", check);
       window.removeEventListener("online", check);
     };
-  }, [practicing, sessionId, practiceRetry]);
+  }, [practicing, practiceSkipped, sessionId, practiceRetry]);
 
   useEffect(() => {
     let active = true;
@@ -361,23 +397,37 @@ function SessionDashboard({
   }
 
   async function startSession() {
-    if (isLearner && flow?.session.protocolKey === "SBKB_INTEGRATION_V1" && !practiceCompleted) {
+    if (startInFlight.current || busy) return;
+    if (isLearner && flow?.session.protocolKey === "SBKB_INTEGRATION_V1" && !practiceCompleted && !practiceSkipped) {
       setError("操作練習をすべて完了し、「練習を終了」を押してから開始してください。");
       return;
     }
+    startInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
-      const started = await requestJson<{ logSaved?: boolean }>(`/api/sessions/${sessionId}/start`, "POST", {});
+      if (practiceSkipped) {
+        const permitted = await refreshPracticePermission(practiceWaiver);
+        const storageProblem = practiceSkipStorageProblem(sessionId);
+        if (!permitted || storageProblem || !isPracticeSkipScopeCurrent(practiceWaiver, sessionId)) {
+          setPracticeWaiver(null);
+          setError(storageProblem ?? "練習の省略許可を確認できません。");
+          return;
+        }
+      }
+      const started = await requestJson<{ logSaved?: boolean }>(`/api/sessions/${sessionId}/start`, "POST", practiceSkipped ? {practiceSkipped: true} : {});
+      setPracticeWaiver(null);
       if (started.logSaved === false) noteActivityLogFailure();
       await reload();
     } catch (startError) {
+      if (practiceSkipped) setPracticeWaiver(null);
       setError(
         startError instanceof Error
           ? startError.message
           : "セッションを開始できませんでした。",
       );
     } finally {
+      startInFlight.current = false;
       setBusy(false);
     }
   }
@@ -479,7 +529,58 @@ function SessionDashboard({
     }
   }
 
-  useCommandGuard(() => {
+  function practiceGuard(): string | null {
+    if (!isLearner || flow?.session.protocolKey !== "SBKB_INTEGRATION_V1" ||
+        flow.session.status !== "NOT_STARTED" || flow.practiceSkipAllowed !== true ||
+        practiceCompleted || practiceSkipped || practiceBlocked || practiceConnectionUncertain ||
+        loading || busy || !capturePracticeSkipScope(sessionId))
+      return "この状態では操作練習を省略できません。";
+    return null;
+  }
+
+  async function refreshPracticePermission(scope: PracticeSkipScope | null): Promise<boolean> {
+    if (!isPracticeSkipScopeCurrent(scope, sessionId)) return false;
+    try {
+      const latest = await requestJson<SessionFlow>(`/api/sessions/${sessionId}/flow`);
+      if (!isPracticeSkipScopeCurrent(scope, sessionId) || latest?.session?.id !== sessionId) return false;
+      setFlow(latest);
+      return latest.session.protocolKey === "SBKB_INTEGRATION_V1" &&
+        latest.session.status === "NOT_STARTED" && latest.practiceSkipAllowed === true;
+    } catch { return false; }
+  }
+
+  function currentPracticeGuard() {
+    for (const guard of commandContext?.guards ?? []) {
+      const message = guard("skip-practice");
+      if (message) return message;
+    }
+    return practiceGuard();
+  }
+
+  usePracticeSkipCommand(async () => {
+    if (skipInFlight.current) return "処理中です。";
+    const blocked = currentPracticeGuard();
+    if (blocked) return blocked;
+    const scope = capturePracticeSkipScope(sessionId);
+    const storageProblem = practiceSkipStorageProblem(sessionId);
+    if (!scope || storageProblem) return storageProblem ?? "利用状態を確認できません。";
+    skipInFlight.current = true;
+    try {
+      if (!await refreshPracticePermission(scope) || !isPracticeSkipScopeCurrent(scope, sessionId)) {
+        return "練習の省略許可を確認できません。練習内容を保持しています。";
+      }
+      const changed = currentPracticeGuard() ?? practiceSkipStorageProblem(sessionId);
+      if (changed) return changed;
+      setPracticeWaiver(scope);
+      setPracticing(false);
+      setPracticeConnectionUncertain(false);
+      setError(null);
+      return null;
+    } finally { skipInFlight.current = false; }
+  });
+
+  useCommandGuard((command) => {
+    if (command === "skip-practice") return practiceGuard();
     if (integrationAutoSubmissionPending)
       return "統合マップの自動提出結果を確認してから操作してください。";
     if (busy) return "処理中です。完了してからもう一度お試しください。";
@@ -490,7 +591,7 @@ function SessionDashboard({
   });
 
   if (practiceBlocked) {
-    return <main className="page session-page"><section className="session-card" role="alert"><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;
+    return <main className="page session-page"><section className="session-card" role="alert"><LearnerCommandMenuSlot /><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;
   }
   if (practicing) {
     return (
@@ -508,6 +609,7 @@ function SessionDashboard({
         {practiceConnectionUncertain && (
           <div className="session-practice-recheck">
             <section className="session-card" role="status">
+              <LearnerCommandMenuSlot />
               <h1>接続を再確認しています</h1>
               <p>通信状態が確認できないため、練習操作を一時停止しています。練習内容はこの画面内に保持しています。権限が確認できると再開します。</p>
               <button type="button" onClick={() => setPracticeRetry(value => value + 1)}>接続状態を再確認</button>
@@ -520,7 +622,7 @@ function SessionDashboard({
   if (loading) {
     return (
       <main className={`page session-page${isLearner ? " is-learner" : ""}`}>
-        <p role="status">セッションを読み込んでいます…</p>
+        <div className="learner-command-status"><p role="status">セッションを読み込んでいます…</p><LearnerCommandMenuSlot /></div>
       </main>
     );
   }
@@ -528,6 +630,7 @@ function SessionDashboard({
     return (
       <main className={`page session-page${isLearner ? " is-learner" : ""}`}>
         <section className="session-card" role="alert">
+          <LearnerCommandMenuSlot />
           <h1>セッションを開けません</h1>
           <p>{error ?? "セッションが見つかりません。"}</p>
           <button type="button" disabled={busy} onClick={() => {
@@ -577,7 +680,7 @@ function SessionDashboard({
 
   return (
     <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
-      {isLearner && <header className="learner-screen-header"><strong>SB・KB統合システム</strong><span>学習者</span></header>}
+      {isLearner && <header className="learner-screen-header"><strong>SB・KB統合システム</strong><span>学習者</span><LearnerCommandMenuSlot /></header>}
       <section
         className="session-card"
         aria-labelledby={conciseLearnerFlow ? undefined : "session-title"}
@@ -601,10 +704,11 @@ function SessionDashboard({
                 <div>
                   <h3 id="session-practice-heading">操作の練習</h3>
                   <p>
-                    Scratch-Build、Kit-Build、統合マップの練習をすべて完了するとセッションを開始できます。
+                    {practiceSkipped ? "練習を開くと省略を取り消し、保存済みの練習を再開できます。" : "Scratch-Build、Kit-Build、統合マップの練習をすべて完了するとセッションを開始できます。"}
                   </p>
                 </div>
                 <button type="button" className="session-secondary-button" onClick={() => {
+                  setPracticeWaiver(null);
                   setPracticeConnectionUncertain(true);
                   setPracticing(true);
                 }}>
@@ -619,12 +723,13 @@ function SessionDashboard({
               </p>
             ) : null}
             {isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1" && (
-              <p role="status">{practiceCompleted
+              <p role="status">{practiceSkipped ? "操作練習をスキップしました。セッションを開始できます。" : practiceCompleted
                 ? "すべての操作練習が完了しました。セッションを開始できます。"
                 : "セッション開始には、すべての操作練習の完了が必要です。"}</p>
             )}
             <button className="session-primary-button" type="button"
-              disabled={busy || (isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1" && !practiceCompleted)}
+              disabled={busy || (isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1" && !practiceCompleted && !practiceSkipped)}
+              ref={startButton}
               onClick={() => void startSession()}>
               {busy ? "開始中…" : "セッションを開始"}
             </button>

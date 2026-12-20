@@ -1,3 +1,5 @@
+import { LearnerCommandMenuSlot } from "./LearnerCommands";
+import { useCommandGuard } from "./learner-commands";
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
@@ -151,6 +153,7 @@ export default function TutorialPage({
   const nextStep = practiceSteps[currentIndex + 1];
   const currentCompleted = completedSteps.includes(mode);
   const allCompleted = practiceSteps.every((step) => completedSteps.includes(step.mode));
+  useCommandGuard(command => command === "skip-practice" && (storageNotice || allCompleted) ? "練習の保存・完了状態を確認してください。" : null);
   const canOpen = (index: number) =>
     practiceSteps.slice(0, index).every((step) => completedSteps.includes(step.mode));
 
@@ -204,6 +207,7 @@ export default function TutorialPage({
               <button type="button" onClick={() => navigationHeading.current?.focus()}>
                 操作練習に戻る
               </button>
+              {mode === step.mode && <LearnerCommandMenuSlot />}
             </header>
             {storageNotice && <p className="tutorial-storage-notice" role="alert">{storageNotice}</p>}
             {step.mode === "INTEGRATION" ? (
@@ -343,7 +347,10 @@ function SbPracticeCanvas({
     if (allTasksComplete && (status === "ready" || status === "disabled")) onComplete("PRIOR");
   }, [allTasksComplete, onComplete, status]);
 
-  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
+  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void; hasUnsavedInteraction?: () => boolean }>(null);
+  useCommandGuard(command => command === "skip-practice" && active &&
+    (status !== "ready" || drawer.kind !== "closed" || !!reconnectionDraft || !!linkCreation ||
+     canvasTools.current?.hasUnsavedInteraction?.()) ? "保存中・編集中の練習内容を確認してください。" : null);
   const activeConcept = drawer.kind === "edit-concept"
     ? concepts.find((concept) => concept.id === drawer.conceptId)
     : undefined;
@@ -818,7 +825,11 @@ function KitPracticeCanvas({
   const selectedLink = !storageBlocked && !reconnectionDraft
     ? links.find((link) => link.id === selectedLinkId)
     : undefined;
-  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void }>(null);
+  const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void; hasUnsavedInteraction?: () => boolean }>(null);
+  useCommandGuard(command => command === "skip-practice" && active &&
+    (status !== "ready" || checking || !!reconnectionDraft || kitDrafts.length > 0 ||
+     !!selectedConcept || !!selectedLink || canvasTools.current?.hasUnsavedInteraction?.()) ?
+    "判定中・編集中の練習内容を確認してください。" : null);
   const allPartsPlaced = placedConcepts.length === 3 && placedLinks.length === 2;
   const mapSignature = kitPracticeMapSignature(progress);
   const structure = kitPracticeStructure(progress);
