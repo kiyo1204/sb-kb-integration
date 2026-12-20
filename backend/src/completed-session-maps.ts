@@ -50,7 +50,14 @@ export function registerCompletedSessionMapRoutes(app: Express, pool: Pool) {
                'id', c.id, 'mapId', m.id, 'label', c.label, 'positionX', c.position_x,
                'positionY', c.position_y, 'mergedIntoConceptId', NULL
              ) || CASE WHEN EXISTS (SELECT 1 FROM color_scope)
-               THEN jsonb_build_object('hasKbKitOrigin', origin.id IS NOT NULL)
+               THEN jsonb_build_object(
+                 'hasKbKitOrigin', origin.id IS NOT NULL,
+                 'isMergeResult', EXISTS (
+                   SELECT 1 FROM concepts AS merged_source
+                   WHERE merged_source.map_id = m.id
+                     AND merged_source.merged_into_concept_id = c.id
+                 )
+               )
                ELSE '{}'::jsonb END ORDER BY c.id), '[]'::json) FROM concepts c
                LEFT JOIN kb_origin origin ON origin.id = c.id
                WHERE c.map_id = m.id AND c.merged_into_concept_id IS NULL) AS concepts,

@@ -2235,6 +2235,12 @@ span.kit-practice-feedback.is-mismatch::before {
   border-color: #ea580c;
 }
 
+.map-editor-page.is-learner .concept-node.is-merged-origin:not(.is-editing),
+.map-study-preview .concept-node.is-merged-origin {
+  background: #ede9fe;
+  border-color: #8b5cf6;
+}
+
 .map-editor-page.is-learner .concept-canvas:not(.is-read-only) .concept-node.is-editing {
   border-color: var(--map-selected);
   background: var(--map-selected-background);
