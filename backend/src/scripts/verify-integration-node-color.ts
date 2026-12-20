@@ -63,21 +63,23 @@ async function claim() {
 type Fixture = {
   caseId: string; kitMode: string; colorMode: string | null; kbSkipped: boolean;
   code: string; headers: Record<string, string>;
-  path: string; colored: string[]; plain: string[]; submitted: boolean;
+  path: string; colored: string[]; plain: string[]; submitted: boolean; mergedResults: string[];
 };
-async function verifyBrowser(fixtures: Fixture[]) {
+async function verifyBrowser(fixtures: Fixture[], mode: "preservation" | "merge-interaction" = "preservation") {
+  const destination = mode === "merge-interaction" ? resolve(output, "merge-interaction") : output;
+  if (mode === "merge-interaction") await mkdir(destination);
   const web = resolve("../frontend");
   const browser = spawn(process.execPath, [
     "--import", pathToFileURL(resolve(web, "node_modules/tsx/dist/loader.mjs")).href,
     "scripts/verify-integration-node-color-browser.ts",
   ], {
-    cwd: web, env: { ...process.env, API_BASE_URL: base, NODE_COLOR_OUTPUT: output },
+    cwd: web, env: { ...process.env, API_BASE_URL: base, NODE_COLOR_OUTPUT: destination, NODE_COLOR_BROWSER_MODE: mode },
     stdio: ["pipe", "inherit", "inherit"], windowsHide: true,
   });
   browser.stdin.end(JSON.stringify(fixtures));
   assert.deepEqual(await once(browser, "exit"), [0, null]);
 }
-type Concept = { id: string; label: string; hasKbKitOrigin?: boolean };
+type Concept = { id: string; label: string; hasKbKitOrigin?: boolean; isMergeResult?: boolean };
 type Graph = { concepts: Concept[]; links: unknown[] };
 const fixtures: Fixture[] = [];
 const submissions: Array<{
@@ -88,8 +90,8 @@ const verification: unknown[] = [];
 const displayPreservation: unknown[] = [];
 // This DB has already passed verifyMockTestUrl above. Compare ordered artificial
 // records without logging map data, codes, tokens or event payloads.
-async function displaySnapshot() {
-  const mapIds = submissions.map(submission => submission.path.slice("/maps/".length));
+async function displaySnapshot(selected = submissions) {
+  const mapIds = selected.map(submission => submission.path.slice("/maps/".length));
   assert.ok(mapIds.length > 0 && mapIds.every(id => /^[a-f0-9-]{36}$/i.test(id)));
   const concepts = (await pool.query(
     "SELECT to_jsonb(c) AS item FROM concepts c WHERE map_id = ANY($1::uuid[]) ORDER BY map_id, id", [mapIds],
@@ -151,6 +153,46 @@ async function verifyBrowserPreservation(phase: "editing" | "submitted") {
     priorEventsPreserved: prior.size, newEventsMatchedToExistingBrowserActions: eventCounts });
   console.log(phase, "saved graph and prior research events unchanged", before.graph.maps, "maps",
     before.graph.unspecifiedPositions, "unspecified link positions; observed navigation/cancel events", eventCounts);
+}
+
+// The display-only regression must retain its strict graph/history preservation.
+// The deliberate merge/release has its own real browser phase and output.
+async function verifyMergeInteraction() {
+  const fixture = fixtures.find(item => item.caseId === "N-A");
+  assert.ok(fixture && fixture.colorMode === "by_origin" && !fixture.submitted);
+  const submission = submissions.find(item => item.path === fixture.path);
+  assert.ok(submission);
+  ({ code, headers } = submission);
+  type VisibleConcept = Concept & { positionX: number; positionY: number; isSeed?: boolean };
+  const visibleGraph = (graph: { concepts: VisibleConcept[]; links: Array<{ id: string }> }) => ({
+    concepts: graph.concepts.map(({ id, label, positionX, positionY, hasKbKitOrigin, isMergeResult, isSeed }) =>
+      ({ id, label, positionX, positionY, hasKbKitOrigin, isMergeResult, isSeed })).sort((a, b) => a.id.localeCompare(b.id)),
+    links: [...graph.links].sort((a, b) => a.id.localeCompare(b.id)),
+  });
+  const beforeGraph = visibleGraph(await call(submission.path));
+  const untouched = submissions.filter(item => item.path !== fixture.path);
+  const beforeOther = await displaySnapshot(untouched);
+  const before = await displaySnapshot([submission]);
+  await verifyBrowser([fixture], "merge-interaction");
+  assert.deepEqual(visibleGraph(await call(submission.path)), beforeGraph, "Merge release restores visible graph");
+  assert.deepEqual(await displaySnapshot(untouched), beforeOther, "Other synthetic maps were unchanged");
+  const after = await displaySnapshot([submission]);
+  const prior = new Map(before.events.map(event => [event.item.event_id, event]));
+  const subsequent = new Map(after.events.map(event => [event.item.event_id, event]));
+  for (const [id, event] of prior) assert.deepEqual(subsequent.get(id), event, "Existing event changed during intentional interaction");
+  const counts: Record<string, number> = {};
+  for (const { item } of after.events.filter(event => !prior.has(event.item.event_id))) {
+    const key = item.event_type + ":" + item.outcome;
+    assert.ok(["SCREEN_ENTER:SUCCESS", "SCREEN_LEAVE:SUCCESS", "MERGE_CONCEPT:CANCELLED",
+      "MERGE_CONCEPT:SUCCESS", "DELETE_CONCEPT:SUCCESS"].includes(key), "Unexpected interaction event: " + key);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  assert.equal(counts["MERGE_CONCEPT:CANCELLED"], 1);
+  assert.equal(counts["MERGE_CONCEPT:SUCCESS"], 1);
+  assert.equal(counts["DELETE_CONCEPT:SUCCESS"], 1);
+  await writeFile(resolve(output, "merge-interaction", "preservation.json"), JSON.stringify({
+    visibleGraphRestored: true, otherMapsUnchanged: true, priorEventsPreserved: prior.size, newEvents: counts,
+  }, null, 2), { flag: "wx" });
 }
 
 const parity = new Map<string, unknown>();
@@ -277,10 +319,11 @@ try {
     const sbCopy = before.concepts.find((concept) => concept.label === "同名概念");
     const otherSb = before.concepts.find((concept) => concept.label === "接続先");
     assert.ok(sbCopy && otherSb);
-    async function assertOrigin(id: string, expected: boolean) {
+    async function assertOrigin(id: string, expected: boolean, merged = false) {
       const concept = (await read()).concepts.find((node) => node.id === id);
       assert.ok(concept, "Expected visible concept " + id);
       assert.equal(concept.hasKbKitOrigin, colorMode === "by_origin" ? expected : undefined);
+      assert.equal(concept.isMergeResult, merged, "active merge result");
     }
     async function importPart(index: number, positionX: number, positionY: number) {
       return (await call(path + "/kit-concepts/" + kit[index]!.id + "/import", "POST", { positionX, positionY }, 201)).id as string;
@@ -334,24 +377,52 @@ try {
       return (await call(path + "/concepts/merge", "POST", { conceptIds, label }, 201)).concept.id as string;
     }
     const merged = await merge([sbCopy.id, imported], "SBとKBの統合");
-    await assertOrigin(merged, true);
+    await assertOrigin(merged, true, true);
     const remerged = await merge([merged, fresh], "KB由来の再マージ");
-    await assertOrigin(remerged, true);
+    await assertOrigin(remerged, true, true);
     for (const [action, id] of [["UNDO", merged], ["REDO", remerged]] as const) {
       const state = await call(path + "/undo-redo");
       await call(path + "/undo-redo", "POST", { action, expectedSequenceNumber: state.sequenceNumber, idempotencyKey: randomUUID() });
-      await assertOrigin(id, true);
+      await assertOrigin(id, true, true);
     }
     const x = await add(map, "自作1", 650, 280);
     const y = await add(map, "自作2", 790, 280);
     const nonKb = await merge([x, y], "自作同士のマージ");
-    await assertOrigin(nonKb, false);
+    await assertOrigin(nonKb, false, true);
     const secondKb = await importPart(0, 450, 540);
     const kbFirst = await merge([secondKb, nonKb], "KBを先に選択");
-    await assertOrigin(kbFirst, true);
+    await assertOrigin(kbFirst, true, true);
     await call("/concepts/" + kbFirst, "DELETE", {});
     await assertOrigin(secondKb, true);
-    await assertOrigin(nonKb, false);
+    await assertOrigin(nonKb, false, true);
+    // KB + KB, followed by release.
+    const kbPair = await merge([unmerged, secondKb], "KB同士のマージ");
+    await assertOrigin(kbPair, true, true);
+    await call("/concepts/" + kbPair, "DELETE", {});
+    await assertOrigin(unmerged, true);
+    await assertOrigin(secondKb, true);
+    // Nested merge result + merge result; release only the outer layer.
+    const pairOfMerged = await merge([remerged, nonKb], "マージ済み同士");
+    await assertOrigin(pairOfMerged, true, true);
+    await call("/concepts/" + pairOfMerged, "DELETE", {});
+    await assertOrigin(remerged, true, true);
+    await assertOrigin(nonKb, false, true);
+    const beforeRelease = await read();
+    await call("/concepts/" + remerged, "DELETE", {});
+    await assertOrigin(merged, true, true);
+    await assertOrigin(fresh, false);
+    await call("/concepts/" + merged, "DELETE", {});
+    await assertOrigin(sbCopy.id, false);
+    await assertOrigin(imported, true);
+    assert.ok(!(await read()).concepts.some(node => node.id === remerged || node.id === merged));
+    const restoredInner = await merge([sbCopy.id, imported], "SBとKBの統合");
+    await assertOrigin(restoredInner, true, true);
+    const restoredOuter = await merge([restoredInner, fresh], "KB由来の再マージ");
+    await assertOrigin(restoredOuter, true, true);
+    assert.deepEqual((await read()).links.length, beforeRelease.links.length);
+    await call("/concepts/" + restoredOuter + "/label", "PATCH", { label: "名称変更後のマージ" });
+    await assertOrigin(restoredOuter, true, true);
+    console.log(caseId, "current merge flag: six combinations, nested release, rename, undo/redo PASS");
     // Database response order may differ between runs. Place the same labeled concepts
     // in the same comparison positions before checking the exported graph and edges.
     const plain = [
@@ -360,24 +431,36 @@ try {
         .map(({ id }) => id),
       nonKb,
     ];
-    const colored = [remerged, unmerged, secondKb];
+    const colored = [restoredOuter, unmerged, secondKb];
     for (const [index, id] of [...plain, ...colored].entries()) {
       await call("/concepts/" + id + "/position", "PATCH", {
         positionX: 95 + (index % 3) * 220,
         positionY: index < 3 ? 95 : 290,
       });
     }
+    // Edit the existing relation after repeated merge/release. Its ID and endpoints stay intact.
+    type VisibleLink = { id: string; label: string; sourceConceptId: string; targetConceptId: string; labelPositionX?: number; labelPositionY?: number };
+    const beforeEdit = ((await read()).links as VisibleLink[]).find(link => link.id === linked.id);
+    assert.ok(beforeEdit);
+    assert.equal(beforeEdit.sourceConceptId, restoredOuter);
+    await call("/links/" + linked.id + "/label", "PATCH", { label: "関係語の編集後" });
+    const afterEdit = ((await read()).links as VisibleLink[]).find(link => link.id === linked.id);
+    assert.ok(afterEdit);
+    assert.deepEqual(afterEdit, { ...beforeEdit, label: "関係語の編集後" });
+    await assertOrigin(restoredOuter, true, true);
+    await assertOrigin(unmerged, true);
     const current = await read();
     await claim();
     assert.deepEqual(await read(), current);
     const denied = await call(path, "GET", undefined, 409, true);
     assert.equal(denied.error, "experiment_storage_only");
     fixtures.push({ caseId, kitMode, colorMode, kbSkipped, code, headers: { ...headers }, path,
-      plain, colored, submitted: false });
+      plain, colored, mergedResults: [restoredOuter, nonKb], submitted: false });
     submissions.push({ runId: run.id, kind, sessionId: participant.sessionId, kbMap, path, session,
       stage: stage("INTEGRATION_MAP"), code, headers: { ...headers } });
     console.log(caseId, "fixed-Kit ancestry, both parent orders, Undo/Redo, release, re-auth, and researcher isolation PASS");
   }
+  await verifyMergeInteraction();
   await verifyBrowserPreservation("editing");
   for (const [i, submission] of submissions.entries()) {
     ({ code, headers } = submission);
@@ -385,24 +468,66 @@ try {
     await call(submission.path + "/submit", "POST", {});
     await call(submission.path, "GET", undefined, 404);
     await call(submission.stage + "/complete", "POST", {});
+    const eventCount = async () => Number((await pool.query(
+      "SELECT count(*) FROM research_events WHERE session_id=$1", [submission.sessionId],
+    )).rows[0].count);
+    const beforeReadEvents = await eventCount();
+    const storedGraph = async () => {
+      const nodes = await pool.query("SELECT * FROM concepts WHERE map_id=$1 ORDER BY id", [before.id]);
+      const links = await pool.query("SELECT * FROM links WHERE map_id=$1 ORDER BY id", [before.id]);
+      const ancestry = await pool.query(
+        `SELECT p.* FROM concept_provenance p JOIN concepts c ON c.id=p.target_concept_id
+          WHERE c.map_id=$1 ORDER BY p.source_concept_id,p.target_concept_id,p.relation_type`, [before.id],
+      );
+      return { nodes: nodes.rows, links: links.rows, ancestry: ancestry.rows };
+    };
+    const beforeReadGraph = await storedGraph();
     const after = await call(submission.session + "/completed-maps/INTEGRATION");
+    assert.deepEqual(await call(submission.session + "/completed-maps/INTEGRATION"), after);
+    const priorSnapshot = await call(submission.session + "/completed-maps/PRIOR");
+    for (const concept of priorSnapshot.concepts as Concept[])
+      assert.ok(!Object.hasOwn(concept, "isMergeResult") && !Object.hasOwn(concept, "hasKbKitOrigin"));
+    if (fixtures[i]!.kbSkipped) await call(submission.session + "/completed-maps/KB", "GET", undefined, 404);
+    else {
+      const kbSnapshot = await call(submission.session + "/completed-maps/KB");
+      for (const concept of kbSnapshot.concepts as Concept[])
+        assert.ok(!Object.hasOwn(concept, "isMergeResult") && !Object.hasOwn(concept, "hasKbKitOrigin"));
+    }
+    if (i > 0) await call(submissions[i-1]!.session + "/completed-maps/INTEGRATION", "GET", undefined, 404);
+    const researcherDenied = await call(submission.session + "/completed-maps/INTEGRATION", "GET", undefined, 409, true);
+    assert.equal(researcherDenied.error, "experiment_storage_only");
+    assert.equal(await eventCount(), beforeReadEvents, "Completed view adds no research event");
+    assert.deepEqual(await storedGraph(), beforeReadGraph, "Completed reads preserve persisted graph and provenance");
+    for (const concept of after.concepts as Concept[]) {
+      assert.ok(!Object.hasOwn(concept, "provenance") && !Object.hasOwn(concept, "mergedSourceIds"));
+    }
     assert.equal(after.mapId, before.id);
     type VisibleConcept = Concept & { positionX: number; positionY: number };
     const concepts = (items: VisibleConcept[]) => items.map(
       ({ id, label, positionX, positionY, hasKbKitOrigin }) => ({ id, label, positionX, positionY, hasKbKitOrigin }),
     ).sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(concepts(after.concepts), concepts(before.concepts));
-    const links = (items: { id: string; label: string; sourceConceptId: string; targetConceptId: string }[]) =>
-      items.map(({ id, label, sourceConceptId, targetConceptId }) => ({ id, label, sourceConceptId, targetConceptId }))
+    for (const item of after.concepts as Concept[]) {
+      const beforeItem = before.concepts.find((c: Concept) => c.id === item.id)!;
+      assert.equal(item.isMergeResult, item.hasKbKitOrigin !== undefined ? beforeItem.isMergeResult : undefined);
+    }
+    const links = (items: { id: string; label: string; sourceConceptId: string; targetConceptId: string; labelPositionX?: number | null; labelPositionY?: number | null }[]) =>
+      items.map(({ id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY }) =>
+        ({ id, label, sourceConceptId, targetConceptId, labelPositionX: labelPositionX ?? null, labelPositionY: labelPositionY ?? null }))
         .sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(links(after.links), links(before.links));
     const fixture = fixtures[i]!;
     const modes = [fixture.kitMode === "legacy" ? null : fixture.kitMode, fixture.colorMode];
     const runPath = root + "/" + submission.runId;
+    await writeFile(resolve(output, fixture.caseId + "-completed-map-response.json"),
+      JSON.stringify({ draft: { concepts: before.concepts, links: before.links }, completed: after }, null, 2),
+      { flag: "wx" });
     const raw: SessionRawExport = await call("/research/sessions/" + submission.sessionId + "/export", "GET", undefined, 200, true);
     const runExport = await call(runPath + "/research.json", "GET", undefined, 200, true);
     const modeFields = (item: Record<string, unknown>) => [item.integrationKitDisplayMode, item.integrationNodeColorMode];
     assert.equal(raw.exportVersion, 4);
+    assert.ok(!JSON.stringify(raw).includes('"isMergeResult"'));
+    assert.ok(!JSON.stringify(runExport).includes('"isMergeResult"'));
     assert.equal(runExport.outputContract, "sbkb-integration-research-v1");
     assert.deepEqual(modeFields(raw.experiment!), modes);
     assert.deepEqual(modeFields(runExport.run), modes);
@@ -461,6 +586,22 @@ try {
       { key: "integrationKitDisplayMode", value: modes[0] ?? "legacy_unset" },
       { key: "integrationNodeColorMode", value: modes[1] ?? "legacy_unset" },
     ]);
+    const csv = await fetch(base + "/api" + runPath + "/research.csv", {
+      headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(15000),
+    });
+    assert.equal(csv.status, 200);
+    const csvText = await csv.text();
+    assert.ok(csvText.includes(submission.sessionId) && !csvText.includes("isMergeResult"));
+    const operations = await fetch(base + "/api" + runPath + "/operation-log.xlsx", {
+      headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(15000),
+    });
+    assert.equal(operations.status, 200);
+    const operationBytes = Buffer.from(await operations.arrayBuffer());
+    const operationArchive = await unzip(operationBytes);
+    assert.ok(operationArchive.has("xl/workbook.xml"));
+    for (const xml of [...archive.values(), ...operationArchive.values()]) assert.ok(!xml.includes("isMergeResult"));
+    await writeFile(resolve(output, fixture.caseId + "-research.csv"), csvText, { flag: "wx" });
+    await writeFile(resolve(output, fixture.caseId + "-operation-log.xlsx"), operationBytes, { flag: "wx" });
     await writeFile(resolve(output, fixture.caseId + "-research.xlsx"), bytes, { flag: "wx" });
     await writeFile(resolve(output, fixture.caseId + "-research.json"), JSON.stringify(runExport, null, 2), { flag: "wx" });
     verification.push({

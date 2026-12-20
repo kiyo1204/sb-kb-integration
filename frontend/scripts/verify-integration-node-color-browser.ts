@@ -30,8 +30,14 @@ const fixtures = JSON.parse(input) as {
   path: string;
   colored: string[];
   plain: string[];
+  mergedResults: string[];
   submitted: boolean;
 }[];
+const browserMode = process.env.NODE_COLOR_BROWSER_MODE ?? "preservation";
+assert.ok(browserMode === "preservation" || browserMode === "merge-interaction");
+const interactionOnly = browserMode === "merge-interaction";
+if (interactionOnly) assert.ok(fixtures.length === 1 && fixtures[0]?.caseId === "N-A" && !fixtures[0]?.submitted,
+  "The separate interaction must run against the N-A editable fixture");
 const site = await preview({
   configFile: false,
   preview: { host: "127.0.0.1", port: 0, proxy: { "/api": { target: base } } },
@@ -41,7 +47,11 @@ try {
   try {
     const evidence: unknown[] = [];
     for (const fixture of fixtures) {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 1000 },
+        ... (interactionOnly && process.env.NODE_COLOR_RECORD_VIDEO === "1"
+          ? { recordVideo: { dir: join(output, "video"), size: { width: 1440, height: 1000 } } } : {}),
+      });
       try {
         const page = await context.newPage();
         const requests = { kb: 0, sb: 0 };
@@ -83,28 +93,85 @@ try {
         const node = (id: string) => page.locator(`[data-concept-id="${id}"]`);
         const byOrigin = fixture.colorMode === "by_origin";
         async function verifyColors() {
-          const plain = node(fixture.plain[0]!);
+          const plain = node(fixture.plain.find(id => !fixture.mergedResults.includes(id))!);
           await expect(plain).toHaveCSS("background-color", "rgb(255, 255, 255)");
           const normalStyle = await plain.evaluate((element) => {
             const style = getComputedStyle(element);
             return { border: style.borderTopColor, shadow: style.boxShadow, ink: getComputedStyle(element.querySelector("h3")!).color };
           });
+          assert.equal(fixture.mergedResults.length, 2);
           for (const id of fixture.plain) {
-            await expect(node(id)).toHaveCSS("background-color", "rgb(255, 255, 255)");
-            await expect(node(id)).toHaveCSS("border-top-color", normalStyle.border);
+            const purple = byOrigin && fixture.mergedResults.includes(id);
+            await expect(node(id)).toHaveCSS("background-color", purple ? "rgb(237, 233, 254)" : "rgb(255, 255, 255)");
+            await expect(node(id)).toHaveCSS("border-top-color", purple ? "rgb(139, 92, 246)" : normalStyle.border);
+            await expect(node(id)).toHaveCSS("box-shadow", normalStyle.shadow);
+            await expect(node(id).locator("h3")).toHaveCSS("color", normalStyle.ink);
           }
           for (const id of fixture.colored) {
-            await expect(node(id)).toHaveCSS("background-color", byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
-            await expect(node(id)).toHaveCSS("border-top-color", byOrigin ? "rgb(234, 88, 12)" : normalStyle.border);
+            const purple = byOrigin && fixture.mergedResults.includes(id);
+            await expect(node(id)).toHaveCSS("background-color", purple ? "rgb(237, 233, 254)" : byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
+            await expect(node(id)).toHaveCSS("border-top-color", purple ? "rgb(139, 92, 246)" : byOrigin ? "rgb(234, 88, 12)" : normalStyle.border);
             await expect(node(id)).toHaveCSS("box-shadow", normalStyle.shadow);
             await expect(node(id).locator("h3")).toHaveCSS("color", normalStyle.ink);
             const ink = luminance(normalStyle.ink);
-            const fill = luminance(byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
+            const fill = luminance(purple ? "rgb(237, 233, 254)" : byOrigin ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)");
             const contrast = (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
             assert.ok(contrast >= 4.5, "Concept label contrast " + contrast);
           }
         }
         await verifyColors();
+        if (interactionOnly) {
+          const merge = page.getByRole("region", { name: "概念をマージ" });
+          const graphForCancellation = () => page.locator(".has-integration-sources > .concept-canvas-viewport .concept-node")
+            .evaluateAll(nodes => nodes.map(node => [node.getAttribute("data-concept-id"), (node as HTMLElement).style.left, (node as HTMLElement).style.top]));
+          await merge.getByLabel("概念A").selectOption(fixture.mergedResults[1]!);
+          await merge.getByLabel("概念B").selectOption(fixture.colored[2]!);
+          await merge.getByLabel("統合後の名前").fill("再マージ表示確認");
+          await page.screenshot({ path: join(output, "ui-candidates.png"), fullPage: true });
+          // Declining confirmation must preserve the current graph and every color.
+          const beforeCancel = await graphForCancellation();
+          const graphWrites: Array<{ method: string; path: string }> = [];
+          page.on("request", request => {
+            const path = new URL(request.url()).pathname;
+            if (request.method() !== "GET" && /^\/api\/(maps|concepts|links)\//.test(path) &&
+                !path.includes("/operation-cancellations/")) graphWrites.push({ method: request.method(), path });
+          });
+          const cancelled = page.waitForResponse(response => new URL(response.url()).pathname ===
+            "/api" + fixture.path + "/operation-cancellations/MERGE_CONCEPT");
+          const cancel = page.waitForEvent("dialog");
+          const cancelClick = merge.getByRole("button", { name: "マージ", exact: true }).click();
+          await (await cancel).dismiss();
+          await cancelClick;
+          assert.ok((await cancelled).ok(), "Merge cancellation was recorded");
+          assert.deepEqual(graphWrites, [], "Cancellation must not change the graph");
+          assert.deepEqual(await graphForCancellation(), beforeCancel);
+          await verifyColors();
+          page.once("dialog", dialog => dialog.accept());
+          await merge.getByRole("button", { name: "マージ", exact: true }).click();
+          const mergedUi=page.locator(".concept-node").filter({has: page.getByRole("heading", {name:"再マージ表示確認",exact:true})});
+          await expect(mergedUi).toHaveCSS("background-color", "rgb(237, 233, 254)");
+          const resultId = await mergedUi.getAttribute("data-concept-id");
+          assert.ok(resultId);
+          assert.deepEqual(graphWrites, [{ method: "POST", path: "/api" + fixture.path + "/concepts/merge" }]);
+          await expect(merge.getByRole("status")).toContainText("概念をマージしました");
+          await page.screenshot({ path: join(output, "ui-remerged.png"), fullPage: true });
+          await mergedUi.focus();
+          await page.keyboard.press("Enter");
+          await expect(mergedUi).toHaveCSS("background-color", "rgb(239, 246, 255)");
+          page.once("dialog", dialog => dialog.accept());
+          await page.locator(".map-editor-drawer").getByRole("button", {name:"削除",exact:true}).click();
+          await expect(mergedUi).toHaveCount(0);
+          await verifyColors();
+          assert.deepEqual(graphWrites, [
+            { method: "POST", path: "/api" + fixture.path + "/concepts/merge" },
+            { method: "DELETE", path: "/api/concepts/" + resultId },
+          ]);
+          assert.deepEqual((await graphForCancellation()).sort(), beforeCancel.sort(),
+            "Release restores each visible concept and its position");
+          await page.screenshot({ path: join(output, "ui-released.png"), fullPage: true });
+          evidence.push({ caseId: fixture.caseId, phase: "merge-interaction", ...requests, observedRequests, graphWrites });
+          continue;
+        }
         const resizeHandle = page.getByRole("separator", { name: "統合マップの資料幅を調整" });
         if (fixture.submitted) {
           await expect(resizeHandle).toHaveCount(0);
@@ -142,6 +209,7 @@ try {
           await page.keyboard.press("Enter");
           await expect(selected).toHaveCSS("background-color", "rgb(239, 246, 255)");
           await expect(selected).toHaveCSS("border-top-color", "rgb(29, 78, 216)");
+          await expect(selected).not.toHaveCSS("box-shadow", "none");
           await page.getByRole("button", { name: "編集欄を閉じる" }).click();
           await expect(selected).not.toHaveClass(/is-editing/);
           await verifyColors();
@@ -156,6 +224,7 @@ try {
           await verifyColors();
           await page.reload();
           await verifyColors();
+
 
           await resizeHandle.press("End");
           const id = fixture.colored[1]!;
@@ -217,6 +286,7 @@ try {
             } else {
               const reference = materials.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
               await expect(reference.locator(".is-read-only .concept-node")).toHaveCount(3);
+              await expect(reference.locator(".is-merged-origin, .is-kb-kit-origin")).toHaveCount(0);
               const zoom = reference.locator(".map-study-controls");
               await expect(zoom).toBeVisible();
               await zoom.getByRole("button", { name: "全体表示", exact: true }).click();
@@ -246,7 +316,9 @@ try {
     }
     await writeFile(join(output, (fixtures[0]?.submitted ? "submitted" : "draft") + "-browser.json"),
       JSON.stringify(evidence, null, 2), { flag: "wx" });
-    console.log("Computed color, border, shadow, label, focus, selection, refresh and reference requests: " + fixtures.length + " views PASS");
+    console.log(interactionOnly
+      ? "Merge interaction: one N-A cancellation, merge, release and restoration PASS"
+      : "Computed color, border, shadow, label, focus, selection, refresh and reference requests: " + fixtures.length + " views PASS");
   } finally {
     await browser.close();
   }

@@ -1,5 +1,5 @@
 import { LearnerCommandMenuSlot } from "./LearnerCommands";
-import { usesKbOriginColor } from "./integration-node-color";
+import { usesKbOriginColor, usesMergedConceptColor } from "./integration-node-color";
 import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
 import { clampMaterialsSize, materialsMaxSize, materialsWidthPercent } from "./integration-materials-size";
 import { useCommandGuard, useMapCommands } from "./learner-commands";
@@ -403,6 +403,7 @@ export type HistoricalMapSnapshot = {
     positionY: number;
     mergedIntoConceptId: string | null;
     hasKbKitOrigin?: boolean;
+    isMergeResult?: boolean;
   }>;
   links: Array<{
     labelPositionX?:number;
@@ -8338,7 +8339,7 @@ export function ConceptCanvas({
 
             return (
               <article
-                className={`concept-node${usesKbOriginColor(mapType, integrationNodeColorMode, concept.hasKbKitOrigin) ? " is-kb-kit-origin" : ""}${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${showMapContents && contentHighlight?.kind === "concept" && contentHighlight.id === concept.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
+                className={`concept-node${usesMergedConceptColor(mapType, integrationNodeColorMode, concept.isMergeResult) ? " is-merged-origin" : usesKbOriginColor(mapType, integrationNodeColorMode, concept.hasKbKitOrigin) ? " is-kb-kit-origin" : ""}${isDragging ? " is-dragging" : ""}${connectionPreview?.hoveredConceptId === concept.id ? " is-connection-target" : ""}${editingConceptId === concept.id || selectedMapConceptId === concept.id ? " is-editing" : ""}${positionSaving ? " is-position-saving" : ""}${showMapContents && contentHighlight?.kind === "concept" && contentHighlight.id === concept.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedConceptIds?.has(concept.id), historyConceptChangeKinds?.get(concept.id))}`}
                 key={concept.id}
                 role="listitem"
                 tabIndex={canOpenConceptDrawer ? 0 : undefined}
