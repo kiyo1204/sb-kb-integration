@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -77,10 +77,15 @@ if (args[0] === "--cleanup") {
   mkdirSync(output, { mode: 0o700 });
   const privateDirectory = join(output, "private");
   mkdirSync(privateDirectory, { mode: 0o700 });
-  const temporary = join(privateDirectory, "temp");
-  mkdirSync(temporary, { mode: 0o700 });
   const npm = process.env.npm_execpath;
   assert.ok(npm && isAbsolute(npm), "Use npm run test:practice-skip-ci");
+  // Chromium uses Unix-domain sockets under its temporary profile. The nested
+  // CI artifact path can exceed the Unix socket limit. Keep the private
+  // browser temp directory short and unique; evidence stays under output.
+  const temporary = process.platform === "linux"
+    ? mkdtempSync("/tmp/sbkb-practice-")
+    : join(privateDirectory, "temp");
+  if (process.platform !== "linux") mkdirSync(temporary, { mode: 0o700 });
   const env = {
     ...process.env,
     TEMP: temporary, TMP: temporary, TMPDIR: temporary,
@@ -121,24 +126,28 @@ if (args[0] === "--cleanup") {
       } finally { closeSync(log); }
     });
   }
-  command("backend-build", backend, npm, ["run", "build"]);
-  command("frontend-build", frontend, npm, ["run", "build"]);
-  command("state", frontend, "--import", ["tsx", "scripts/verify-practice-skip-state.ts"]);
-  command("ui", frontend, "--import", ["tsx", "scripts/verify-practice-skip-ui-browser.ts"],
-    { PRACTICE_SKIP_UI_OUTPUT: join(privateDirectory, "ui") });
-  command("input-devices", frontend, "--import", ["tsx", "scripts/verify-practice-skip-input-devices.ts"],
-    { PRACTICE_SKIP_DEVICE_OUTPUT: join(privateDirectory, "devices"), PRACTICE_SKIP_DEVICE_BASELINE: "" });
-  command("interaction-guards", frontend, "--import", ["tsx", "scripts/verify-practice-skip-guards-browser.ts"],
-    { PRACTICE_SKIP_GUARD_OUTPUT: join(privateDirectory, "guards") });
-  ensureLocalDocker();
-  const name = "stage1_mock_practice_skip_" + randomBytes(6).toString("hex");
-  writeFileSync(ownerFile, name + "\n", { flag: "wx", mode: 0o600 });
   try {
-    command("database-create", backend, npm, ["run", "db:mock", "--", "create", "--name", name, "--mock-data-only"]);
-    command("database-migrate", backend, npm, ["run", "db:mock", "--", "migrate", "--name", name]);
-    command("real-api", backend, npm, ["run", "db:mock", "--", "practice-skip", "--name", name],
-      { PRACTICE_SKIP_OUTPUT: join(privateDirectory, "real-api") });
+    command("backend-build", backend, npm, ["run", "build"]);
+    command("frontend-build", frontend, npm, ["run", "build"]);
+    command("state", frontend, "--import", ["tsx", "scripts/verify-practice-skip-state.ts"]);
+    command("ui", frontend, "--import", ["tsx", "scripts/verify-practice-skip-ui-browser.ts"],
+      { PRACTICE_SKIP_UI_OUTPUT: join(privateDirectory, "ui") });
+    command("input-devices", frontend, "--import", ["tsx", "scripts/verify-practice-skip-input-devices.ts"],
+      { PRACTICE_SKIP_DEVICE_OUTPUT: join(privateDirectory, "devices"), PRACTICE_SKIP_DEVICE_BASELINE: "" });
+    command("interaction-guards", frontend, "--import", ["tsx", "scripts/verify-practice-skip-guards-browser.ts"],
+      { PRACTICE_SKIP_GUARD_OUTPUT: join(privateDirectory, "guards") });
+    ensureLocalDocker();
+    const name = "stage1_mock_practice_skip_" + randomBytes(6).toString("hex");
+    writeFileSync(ownerFile, name + "\n", { flag: "wx", mode: 0o600 });
+    try {
+      command("database-create", backend, npm, ["run", "db:mock", "--", "create", "--name", name, "--mock-data-only"]);
+      command("database-migrate", backend, npm, ["run", "db:mock", "--", "migrate", "--name", name]);
+      command("real-api", backend, npm, ["run", "db:mock", "--", "practice-skip", "--name", name],
+        { PRACTICE_SKIP_OUTPUT: join(privateDirectory, "real-api") });
+    } finally {
+      timed("database-cleanup", cleanup);
+    }
   } finally {
-    timed("database-cleanup", cleanup);
+    if (process.platform === "linux") rmSync(temporary, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }
