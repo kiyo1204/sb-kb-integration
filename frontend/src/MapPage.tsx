@@ -19,6 +19,7 @@ import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId, requestDigest} from "./client-identity";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import { useAdaptiveConceptLabelSizes } from "./adaptive-concept-label-size";
+import { useLinkLabelPlacement } from "./use-link-label-placement";
 import MapContents, { type MapContentTarget } from "./MapContents";
 import {
   useCallback,
@@ -141,6 +142,7 @@ type TemporaryConnector = PracticeReconnectionConnector;
 export type PracticeReconnectionDraft = PracticeReconnectionConnector & {
   original: MapLink;
   originalPosition: Point;
+  positionWasAutomaticallyAdjusted?: boolean;
 };
 
 const KIT_PALETTE_MIME = "application/x-kbcm-kit-part";
@@ -209,6 +211,9 @@ function rectangleBoundaryPoint(
   };
   const dx = toward.x - center.x;
   const dy = toward.y - center.y;
+  // A saved connector may intentionally sit at an endpoint's centre.
+  // Use a finite attachment point without moving that saved connector.
+  if (dx === 0 && dy === 0) return { x: center.x, y: position.positionY + size.height };
   const scale =
     1 /
     Math.max(Math.abs(dx) / (size.width / 2), Math.abs(dy) / (size.height / 2));
@@ -5033,6 +5038,8 @@ function MapEditorShell({
             concepts={map.concepts}
             displayLabelsByConceptId={conceptDisplayLabelsById}
             links={map.links}
+            autoPlaceLinkLabels={experimentLayout && isLearner && map.status === "DRAFT" &&
+              (map.type === "PRIOR" || map.type === "KB" || map.type === "INTEGRATION")}
             learnerPalette={experimentLayout && isLearner}
             kitDefinitionName={map.kitDefinitionName}
             kitConcepts={map.kitConcepts}
@@ -5601,6 +5608,7 @@ export function ConceptCanvas({
   reconnectionDraft = null,
   practiceReconnectionDraft = null, onPracticeKitDraftsChange,
   learnerConnectionGestures = false,
+  autoPlaceLinkLabels = false,
   selectedMapConceptId,
   selectedSbLinkId,
   onReconnectionStart,
@@ -5690,9 +5698,10 @@ export function ConceptCanvas({
   practiceReconnectionDraft?: PracticeReconnectionDraft | null;
   onPracticeKitDraftsChange?: (drafts: readonly PracticeReconnectionConnector[]) => void;
   learnerConnectionGestures?: boolean;
+  autoPlaceLinkLabels?: boolean;
   selectedMapConceptId?: string;
   selectedSbLinkId?: string;
-  onReconnectionStart?: (link: MapLink, position: Point) => void;
+  onReconnectionStart?: (link: MapLink, position: Point, automaticallyAdjusted?: boolean) => void;
   onReconnectionUpdate?: (connector: PracticeReconnectionConnector) => void | Promise<void>;
   onReconnectionCancel?: () => void;
   linkCreation?: { id: string; label: string } | null;
@@ -5755,15 +5764,14 @@ export function ConceptCanvas({
       ]),
     ),
   }));
-  const positions =
+  const positions = useMemo(() =>
     positionState.concepts === concepts
       ? positionState.positions
-      : new Map(
-          concepts.map((concept) => [
-            concept.id,
-            { positionX: concept.positionX, positionY: concept.positionY },
-          ]),
-        );
+      : new Map(concepts.map(concept => [
+          concept.id, { positionX: concept.positionX, positionY: concept.positionY },
+        ])),
+    [positionState, concepts],
+  );
   const [draggingConceptId, setDraggingConceptId] = useState<string | null>(
     null,
   );
@@ -5804,7 +5812,7 @@ export function ConceptCanvas({
   >([]);
   const [mapTemporaryConnectorState, setMapTemporaryConnectorState] =
     useState<TemporaryConnector | null>(null);
-  const savedLinkPositions = () =>
+  const savedLinkPositions = useMemo(() =>
     new Map(
       links.flatMap((link) =>
         typeof link.labelPositionX === "number" &&
@@ -5817,22 +5825,23 @@ export function ConceptCanvas({
             ]
           : [],
       ),
-    );
+    ), [links],
+  );
   const [linkPositionState, setLinkPositionState] = useState(() => ({
     links,
-    positions: savedLinkPositions(),
+    positions: savedLinkPositions,
   }));
   const linkConnectorPositions =
     linkPositionState.links === links
       ? linkPositionState.positions
-      : savedLinkPositions();
+      : savedLinkPositions;
   function setLinkConnectorPositions(
     update: (current: Map<string, Point>) => Map<string, Point>,
   ) {
     setLinkPositionState((current) => ({
       links,
       positions: update(
-        current.links === links ? current.positions : savedLinkPositions(),
+        current.links === links ? current.positions : savedLinkPositions,
       ),
     }));
   }
@@ -5909,6 +5918,26 @@ export function ConceptCanvas({
 
   const nodeElementsRef = useRef(new Map<string, HTMLElement>());
   const [nodeSizes, setNodeSizes] = useState(new Map<string, NodeSize>());
+  const geometryByEdge = useMemo(() => {
+    const parallels = new Map<string, LinkEdge[]>();
+    for (const edge of edges) {
+      const key = JSON.stringify([edge.source, edge.target]);
+      const group = parallels.get(key);
+      if (group) group.push(edge);
+      else parallels.set(key, [edge]);
+    }
+    const result = new Map<string, EdgeGeometry | null>();
+    for (const group of parallels.values()) {
+      group.forEach((edge, index) => {
+        const offset = (index - (group.length - 1) / 2) * 24;
+        result.set(edge.id, getEdgeGeometry(edge, offset, positions, nodeSizes));
+      });
+    }
+    return result;
+  }, [edges, positions, nodeSizes]);
+  // Saved connectors mount only after the node measurements produce geometry.
+  // Observe that transition as well as changes to the graph itself.
+  const renderedSavedConnectorIds = autoPlaceLinkLabels ? edges.filter(edge => geometryByEdge.get(edge.id)).map(edge => edge.id).join(",") : "";
   const connectorElementsRef = useRef(new Map<string, HTMLElement>());
   const [connectorSizes, setConnectorSizes] = useState(
     new Map<string, NodeSize>(),
@@ -5944,8 +5973,10 @@ export function ConceptCanvas({
     startClientX: number;
     startClientY: number;
     originalPosition: Point;
+    originalStoredPosition?: Point;
     moved: boolean;
   } | null>(null);
+  const [draggingConnector, setDraggingConnector] = useState(false);
   const suppressConnectorClickRef = useRef(false);
   const practiceLinkClickTimerRef = useRef<number | null>(null);
   const connectorDragCleanupRef = useRef<(() => void) | null>(null);
@@ -5976,6 +6007,13 @@ export function ConceptCanvas({
   }, [kitTemporaryConnectors, onPracticeKitDraftsChange]);
   const activeReconnectionDraft = reconnectionDraft ?? practiceReconnectionDraft;
   const temporaryConnectors = activeReconnectionDraft ? [...creationConnectors, activeReconnectionDraft] : creationConnectors;
+  const automaticLinkCenters = useLinkLabelPlacement({
+    mapId, enabled: autoPlaceLinkLabels,
+    paused: readOnly || positionSaving || draggingConceptId !== null || draggingConnector ||
+      connectionPreview !== null || temporaryConnectors.length > 0,
+    concepts, edges, positions, nodeSizes, connectorSizes,
+    fixedPositions: linkConnectorPositions, geometry: geometryByEdge,
+  });
   const pendingConnectors = temporaryConnectors.filter(
     (connector) => !connector.sourceConceptId || !connector.targetConceptId,
   );
@@ -6002,13 +6040,19 @@ export function ConceptCanvas({
 
       setNodeSizes((current) => {
         let next = current;
-
+        if (autoPlaceLinkLabels) {
+          for (const id of current.keys()) {
+            if (nodeElementsRef.current.has(id)) continue;
+            if (next === current) next = new Map(current);
+            next.delete(id);
+          }
+        }
         for (const entry of entries) {
           const element = entry.target as HTMLElement;
           if (element === canvasViewportRef.current) continue;
 
           const conceptId = element.dataset.conceptId;
-          if (!conceptId) continue;
+          if (!conceptId || (autoPlaceLinkLabels && nodeElementsRef.current.get(conceptId) !== element)) continue;
 
           // SVG paths and node positions share unzoomed canvas coordinates.
           const bounds = entry.borderBoxSize[0];
@@ -6036,19 +6080,27 @@ export function ConceptCanvas({
     if (viewport) observer.observe(viewport);
     nodeElementsRef.current.forEach((element) => observer.observe(element, { box: "border-box" }));
     return () => observer.disconnect();
-  }, [concepts]);
+  }, [concepts, autoPlaceLinkLabels]);
 
   useEffect(() => {
     const observer = new ResizeObserver((entries) => {
       setConnectorSizes((current) => {
         let next = current;
+        if (autoPlaceLinkLabels) {
+          for (const id of current.keys()) {
+            if (connectorElementsRef.current.has(id)) continue;
+            if (next === current) next = new Map(current);
+            next.delete(id);
+          }
+        }
         for (const entry of entries) {
           const element = entry.target as HTMLElement;
           const id = element.dataset.connectorId;
-          if (!id) continue;
+          if (!id || (autoPlaceLinkLabels && connectorElementsRef.current.get(id) !== element)) continue;
+          const measured = autoPlaceLinkLabels ? entry.borderBoxSize[0] : undefined;
           const size = {
-            width: element.offsetWidth,
-            height: element.offsetHeight,
+            width: measured?.inlineSize ?? element.offsetWidth,
+            height: measured?.blockSize ?? element.offsetHeight,
           };
           const previous = next.get(id);
           if (previous?.width === size.width && previous.height === size.height)
@@ -6060,10 +6112,10 @@ export function ConceptCanvas({
       });
     });
     connectorElementsRef.current.forEach((element) =>
-      observer.observe(element),
+      observer.observe(element, autoPlaceLinkLabels ? { box: "border-box" } : undefined),
     );
     return () => observer.disconnect();
-  }, [links, kitTemporaryConnectors, mapTemporaryConnectorState, linkCreation, reconnectionDraft]);
+  }, [links, kitTemporaryConnectors, mapTemporaryConnectorState, linkCreation, reconnectionDraft, practiceReconnectionDraft, autoPlaceLinkLabels, renderedSavedConnectorIds]);
 
   useEffect(() => {
     const section = canvasSectionRef.current;
@@ -7247,7 +7299,8 @@ export function ConceptCanvas({
     if (!edge) return;
     const geometry = geometryForEdge(edge);
     if (!geometry) return;
-    onReconnectionStart?.(link, linkConnectorPositions.get(link.id) ?? { x: geometry.labelX, y: geometry.labelY });
+    onReconnectionStart?.(link, displayedConnectorCenter(edge, geometry),
+      !linkConnectorPositions.has(edge.id) && automaticLinkCenters.has(edge.id));
   }
   function handleLinkDoubleClick(link: MapLink, event: ReactMouseEvent) {
     event.preventDefault();
@@ -7274,15 +7327,12 @@ export function ConceptCanvas({
     }, 280);
   }
   function geometryForEdge(edge: LinkEdge) {
-    const parallelEdges = edges.filter(
-      (candidate) =>
-        candidate.source === edge.source && candidate.target === edge.target,
-    );
-    const parallelIndex = parallelEdges.findIndex(
-      (candidate) => candidate.id === edge.id,
-    );
-    const offset = (parallelIndex - (parallelEdges.length - 1) / 2) * 24;
-    return getEdgeGeometry(edge, offset, positions, nodeSizes);
+    return geometryByEdge.get(edge.id) ?? null;
+  }
+
+  function displayedConnectorCenter(edge: LinkEdge, geometry: EdgeGeometry): Point {
+    return linkConnectorPositions.get(edge.id) ?? automaticLinkCenters.get(edge.id) ??
+      { x: geometry.labelX, y: geometry.labelY };
   }
 
   function fitCanvas() {
@@ -7373,8 +7423,10 @@ export function ConceptCanvas({
       startClientX: event.clientX,
       startClientY: event.clientY,
       originalPosition: position,
+      originalStoredPosition: kind === "saved" ? linkConnectorPositions.get(id) : undefined,
       moved: false,
     };
+    setDraggingConnector(true);
     const cleanup = () => {
       window.removeEventListener("pointermove", moveConnectorWithPointer);
       window.removeEventListener("pointerup", finishConnectorDrag);
@@ -7420,6 +7472,7 @@ export function ConceptCanvas({
     moveConnectorWithPointer(event);
     connectorDragCleanupRef.current?.();
     activeConnectorDragRef.current = null;
+    setDraggingConnector(false);
     if (drag.moved && drag.kind === "saved" && onLinkPositionSave) {
       const point=clientToCanvasPoint(event.clientX,event.clientY);
       if(point){
@@ -7428,13 +7481,9 @@ export function ConceptCanvas({
           y: Math.max(0, point.y - drag.offsetY),
         };
         const revision = getObservationRevision();
-        void onLinkPositionSave(drag.id, next).then((saved) => {
+        void onLinkPositionSave(drag.id, next).catch(() => false).then((saved) => {
           if (!saved && getObservationRevision() === revision)
-            setLinkConnectorPositions((current) => {
-              const m = new Map(current);
-              m.set(drag.id, drag.originalPosition);
-              return m;
-            });
+            restoreStoredConnectorPosition(drag.id, drag.originalStoredPosition);
         });
       }
     }
@@ -7446,12 +7495,24 @@ export function ConceptCanvas({
     }
   }
 
+  function restoreStoredConnectorPosition(id: string, original: Point | undefined) {
+    setLinkConnectorPositions(current => {
+      const next = new Map(current);
+      if (original) next.set(id, original);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   function cancelConnectorDrag(event: PointerEvent) {
     const drag = activeConnectorDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     connectorDragCleanupRef.current?.();
     activeConnectorDragRef.current = null;
-    updateConnectorPosition(drag.kind, drag.id, drag.originalPosition);
+    setDraggingConnector(false);
+    if (!drag.moved) return;
+    if (drag.kind === "saved") restoreStoredConnectorPosition(drag.id, drag.originalStoredPosition);
+    else updateConnectorPosition(drag.kind, drag.id, drag.originalPosition);
   }
 
   function connectorEndpointPoints(edge: LinkEdge, center: Point) {
@@ -7891,10 +7952,7 @@ export function ConceptCanvas({
               const geometry = geometryForEdge(edge);
 
               if (!geometry) return null;
-              const center = linkConnectorPositions.get(edge.id) ?? {
-                x: geometry.labelX,
-                y: geometry.labelY,
-              };
+              const center = displayedConnectorCenter(edge, geometry);
               const endpoints = connectorEndpointPoints(edge, center);
 
               const sourceLabel =
@@ -7921,7 +7979,10 @@ export function ConceptCanvas({
                 >
                   <path
                     className="concept-edge-hit-target"
-                    d={geometry.path}
+                    d={automaticLinkCenters.has(edge.id) && endpoints &&
+                      [endpoints.source.x, endpoints.source.y, center.x, center.y, endpoints.target.x, endpoints.target.y].every(Number.isFinite)
+                      ? `M ${endpoints.source.x} ${endpoints.source.y} L ${center.x} ${center.y} L ${endpoints.target.x} ${endpoints.target.y}`
+                      : geometry.path}
                     role="button"
                     tabIndex={0}
                     aria-label={`リンク ${edge.id}: ${sourceLabel} → ${edge.label} → ${targetLabel}`}
@@ -8093,10 +8154,7 @@ export function ConceptCanvas({
             if (!link) return null;
             const judged = practiceLinkResults?.get(edge.id);
             const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：" + kitMismatchLabel;
-            const center = linkConnectorPositions.get(edge.id) ?? {
-              x: geometry.labelX,
-              y: geometry.labelY,
-            };
+            const center = displayedConnectorCenter(edge, geometry);
             return (
               <div
                 className={`link-connector${selectedLinkId === edge.id ? " is-selected" : ""}${showMapContents && contentHighlight?.kind === "link" && contentHighlight.id === edge.id ? " is-content-highlighted" : ""}${historyHighlightClass(!!highlightedLinkIds?.has(edge.id), historyLinkChangeKinds?.get(edge.id))}`}

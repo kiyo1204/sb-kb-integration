@@ -1,5 +1,6 @@
 import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { useCommandGuard } from "./learner-commands";
+import { practiceReconnectionPosition } from "./link-label-placement";
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
@@ -376,7 +377,7 @@ function SbPracticeCanvas({
     setReconnectionNotice("元のリンクが変更または削除されたため、接続編集を終了しました。");
   }
 
-  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
+  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }, positionWasAutomaticallyAdjusted = false) {
     if (validReconnection || linkCreation || storageBlocked || !discardLinkName()) return;
     if (!valueRef.current.links.some((candidate) => candidate.id === link.id)) return;
     setReconnectionNotice(null);
@@ -393,6 +394,7 @@ function SbPracticeCanvas({
       error: null,
       original: link,
       originalPosition: position,
+      positionWasAutomaticallyAdjusted,
     });
   }
 
@@ -428,7 +430,7 @@ function SbPracticeCanvas({
     }
     setReconnectionDraft({ ...next, saving: true, error: null });
     try {
-      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, next.position);
+      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, practiceReconnectionPosition(next));
       setReconnectionDraft((draft) => draft?.id === connector.id ? null : draft);
     } catch (error) {
       setReconnectionDraft((draft) => draft?.id === connector.id
@@ -613,6 +615,7 @@ function SbPracticeCanvas({
         <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${activeLink ? " has-sb-link-editor" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
+              autoPlaceLinkLabels
               mapId={mapId}
               mapType="PRIOR"
               showMapContents={active}
@@ -844,7 +847,7 @@ function KitPracticeCanvas({
       : null
   );
 
-  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
+  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }, positionWasAutomaticallyAdjusted = false) {
     if (reconnectionDraft) return;
     requestId.current += 1;
     setCheckingVisit(null);
@@ -861,6 +864,7 @@ function KitPracticeCanvas({
       error: null,
       original: link,
       originalPosition: position,
+      positionWasAutomaticallyAdjusted,
     });
   }
 
@@ -905,7 +909,7 @@ function KitPracticeCanvas({
     }
     setReconnectionDraft({ ...next, saving: true, error: null });
     try {
-      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, next.position);
+      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, practiceReconnectionPosition(next));
       setReconnectionDraft((draft) => draft?.id === connector.id ? null : draft);
     } catch (error) {
       setReconnectionDraft((draft) => draft?.id === connector.id
@@ -1042,6 +1046,7 @@ function KitPracticeCanvas({
         <div className={`map-editor-workspace${selectedLink || selectedConcept ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
+              autoPlaceLinkLabels
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
               showMapContents={active}

@@ -1,9 +1,9 @@
 // TEST ONLY. Run against a newly migrated disposable mock DB.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -85,6 +85,74 @@ const submissions: Array<{
   path: string; session: string; stage: string; code: string; headers: Record<string, string>;
 }> = [];
 const verification: unknown[] = [];
+const displayPreservation: unknown[] = [];
+// This DB has already passed verifyMockTestUrl above. Compare ordered artificial
+// records without logging map data, codes, tokens or event payloads.
+async function displaySnapshot() {
+  const mapIds = submissions.map(submission => submission.path.slice("/maps/".length));
+  assert.ok(mapIds.length > 0 && mapIds.every(id => /^[a-f0-9-]{36}$/i.test(id)));
+  const concepts = (await pool.query(
+    "SELECT to_jsonb(c) AS item FROM concepts c WHERE map_id = ANY($1::uuid[]) ORDER BY map_id, id", [mapIds],
+  )).rows;
+  const links = (await pool.query(
+    "SELECT to_jsonb(l) AS item FROM links l WHERE map_id = ANY($1::uuid[]) ORDER BY map_id, id", [mapIds],
+  )).rows;
+  const events = (await pool.query<{
+    item: { event_id: string; map_id: string; event_type: string; outcome: string; target_id: string | null; idempotency_key: string | null };
+    delivery_key: string | null;
+  }>(
+    `SELECT to_jsonb(e) AS item, r.event_key AS delivery_key FROM research_events e
+     LEFT JOIN client_event_receipts r ON r.event_id=e.event_id
+     WHERE e.map_id = ANY($1::uuid[]) ORDER BY e.map_id, e.event_id`, [mapIds],
+  )).rows;
+  const operations = (await pool.query(
+    "SELECT to_jsonb(l) AS item FROM map_operation_logs l WHERE map_id = ANY($1::uuid[]) ORDER BY map_id, id", [mapIds],
+  )).rows;
+  const history = (await pool.query(
+    "SELECT to_jsonb(h) AS item FROM map_history_boundaries h WHERE map_id = ANY($1::uuid[]) ORDER BY map_id", [mapIds],
+  )).rows;
+  const digest = (rows: unknown[]) => createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+  return { graph: {
+    maps: mapIds.length, concepts: concepts.length, links: links.length,
+    unspecifiedPositions: links.filter(({ item }) => item.label_position_x === null && item.label_position_y === null).length,
+    conceptsHash: digest(concepts), linksHash: digest(links),
+    operations: operations.length, operationsHash: digest(operations), history: history.length, historyHash: digest(history),
+  }, events };
+}
+async function verifyBrowserPreservation(phase: "editing" | "submitted") {
+  const before = await displaySnapshot();
+  assert.ok(before.graph.unspecifiedPositions > 0, "The real API fixture must contain unsaved label positions");
+  await verifyBrowser(fixtures);
+  const after = await displaySnapshot();
+  assert.deepEqual(after.graph, before.graph, "Browser comparison changed saved synthetic graph or operation history");
+  const prior = new Map(before.events.map(event => [event.item.event_id, event]));
+  const subsequent = new Map(after.events.map(event => [event.item.event_id, event]));
+  for (const [id, event] of prior) assert.deepEqual(subsequent.get(id), event, "Existing research event changed");
+  const evidence = JSON.parse(await readFile(resolve(output, (phase === "editing" ? "draft" : "submitted") + "-browser.json"), "utf8")) as Array<{
+    observedRequests: Array<{ keyHash: string; mapId: string; eventType: string; targetId?: string }>;
+  }>;
+  const observed = evidence.flatMap(row => row.observedRequests);
+  const added = after.events.filter(event => !prior.has(event.item.event_id));
+  const eventCounts: Record<string, number> = {};
+  for (const { item, delivery_key } of added) {
+    const key = delivery_key ?? item.idempotency_key;
+    assert.ok(key, "New research event must have request identity");
+    const keyHash = createHash("sha256").update(key).digest("hex");
+    assert.ok(observed.some(request => request.keyHash === keyHash && request.mapId === item.map_id &&
+      request.eventType === item.event_type && (request.targetId ?? null) === item.target_id), "Unmatched research event");
+    // The established browser test explicitly enters/leaves/reloads the map
+    // and closes a concept editor. No new graph operation may be generated.
+    assert.ok((["SCREEN_ENTER", "SCREEN_LEAVE"].includes(item.event_type) && item.outcome === "SUCCESS") ||
+      (phase === "editing" && item.event_type === "EDIT_CONCEPT" && item.outcome === "CANCELLED"),
+      "Unexpected research event type: " + item.event_type);
+    eventCounts[item.event_type] = (eventCounts[item.event_type] ?? 0) + 1;
+  }
+  displayPreservation.push({ phase, before: before.graph, after: after.graph, equal: true,
+    priorEventsPreserved: prior.size, newEventsMatchedToExistingBrowserActions: eventCounts });
+  console.log(phase, "saved graph and prior research events unchanged", before.graph.maps, "maps",
+    before.graph.unspecifiedPositions, "unspecified link positions; observed navigation/cancel events", eventCounts);
+}
+
 const parity = new Map<string, unknown>();
 let previousMap = "";
 try {
@@ -310,7 +378,7 @@ try {
       stage: stage("INTEGRATION_MAP"), code, headers: { ...headers } });
     console.log(caseId, "fixed-Kit ancestry, both parent orders, Undo/Redo, release, re-auth, and researcher isolation PASS");
   }
-  await verifyBrowser(fixtures);
+  await verifyBrowserPreservation("editing");
   for (const [i, submission] of submissions.entries()) {
     ({ code, headers } = submission);
     const before = await call(submission.path);
@@ -402,7 +470,8 @@ try {
     fixtures[i]!.path = submission.session + "?completedMap=INTEGRATION";
     fixtures[i]!.submitted = true;
   }
-  await verifyBrowser(fixtures);
+  await verifyBrowserPreservation("submitted");
+  await writeFile(resolve(output, "display-preservation.json"), JSON.stringify(displayPreservation, null, 2), { flag: "wx" });
   await writeFile(resolve(output, "integrated-matrix.json"), JSON.stringify(verification, null, 2), { flag: "wx" });
   console.log("INTEGRATED MATRIX: " + fixtures.length + " API routes and " + (fixtures.length * 2) + " browser views PASS");
 } finally {
