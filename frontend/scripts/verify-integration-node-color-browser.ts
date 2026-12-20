@@ -1,5 +1,6 @@
 // TEST ONLY. The parent harness supplies a guarded mock API and an unused output path.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -44,6 +45,24 @@ try {
       try {
         const page = await context.newPage();
         const requests = { kb: 0, sb: 0 };
+        const observedRequests: Array<{ keyHash: string; mapId: string; eventType: string; targetId?: string }> = [];
+        // The existing test navigates/reloads and explicitly cancels editing.
+        // Capture the request keys only, without recording credentials or event bodies.
+        context.on("request", (request) => {
+          if (request.method() !== "POST") return;
+          const path = new URL(request.url()).pathname;
+          const key = request.headers()["idempotency-key"];
+          if (!key) return;
+          const keyHash = createHash("sha256").update(key).digest("hex");
+          if (path.endsWith("/events")) {
+            const event = request.postDataJSON() as { mapId?: string; eventType: string };
+            if (event.mapId) observedRequests.push({ keyHash, mapId: event.mapId, eventType: event.eventType });
+          } else {
+            const cancellation = path.match(/^\/api\/maps\/([^/]+)\/operation-cancellations\/([^/]+)(?:\/([^/]+))?$/);
+            if (cancellation) observedRequests.push({ keyHash, mapId: cancellation[1]!, eventType: cancellation[2]!, targetId: cancellation[3] });
+          }
+        });
+
         page.on("request", (request) => {
           if (request.method() !== "GET") return;
           const path = new URL(request.url()).pathname;
@@ -216,7 +235,7 @@ try {
         if (fixture.kitMode === "kit_only" || fixture.kbSkipped || fixture.submitted) assert.equal(requests.kb, 0);
         else assert.ok(requests.kb > 0);
         const phase = fixture.submitted ? "submitted" : "draft";
-        evidence.push({ caseId: fixture.caseId, phase, ...requests, kitMode: fixture.kitMode, colorMode: fixture.colorMode });
+        evidence.push({ caseId: fixture.caseId, phase, ...requests, kitMode: fixture.kitMode, colorMode: fixture.colorMode, observedRequests });
         await page.screenshot({
           path: join(output, fixture.caseId + "-" + phase + ".png"),
           fullPage: true,

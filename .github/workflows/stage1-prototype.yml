@@ -356,6 +356,15 @@ jobs:
           directory="$(mktemp -d "$RUNNER_TEMP/adaptive-label-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-XXXXXX")"
           export ADAPTIVE_LABEL_OUTPUT="$directory/results"
           node --import tsx scripts/verify-adaptive-concept-label-browser.ts
+      - name: Link label placement (deterministic geometry)
+        working-directory: frontend
+        run: node --import tsx scripts/link-label-placement-check.ts
+      - name: Link label placement (synthetic API, browser)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/link-label-placement-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-XXXXXX")"
+          export LINK_LABEL_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-link-label-placement-browser.ts
 
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,

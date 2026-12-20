@@ -1,4 +1,5 @@
 import { useCommandGuard } from "./learner-commands";
+import { practiceReconnectionPosition } from "./link-label-placement";
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -153,7 +154,7 @@ export default function IntegrationPractice({
     if (isPracticeStepComplete("INTEGRATION", progress) && (status === "ready" || status === "disabled")) onComplete("INTEGRATION");
   }, [onComplete, progress, status]);
 
-  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }) {
+  function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }, positionWasAutomaticallyAdjusted = false) {
     if (linkCreation || reconnectionDraft) return;
     setDrawer({ kind: "closed" });
     setReconnectionDraft({
@@ -168,6 +169,7 @@ export default function IntegrationPractice({
       error: null,
       original: link,
       originalPosition: position,
+      positionWasAutomaticallyAdjusted,
     });
   }
 
@@ -193,7 +195,7 @@ export default function IntegrationPractice({
     }
     setReconnectionDraft({ ...next, saving: true, error: null });
     try {
-      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, next.position);
+      await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, practiceReconnectionPosition(next));
       setReconnectionDraft((draft) => draft?.id === connector.id ? null : draft);
     } catch (error) {
       setReconnectionDraft((draft) => draft?.id === connector.id
@@ -370,6 +372,7 @@ export default function IntegrationPractice({
         <div className={`map-editor-workspace${drawer.kind !== "closed" ? " has-drawer" : ""}${drawer.kind === "edit-link" ? " is-integration-link-selection" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
+              autoPlaceLinkLabels
               mapId={practiceIntegrationMapId}
               mapType="INTEGRATION"
               showMapContents={active}
