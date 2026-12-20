@@ -444,7 +444,7 @@ try {
   await vite.listen();
   const origin = vite.resolvedUrls?.local[0];
   assert.ok(origin);
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL });
   try {
     console.log("Chromium", browser.version());
     for (const type of types) {
@@ -1802,12 +1802,19 @@ try {
                 await field.fill(newLabel);
                 if (holdLabelHistory) {
                   await page.keyboard.press("Alt+Shift+k");
+                  assert.equal(await page.getByLabel("操作コード", { exact: true }).count(), 0);
+                  assert.equal(await field.inputValue(), newLabel);
+                  const commandOrigin = field.locator("xpath=ancestor::form").locator("button[type=submit]");
+                  await commandOrigin.focus();
+                  await page.keyboard.press("Alt+Shift+k");
                   const command = page.getByLabel("操作コード", { exact: true });
                   await command.fill("switch-code");
                   await command.press("Enter");
                   await page.locator(".learner-commands [role=alert]").filter({hasText: "編集中"}).waitFor();
                   await command.press("Escape");
                   assert.equal(await field.inputValue(), newLabel);
+                  assert.ok(await commandOrigin.evaluate(el => document.activeElement === el));
+                  await field.focus();
                   assert.ok(await field.evaluate(el => document.activeElement === el));
                 }
                 const updated = page.waitForResponse((r) =>
@@ -1828,6 +1835,19 @@ try {
                   assert.ok(await availablePart.isDisabled());
                   assert.ok(await submit.isDisabled());
                   assert.ok(await field.isVisible());
+                  assert.equal(await field.inputValue(), newLabel);
+                  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+                  await page.keyboard.press("Alt+Shift+k");
+                  const savingCommand = page.getByLabel("操作コード", { exact: true });
+                  await savingCommand.fill("skip-kb");
+                  assert.ok(await skipConfirm.isDisabled());
+                  for (const operation of ["skip-practice", "switch-code"]) {
+                    await savingCommand.fill(operation);
+                    await savingCommand.press("Enter");
+                    await page.locator(".learner-commands [role=alert]").getByText("処理中です。完了してからもう一度お試しください。", { exact: true }).waitFor();
+                    assert.equal(await page.getByRole("dialog", { name: "操作練習をスキップしますか？" }).count(), 0);
+                  }
+                  await savingCommand.press("Escape");
                   assert.equal(await field.inputValue(), newLabel);
                   releaseHistory.resolve();
                   assert.equal((await read.response())?.status(), 200);
@@ -3202,6 +3222,10 @@ try {
             await command.fill("switch-code");
             await command.press("Enter");
             await page.locator(".learner-commands [role=alert]").filter({hasText: "処理中"}).waitFor();
+            await command.fill("skip-practice");
+            await command.press("Enter");
+            await page.locator(".learner-commands [role=alert]").getByText("処理中です。完了してからもう一度お試しください。", { exact: true }).waitFor();
+            assert.equal(await page.getByRole("dialog", { name: "操作練習をスキップしますか？" }).count(), 0);
             await command.press("Escape");
             assert.ok(await preview.isDisabled());
             assert.equal(skipAttempts, 0);

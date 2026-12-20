@@ -44,8 +44,11 @@ async function signIn(page: Page, kind: RunKind) {
 }
 
 async function switchCode(page: Page, touch: boolean) {
-  if (touch) await page.getByRole("button", { name: "コマンド入力" }).tap();
-  else await page.keyboard.press("Alt+Shift+k");
+  assert.equal(await page.getByRole("button", { name: "コマンド入力" }).count(), 0);
+  if (touch) {
+    await page.getByRole("button", { name: "操作メニュー", exact: true }).tap();
+    await page.getByRole("button", { name: "コマンド入力", exact: true }).tap();
+  } else await page.keyboard.press("Alt+Shift+k");
   const { input, confirm } = form(page);
   await input.fill("　switch-code ");
   page.once("dialog", dialog => void dialog.accept());
@@ -275,7 +278,9 @@ try {
       await page.locator(".concept-node").filter({ hasText: ids[kind].title }).waitFor();
       await page.screenshot({ path: join(output, kind + "-" + width + "-map.png") });
       const launch = page.getByRole("button", { name: "コマンド入力", exact: true });
-      const originControl = touch ? launch : page.getByRole("link", { name: /セッション画面へ戻る/ });
+      assert.equal(await launch.count(), 0, "No permanent command input trigger");
+      assert.equal(await form(page).input.count(), 0);
+      const originControl = touch ? page.getByRole("button", {name:"操作メニュー", exact:true}) : page.getByRole("link", { name: /セッション画面へ戻る/ });
       await originControl.focus();
       assert.equal(await page.getByRole("button", { name: "アクセスコードを切り替える", exact: true }).count(), 0);
       if (!touch) {
@@ -291,8 +296,10 @@ try {
         await page.evaluate(() => document.getElementById("synthetic-modal")?.remove());
         await originControl.focus();
       }
-      if (touch) await launch.tap();
-      else await page.keyboard.press("Alt+Shift+k");
+      if (touch) {
+        await originControl.tap();
+        await launch.tap();
+      } else await page.keyboard.press("Alt+Shift+k");
       const { input, confirm } = form(page);
       await input.waitFor();
       assert.ok(await input.evaluate(node => node === document.activeElement));

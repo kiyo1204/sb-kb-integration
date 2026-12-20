@@ -176,7 +176,9 @@ try {
     await page.waitForURL(`**/maps/${mapId}`);
     const submit = page.getByRole("button", { name: "最終提出", exact: true });
     await submit.click();
-    await page.getByRole("alert").filter({ hasText: "人工データの提出エラー" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: /^未提出です。内容を確認して再度提出してください。$/ }).waitFor();
+    assert.equal(submitAttempts, 1);
+    assert.equal(submittedAt, null);
     assert.equal(await ended.count(), 0);
     assert.equal(await completedScreen.count(), 0);
     await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();

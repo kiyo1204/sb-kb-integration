@@ -1,3 +1,4 @@
+import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { usesKbOriginColor } from "./integration-node-color";
 import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
 import { clampMaterialsSize, materialsMaxSize, materialsWidthPercent } from "./integration-materials-size";
@@ -3283,6 +3284,7 @@ export default function MapPage({
   if (clientStale && state.status !== "success" && learnerSessionId) {
     return (
       <main className="page map-page">
+        <LearnerCommandMenuSlot />
         <h1>利用画面が無効です</h1>
         <p className="map-message is-error" role="alert">{staleEditorMessage}</p>
         <a className="back-link" href={`/sessions/${encodeURIComponent(learnerSessionId)}`}>セッション画面へ戻る</a>
@@ -4727,6 +4729,7 @@ function MapEditorShell({
     >
       <header className="map-editor-header">
         <div className="map-editor-title">
+          <LearnerCommandMenuSlot />
           <h1>{mapTitle}</h1>
           {map.type === "PRIOR" && map.sessionProtocolKey === "STAGE1_5" && (
             <p>
@@ -5509,6 +5512,7 @@ function MapPageFrame({
         ← 研究用システム
       </a>
       <header className="map-page-heading">
+        <LearnerCommandMenuSlot />
         <p className="eyebrow">
           {isKBMap
             ? "Kit-Buildの概念・リンクの再構成"

@@ -2344,6 +2344,27 @@ app.get(
   },
 );
 
+// Requires the existing experiment request context and transaction guard.
+async function rehearsalPracticeSkipAllowed(
+  client: PoolClient, actor: ReturnType<typeof principalOf>, sessionId: string,
+): Promise<boolean> {
+  if (actor.role !== "learner" || !actor.experiment ||
+      actor.sessionId !== sessionId || experimentLearnerMode() === "disabled") return false;
+  const eligible = await client.query(
+    `SELECT 1 FROM sessions s
+     JOIN experiment_run_sessions rs ON rs.session_id=s.id
+     JOIN experiment_runs r ON r.id=rs.run_id
+     JOIN experiment_run_catalog catalog ON catalog.run_id=r.id
+     WHERE s.id=$1 AND r.id=$2 AND catalog.run_kind='rehearsal'
+       AND s.protocol_key='SBKB_INTEGRATION_V1' AND s.status='NOT_STARTED'
+       AND s.started_at IS NULL AND s.completed_at IS NULL
+       AND r.state='RUNNING' AND r.ended_at IS NULL
+     FOR SHARE OF catalog`,
+    [sessionId, actor.experiment.runId],
+  );
+  return eligible.rowCount === 1;
+}
+
 const rehearsalKbSkipReady = `
   SELECT draft.id FROM session_stages kb
     JOIN sessions s ON s.id=kb.session_id
@@ -2398,7 +2419,10 @@ app.get("/api/sessions/:sessionId/flow", async (request, response) => {
       `SELECT 1 FROM experiment_rehearsal_kb_skips k JOIN session_stages st ON st.id=k.stage_id WHERE st.session_id=$1`,
       [sessionId],
     )).rowCount);
-    return response.json({ ...visibleFlow, canSkipKitBuild: Boolean(skipCapability), kitBuildSkipped: skipped, currentMapSubmitted: mapState.integrationSubmitted, currentIntegrationMapExists: mapState.integrationExists, currentMapAutoSubmittedAt: mapState.integrationAutoSubmittedAt, serverNow: clock.rows[0]!.now });
+    const practiceSkipAllowed = actor.role === "learner" && !!actor.experiment &&
+      actor.sessionId === sessionId && flow.session.status === "NOT_STARTED" &&
+      await withTransaction(client => rehearsalPracticeSkipAllowed(client, actor, sessionId));
+    return response.json({ ...visibleFlow, practiceSkipAllowed, canSkipKitBuild: Boolean(skipCapability), kitBuildSkipped: skipped, currentMapSubmitted: mapState.integrationSubmitted, currentIntegrationMapExists: mapState.integrationExists, currentMapAutoSubmittedAt: mapState.integrationAutoSubmittedAt, serverNow: clock.rows[0]!.now });
   } catch (error) {
     if(error instanceof ParticipantAccessError)return response.status(error.status).json({error:error.code});
     console.error("Failed to fetch Session flow", safeServerErrorCode(error));
@@ -2496,11 +2520,14 @@ app.post("/api/sessions/:sessionId/start", async (request, response) => {
       message: "Session IDの形式が正しくありません。",
     });
   }
-  if (hasUnexpectedEmptyBody(request.body)) {
+  const practiceSkipped = request.body !== null && typeof request.body === "object" &&
+    !Array.isArray(request.body) && Object.keys(request.body).length === 1 &&
+    request.body.practiceSkipped === true;
+  if (!practiceSkipped && hasUnexpectedEmptyBody(request.body)) {
     return response.status(400).json({
       error: "invalid_session_start_request",
       message:
-        "startedAtはサーバー側で設定されるため、request bodyは省略するか空にしてください。",
+        "開始要求の本文が正しくありません。",
     });
   }
 
@@ -2514,6 +2541,9 @@ app.post("/api/sessions/:sessionId/start", async (request, response) => {
       if (!session) return { kind: "not_found" as const };
       if (session.status !== "NOT_STARTED") {
         return { kind: "conflict" as const, status: session.status };
+      }
+      if (practiceSkipped && !await rehearsalPracticeSkipAllowed(client, principalOf(response), sessionId)) {
+        return { kind: "practice_skip_forbidden" as const };
       }
       if (session.protocolKey === "STAGE1_6") {
         const questions = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM assessment_questions WHERE session_id=$1::uuid AND category='DESCRIPTION'", [sessionId]);
@@ -2550,6 +2580,9 @@ app.post("/api/sessions/:sessionId/start", async (request, response) => {
         message: "Sessionが見つかりません。",
       });
     }
+    if (outcome.kind === "practice_skip_forbidden") return response.status(403).json({
+      error: "practice_skip_forbidden", message: "操作練習の省略は現在許可されていません。",
+    });
     if (outcome.kind === "questions_missing") return response.status(409).json({ error: "questions_missing", message: "Session開始前に記述問題を2問以上登録してください。" });
     return response.status(409).json({
       error: "session_cannot_start",

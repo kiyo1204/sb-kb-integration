@@ -23,6 +23,15 @@ function completionKey(sessionId: string) {
   }
 }
 
+export function hasValidPracticeCompletionMarker(sessionId: string): boolean {
+  const key = completionKey(sessionId);
+  if (!key) return false;
+  try {
+    const value = sessionStorage.getItem(key);
+    return value === null || value === "1";
+  } catch { return false; }
+}
+
 export function hasCompletedPractice(sessionId: string): boolean {
   const key = completionKey(sessionId);
   if (!key) return false;

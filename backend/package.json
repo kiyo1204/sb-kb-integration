@@ -67,6 +67,8 @@
     "test:run-management": "tsx src/scripts/verify-run-management.ts",
     "test:integration-display-settings": "tsx src/scripts/verify-integration-display-settings.ts",
     "test:integration-display-ci": "tsx src/scripts/run-integration-display-ci.ts",
+    "test:practice-skip": "tsx src/scripts/verify-practice-skip-commands.ts",
+    "test:practice-skip-ci": "tsx src/scripts/run-practice-skip-ci.ts",
     "test:participant-access": "tsx src/scripts/verify-participant-access.ts",
     "test:experiment-withdrawal-acceptance": "tsx src/scripts/verify-experiment-withdrawal-acceptance.ts",
     "test:experiment-learner": "tsx src/scripts/verify-experiment-learner.ts",
