@@ -4663,6 +4663,36 @@ function MapEditorShell({
               )}
             </div>
           );
+  const feedbackResult = visibleKitFeedback && (
+    <section className={experimentKB ? "tutorial-kit-feedback learner-kb-feedback" : "kit-feedback-inline"} aria-label="Kit-Buildの判定結果">
+      <div
+        role="status"
+        className={experimentKB ? "kit-feedback-dialog-content" : undefined}
+        aria-live={experimentKB ? "polite" : undefined}
+        aria-atomic={experimentKB ? true : undefined}
+      >
+        <KitBuildFeedbackResultDisplay result={visibleKitFeedback.result} relationsOnly showSymbol={experimentKB} />
+        {!visibleKitFeedback.result.configurationComplete && <p>{uiText(visibleKitFeedback.result.message)}</p>}
+        {draftKey !== null && <p>接続編集中のヒントです。最終提出の判定には反映されません。</p>}
+      </div>
+      <KitLinkFeedbackLegend mismatchLabel="誤接続" />
+      {!experimentKB && (
+        <section aria-label="接続のヒント">
+          {visibleKitFeedback.result.missingPairs?.map(({ from, to }, index) =>
+            <p key={index}>不足する関係：{uiText(from)} → {uiText(to)}</p>
+          )}
+        </section>
+      )}
+      <button type="button" className={experimentKB ? "session-secondary-button" : "kit-feedback-check-button"}
+        onClick={() => {
+          onClearKitFeedback();
+          kitCheckButtonRef.current?.focus();
+        }}
+      >
+        フィードバックを消す
+      </button>
+    </section>
+  );
   const feedbackControls=map.type === "KB" && (
     <section
       className="kit-feedback-actions"
@@ -4676,6 +4706,7 @@ function MapEditorShell({
       <KitBuildFeedbackCheckButton
         disabled={readOnly || skipBusy || isSaving || submitting || kitFeedbackChecking || kitDraftConnections.some(({ saving }) => saving)}
         loading={kitFeedbackChecking}
+        loadingLabel={experimentKB ? "一時提出" : undefined}
         label={map.sessionProtocolKey === "SBKB_INTEGRATION_V1" ? "一時提出" : "一致状況を確認"}
         onClick={() => void onCheckKitFeedback(draftKey === null ? undefined : {
           key: draftKey,
@@ -4685,24 +4716,7 @@ function MapEditorShell({
         buttonRef={kitCheckButtonRef}
       />
       {kitFeedbackPanel?.status === "error" && <p role="alert">{kitFeedbackPanel.message}</p>}
-      {visibleKitFeedback && (
-        <section className="kit-feedback-inline" aria-label="Kit-Buildの判定結果">
-          <div role="status">
-            <KitBuildFeedbackResultDisplay result={visibleKitFeedback.result} relationsOnly showSymbol={experimentKB} />
-            {!visibleKitFeedback.result.configurationComplete && <p>{uiText(visibleKitFeedback.result.message)}</p>}
-            {draftKey !== null && <p>接続編集中のヒントです。最終提出の判定には反映されません。</p>}
-          </div>
-          <KitLinkFeedbackLegend mismatchLabel="誤接続" />
-          {!experimentKB && (
-            <section aria-label="接続のヒント">
-              {visibleKitFeedback.result.missingPairs?.map(({ from, to }, index) =>
-                <p key={index}>不足する関係：{uiText(from)} → {uiText(to)}</p>
-              )}
-            </section>
-          )}
-          <button type="button" className="kit-feedback-check-button" onClick={() => { onClearKitFeedback(); kitCheckButtonRef.current?.focus(); }}>フィードバックを消す</button>
-        </section>
-      )}
+      {!experimentKB && feedbackResult}
         </section>
       );
   const sourceLabel = activeLink
@@ -5016,6 +5030,7 @@ function MapEditorShell({
             mapId={map.id}
             mapType={map.type}
             fitRef={canvasFitRef}
+            kitFeedback={experimentKB ? feedbackResult : undefined}
             alignIntegrationCanvas={isLearner && map.type === "INTEGRATION" &&
               (map.status === "DRAFT" || Boolean(deadlineLayout?.restore))}
             deadlineLayout={deadlineLayout}

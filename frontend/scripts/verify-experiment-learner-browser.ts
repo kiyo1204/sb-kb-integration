@@ -4,10 +4,10 @@ import { checkFeedbackHeading } from "./map-readability-check";
 import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { checkIntegrationCanvas, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
-import { chromium } from "playwright";
+import { chromium, type Request } from "playwright";
 import { expect } from "playwright/test";
 import { createServer } from "vite";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { requestDigest } from "../src/client-identity";
@@ -30,9 +30,10 @@ const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL ?? "msedge",
   headless: true,
 });
-const dir =
+const outputRoot =
   process.env.LEARNER_SCREENSHOT_DIR ?? join(tmpdir(), "sbkb-learner-preview");
-await mkdir(dir, { recursive: true });
+await mkdir(outputRoot, { recursive: true });
+const dir = await mkdtemp(join(outputRoot, "attempt-"));
 let releaseDeliveryGate = () => {};
 const deliveryRouteTasks = new Set<Promise<void>>();
 const practiceTrace: { case: string; phase: string; kind: string }[] = [];
@@ -1455,11 +1456,24 @@ learnerFlow: try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 1366, height: 768 });
+  const initialFeedbackRequests: string[] = [];
+  const captureFeedbackRequest = (request: Request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/kit-feedback") ||
+        (request.method() !== "GET" && /^\/api\/(?:concepts|links|maps\/[^/]+\/(?:concepts|links|kit-concepts|kit-links|submit|undo-redo))(?:\/|$)/.test(path))) {
+      initialFeedbackRequests.push(`${request.method()} ${path.endsWith("/kit-feedback") ? "kit-feedback" : "graph-write"}`);
+    }
+  };
+  page.on("request", captureFeedbackRequest);
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
   const inlineFeedback = page.getByRole("region", { name: "Kit-Buildの判定結果" });
   const clearFeedback = inlineFeedback.getByRole("button", { name: "フィードバックを消す", exact: true });
   await inlineFeedback.getByText("不一致", { exact: true }).waitFor();
   await checkFeedbackHeading(inlineFeedback, false);
+  await expect(inlineFeedback).toHaveClass(/learner-kb-feedback/);
+  await expect(inlineFeedback.locator('[role="status"]')).toHaveAttribute("aria-atomic", "true");
+  await expect(clearFeedback).toHaveClass("session-secondary-button");
+  await expect(page.getByRole("button", { name: "一時提出", exact: true })).toHaveCSS("background-color", "rgb(33, 75, 59)");
   assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 0/1");
   assert.doesNotMatch(await inlineFeedback.innerText(), /概念 \d+\/\d+/);
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -1469,6 +1483,8 @@ learnerFlow: try {
   await page.screenshot({ path: join(dir, "kb-mismatch.png"), fullPage: true });
   await clearFeedback.click();
   await inlineFeedback.waitFor({ state: "hidden" });
+  page.off("request", captureFeedbackRequest);
+  assert.deepEqual(initialFeedbackRequests, ["GET kit-feedback"], "checking and clearing must not save or submit a map");
   assert.equal(await page.getByRole("button", { name: "一時提出", exact: true })
     .evaluate((button) => button === document.activeElement), true);
   assert.ok(
