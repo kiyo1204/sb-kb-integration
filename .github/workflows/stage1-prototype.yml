@@ -18,9 +18,13 @@ jobs:
       RESEARCH_BROWSER_CHECKS: '1'
       RESEARCH_SUITE_SKIP_SYNTHETIC_BROWSER: '1'
       BROWSER_CHANNEL: chromium
-      RESEARCH_CHECK_REPORT_PREFIX: ci-current
+      RESEARCH_SUITE_GROUP: group-a
+      RESEARCH_SUITE_ONLY: ''
+      API_PROXY_TARGET: http://127.0.0.1:1
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -41,46 +45,117 @@ jobs:
           npm run typecheck --prefix frontend
           npm run lint --prefix frontend
           npm run build --prefix frontend
+      - name: Prepare isolated research suite target
+        working-directory: backend
+        run: node --import tsx src/scripts/research-suite-mock-target.ts prepare
       - name: Create a new mock database (never a repository DATABASE_URL)
-        run: npm run db:mock --prefix backend -- create --name stage1_mock_ci --mock-data-only
+        run: npm run db:mock --prefix backend -- create --name "$RESEARCH_SUITE_DB_NAME" --mock-data-only
       - name: Apply ordered migrations and verify reset protections
         run: |
-          npm run db:mock --prefix backend -- migrate --name stage1_mock_ci
-          npm run db:mock --prefix backend -- safety --name stage1_mock_ci
-          npm run db:mock --prefix backend -- seed --name stage1_mock_ci
+          npm run db:mock --prefix backend -- migrate --name "$RESEARCH_SUITE_DB_NAME"
+          npm run db:mock --prefix backend -- safety --name "$RESEARCH_SUITE_DB_NAME"
+          npm run db:mock --prefix backend -- seed --name "$RESEARCH_SUITE_DB_NAME"
       - name: Empty legacy stream full API flow
-        run: npm run db:mock --prefix backend -- check --name stage1_mock_ci
+        run: npm run db:mock --prefix backend -- check --name "$RESEARCH_SUITE_DB_NAME"
       - name: Catalog, v5 positions, v6 feedback, v7 survey, old/new flows, replay and browser suite
         env:
           STAGE1_NULL_INTEGRATION_SECONDS_WRITES: '1'
-        run: npm run db:mock --prefix backend -- suite --name stage1_mock_ci
+        run: |
+          suite_tmp="$(mktemp -d /tmp/sbkb-research-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$suite_tmp" || status=1; exit "$status"' EXIT
+          export TMPDIR="$suite_tmp" TMP="$suite_tmp" TEMP="$suite_tmp"
+          npm run db:mock --prefix backend -- suite --name "$RESEARCH_SUITE_DB_NAME"
       - name: Verify unset, disabled and enabled duration writes with the dedicated mock API
-        run: npm run db:mock --prefix backend -- duration-modes --name stage1_mock_ci
+        run: npm run db:mock --prefix backend -- duration-modes --name "$RESEARCH_SUITE_DB_NAME"
       - name: Upload aggregate mock results (no raw event data or credentials)
-        if: always()
+        if: ${{ always() && env.RESEARCH_SUITE_DB_NAME != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: mock-research-event-checks
           path: |
-            docs/ci-current-suite-results.json
-            docs/ci-current-integration-duration-modes.json
-            docs/ci-current-scale-results.json
+            docs/${{ env.RESEARCH_CHECK_REPORT_PREFIX }}-suite-results.json
+            docs/${{ env.RESEARCH_CHECK_REPORT_PREFIX }}-integration-duration-modes.json
+            docs/${{ env.RESEARCH_CHECK_REPORT_PREFIX }}-scale-results.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Remove only this job's dedicated mock container
-        if: always()
+      - name: Remove only this job's dedicated mock container and network
+        if: ${{ always() && env.RESEARCH_SUITE_DB_NAME != '' }}
+        working-directory: backend
+        run: node --import tsx src/scripts/research-suite-mock-target.ts cleanup
+
+  mock-db-secondary-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: development
+      STAGE1_MOCK_DATA: ONLY_SYNTHETIC
+      RESEARCH_BROWSER_CHECKS: '1'
+      RESEARCH_SUITE_SKIP_SYNTHETIC_BROWSER: '1'
+      BROWSER_CHANNEL: chromium
+      RESEARCH_SUITE_GROUP: group-b
+      RESEARCH_SUITE_ONLY: ''
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Static checks and builds
         run: |
-          node --input-type=module <<'NODE'
-          import {existsSync,readFileSync} from 'node:fs';
-          import {execFileSync} from 'node:child_process';
-          const path='.local/mock-reset/stage1_mock_ci.json';
-          if(!existsSync(path))process.exit(0);
-          const m=JSON.parse(readFileSync(path,'utf8'));
-          if(m.name!=='stage1_mock_ci'||!/^[a-f0-9]{64}$/.test(m.containerId))throw new Error('unexpected mock manifest');
-          const c=JSON.parse(execFileSync('docker',['inspect',m.containerId],{encoding:'utf8'}))[0];
-          if(c.Id!==m.containerId||c.Config.Labels['stage1.purpose']!=='isolated-mock-reset'||c.Config.Labels['stage1.nonce']!==m.nonce)throw new Error('mock cleanup identity mismatch');
-          execFileSync('docker',['rm','--force','--volumes',m.containerId],{stdio:'inherit'});
-          NODE
+          npm run typecheck --prefix backend
+          npm run lint --prefix backend
+          npm run build --prefix backend
+          npm run typecheck --prefix frontend
+          npm run lint --prefix frontend
+          npm run build --prefix frontend
+      - name: Prepare isolated research suite target
+        working-directory: backend
+        run: node --import tsx src/scripts/research-suite-mock-target.ts prepare
+      - name: Create a new mock database (never a repository DATABASE_URL)
+        run: npm run db:mock --prefix backend -- create --name "$RESEARCH_SUITE_DB_NAME" --mock-data-only
+      - name: Apply ordered migrations and verify reset protections
+        run: |
+          npm run db:mock --prefix backend -- migrate --name "$RESEARCH_SUITE_DB_NAME"
+          npm run db:mock --prefix backend -- safety --name "$RESEARCH_SUITE_DB_NAME"
+          npm run db:mock --prefix backend -- seed --name "$RESEARCH_SUITE_DB_NAME"
+      - name: Empty legacy stream full API flow
+        run: npm run db:mock --prefix backend -- check --name "$RESEARCH_SUITE_DB_NAME"
+      - name: Catalog, v5 positions, v6 feedback, v7 survey, old/new flows, replay and browser suite
+        env:
+          STAGE1_NULL_INTEGRATION_SECONDS_WRITES: '1'
+        run: |
+          suite_tmp="$(mktemp -d /tmp/sbkb-research-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$suite_tmp" || status=1; exit "$status"' EXIT
+          export TMPDIR="$suite_tmp" TMP="$suite_tmp" TEMP="$suite_tmp"
+          npm run db:mock --prefix backend -- suite --name "$RESEARCH_SUITE_DB_NAME"
+      - name: Verify unset, disabled and enabled duration writes with the dedicated mock API
+        run: npm run db:mock --prefix backend -- duration-modes --name "$RESEARCH_SUITE_DB_NAME"
+      - name: Upload aggregate mock results (no raw event data or credentials)
+        if: ${{ always() && env.RESEARCH_SUITE_DB_NAME != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mock-research-event-checks-secondary
+          path: |
+            docs/${{ env.RESEARCH_CHECK_REPORT_PREFIX }}-suite-results.json
+            docs/${{ env.RESEARCH_CHECK_REPORT_PREFIX }}-integration-duration-modes.json
+            docs/${{ env.RESEARCH_CHECK_REPORT_PREFIX }}-scale-results.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove only this job's dedicated mock container and network
+        if: ${{ always() && env.RESEARCH_SUITE_DB_NAME != '' }}
+        working-directory: backend
+        run: node --import tsx src/scripts/research-suite-mock-target.ts cleanup
 
   synthetic-browser-regressions:
     runs-on: ubuntu-latest
@@ -133,6 +208,28 @@ jobs:
         run: |
           export LEARNER_COMMANDS_OUTPUT="$RUNNER_TEMP/learner-commands-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           node --import tsx scripts/verify-learner-commands-browser.ts
+
+  submission-result-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: development
+      BROWSER_CHANNEL: chromium
+      # Any request missed by the route fixtures fails locally.
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
       - name: Map submission results (synthetic API, 150 cases)
         working-directory: frontend
         env:
@@ -140,6 +237,10 @@ jobs:
           SUBMISSION_VERIFICATION_CASE: ''
         run: |
           export SUBMISSION_VERIFICATION_OUTPUT="$RUNNER_TEMP/submission-result-browser-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Browser profiles and SingletonSocket use a short, unique Linux path.
+          submission_tmp="$(mktemp -d /tmp/sbkb-submit-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$submission_tmp" || status=1; exit "$status"' EXIT
+          export TMPDIR="$submission_tmp" TMP="$submission_tmp" TEMP="$submission_tmp"
           node --import tsx scripts/verify-map-submission-result-browser.ts
 
   run-deletion-regressions:
@@ -369,7 +470,7 @@ jobs:
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,
     # cancelled or failed dependency cannot be reported as a successful check.
-    needs: [mock-db-regressions, synthetic-browser-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions, practice-skip-regressions, adaptive-concept-label-regressions]
+    needs: [mock-db-regressions, mock-db-secondary-regressions, synthetic-browser-regressions, submission-result-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions, practice-skip-regressions, adaptive-concept-label-regressions]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -377,16 +478,20 @@ jobs:
       - name: Require success from all regression jobs
         env:
           MOCK_DB_RESULT: ${{ needs.mock-db-regressions.result }}
+          MOCK_DB_SECONDARY_RESULT: ${{ needs.mock-db-secondary-regressions.result }}
           SYNTHETIC_BROWSER_RESULT: ${{ needs.synthetic-browser-regressions.result }}
+          SUBMISSION_RESULT: ${{ needs.submission-result-regressions.result }}
           RUN_DELETION_RESULT: ${{ needs.run-deletion-regressions.result }}
           INTEGRATION_DISPLAY_RESULT: ${{ needs.integration-display-regressions.result }}
           SB_LINK_EDITOR_RESULT: ${{ needs.sb-link-editor-regressions.result }}
           PRACTICE_SKIP_RESULT: ${{ needs.practice-skip-regressions.result }}
           ADAPTIVE_LABEL_RESULT: ${{ needs.adaptive-concept-label-regressions.result }}
         run: |
-          printf 'Mock DB: %s\nSynthetic browser: %s\nRun deletion: %s\nIntegration display: %s\nSB link editor: %s\nPractice skip: %s\nAdaptive concept labels: %s\n' "$MOCK_DB_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT" "$SB_LINK_EDITOR_RESULT" "$PRACTICE_SKIP_RESULT" "$ADAPTIVE_LABEL_RESULT"
+          printf 'Mock DB: %s\nMock DB secondary: %s\nSynthetic browser: %s\nSubmission results: %s\nRun deletion: %s\nIntegration display: %s\nSB link editor: %s\nPractice skip: %s\nAdaptive concept labels: %s\n' "$MOCK_DB_RESULT" "$MOCK_DB_SECONDARY_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$SUBMISSION_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT" "$SB_LINK_EDITOR_RESULT" "$PRACTICE_SKIP_RESULT" "$ADAPTIVE_LABEL_RESULT"
           test "$MOCK_DB_RESULT" = success &&
+          test "$MOCK_DB_SECONDARY_RESULT" = success &&
           test "$SYNTHETIC_BROWSER_RESULT" = success &&
+          test "$SUBMISSION_RESULT" = success &&
           test "$RUN_DELETION_RESULT" = success &&
           test "$INTEGRATION_DISPLAY_RESULT" = success &&
           test "$SB_LINK_EDITOR_RESULT" = success &&

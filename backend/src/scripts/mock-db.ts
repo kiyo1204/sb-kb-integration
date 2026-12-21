@@ -12,6 +12,10 @@ import { dirname, resolve, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool, type PoolClient } from "pg";
 import {
+  createSuiteNetwork, readSuiteOwner, recordSuiteContainerAttempt,
+  requireLocalDocker, verifySuiteAttempt, verifySuiteContainer, type SuiteOwner,
+} from "./research-suite-mock-target.js";
+import {
   requireDisposableRunDeletionState,
   verifyRunDeletionMockContract,
   verifyRunDeletionAuthMockContract,
@@ -105,7 +109,7 @@ export function parse(args: string[]) {
     throw new Error("execute_only_for_reset");
   return { action, flags, name };
 }
-async function create(name: string, flags: Map<string, string>) {
+async function create(name: string, flags: Map<string, string>, suiteOwner: SuiteOwner | null) {
   if (flags.get("--mock-data-only") !== "true")
     throw new Error("synthetic_attestation_required");
   await mkdir(home, { recursive: true, mode: 0o700 });
@@ -117,8 +121,10 @@ async function create(name: string, flags: Map<string, string>) {
     if (!(e && typeof e === "object" && "code" in e && e.code === "ENOENT"))
       throw e;
   }
-  const nonce = randomBytes(32).toString("hex"),
+  const nonce = suiteOwner?.nonce ?? randomBytes(32).toString("hex"),
     password = randomBytes(32).toString("hex");
+  const suiteNetwork = suiteOwner ? createSuiteNetwork(suiteOwner, docker, process.env) : null;
+  if (suiteOwner && suiteNetwork) recordSuiteContainerAttempt(suiteOwner, suiteNetwork);
   const id = docker([
     "run",
     "--detach",
@@ -128,6 +134,10 @@ async function create(name: string, flags: Map<string, string>) {
     "stage1.purpose=isolated-mock-reset",
     "--label",
     "stage1.nonce=" + nonce,
+    ...(suiteOwner && suiteNetwork ? [
+      "--label", "stage1.suite.group=" + suiteOwner.group,
+      "--network", suiteNetwork,
+    ] : []),
     "-e",
     "POSTGRES_DB=" + name,
     "-e",
@@ -184,6 +194,11 @@ function connect(m: Manifest) {
     !/^[a-f0-9]{64}$/.test(m.nonce)
   )
     throw new Error("invalid_manifest");
+  const suiteOwner = readSuiteOwner(m.name, process.env);
+  if (suiteOwner) {
+    if (suiteOwner.nonce !== m.nonce) throw new Error("research_suite_manifest_mismatch");
+    requireLocalDocker(docker, process.env);
+  }
   const inspected = JSON.parse(docker(["inspect", m.containerId]))[0];
   const labels = inspected.Config.Labels;
   const ports = inspected.NetworkSettings.Ports?.["5432/tcp"];
@@ -200,6 +215,10 @@ function connect(m: Manifest) {
     !/^[0-9]+$/.test(ports[0].HostPort)
   )
     throw new Error("not_dedicated_loopback_mock_container");
+  if (suiteOwner) {
+    const target = verifySuiteContainer(suiteOwner, inspected, docker, true);
+    verifySuiteAttempt(suiteOwner, target.networkId);
+  }
   const env = inspected.Config.Env as string[];
   const find = (key: string) =>
     env.find((s) => s.startsWith(key + "="))?.slice(key.length + 1);
@@ -227,6 +246,7 @@ export function verificationReportPath(kind:"suite-results"|"scale-results"|"inv
 export async function verifyMockTestUrl(url:string){
  const parsed=new URL(url);const name=parsed.pathname.slice(1);
  if(!/^stage1_mock_[a-z0-9_]{1,32}$/.test(name)||parsed.hostname!=="127.0.0.1")throw new Error("not_mock_test_database");
+ readSuiteOwner(name,process.env);
  const m=JSON.parse(await readFile(join(home,name+".json"),"utf8")) as Manifest;
  const actual=connect(m);try{if(actual.url!==url)throw new Error("mock_test_url_mismatch");const c=await actual.pool.connect();try{await guard(c,m);}finally{c.release();}}finally{await actual.pool.end();}
 }
@@ -333,6 +353,10 @@ function child(script: string, url: string, password: string) {
           RUN_DELETION_LEGACY_VERSION: "",
           RUN_DELETION_PREEXISTING: "",
         }),
+        ...(process.env.RESEARCH_SUITE_GROUP === "group-a" ||
+            process.env.RESEARCH_SUITE_GROUP === "group-b"
+          ? { API_PROXY_TARGET: "http://127.0.0.1:1" }
+          : {}),
         DATABASE_URL: url,
         RESEARCHER_API_TOKEN: token,
         API_BIND_ADDRESS: "127.0.0.1",
@@ -355,7 +379,11 @@ export async function main(args: string[]) {
   const { action, flags, name } = parse([...args]);
   if (process.env.DATABASE_URL)
     throw new Error("unset_DATABASE_URL_existing_targets_are_not_supported");
-  if (action === "create") return create(name, flags);
+  const suiteOwner = readSuiteOwner(name, process.env);
+  if (suiteOwner && process.env.API_BASE_URL) throw new Error("unset_inherited_suite_api_target");
+  if (suiteOwner && !["create", "plan", "reset", "migrate", "seed", "check", "safety", "suite", "duration-modes"].includes(action))
+    throw new Error("invalid_research_suite_action");
+  if (action === "create") return create(name, flags, suiteOwner);
   const manifest = JSON.parse(
     await readFile(join(home, name + ".json"), "utf8"),
   ) as Manifest;
