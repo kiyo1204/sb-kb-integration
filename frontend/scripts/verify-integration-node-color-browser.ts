@@ -161,6 +161,12 @@ try {
           page.once("dialog", dialog => dialog.accept());
           await page.locator(".map-editor-drawer").getByRole("button", {name:"削除",exact:true}).click();
           await expect(mergedUi).toHaveCount(0);
+          // Release renders the restored nodes before the history refresh unlocks the editor.
+          // Do not sample the temporary read-only border as the editable reference color.
+          const saveStatus = page.locator(".map-editor-save-status");
+          await expect(saveStatus).toHaveAttribute("role", "status");
+          await expect(saveStatus).toHaveText(/^保存済み$/);
+          await expect(page.locator(".has-integration-sources > .concept-canvas-viewport .concept-canvas:not(.is-read-only)")).toHaveCount(1);
           await verifyColors();
           assert.deepEqual(graphWrites, [
             { method: "POST", path: "/api" + fixture.path + "/concepts/merge" },
