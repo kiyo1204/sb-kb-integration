@@ -126,6 +126,11 @@ try {
   assert.match(diff, /加熱される/); assert.match(diff, /降る/); assert.match(diff, /移動/);
   assert.equal(await page.getByText("状態記録なし", { exact: true }).count(), 0);
   assert.ok(await page.locator(".history-change-tag").filter({ hasText: "＋ 追加" }).count() >= 1, "concept additions have a visible map marker");
+  // Link markers are rendered after the node dimensions have been measured.
+  await withFailureScreenshot(
+    () => page.locator(".history-change-marker").filter({ hasText: "↔ 変更" }).first().waitFor({ state: "visible" }),
+    path => page.screenshot({ path, fullPage: true }),
+  );
   const linkMarkers = await page.locator(".history-change-marker").allTextContents();
   assert.ok(linkMarkers.some(text => text.includes("↔ 変更")), `changed links have a visible map marker; got ${JSON.stringify(linkMarkers)}`);
   for (const [kind, color, line, dash] of [

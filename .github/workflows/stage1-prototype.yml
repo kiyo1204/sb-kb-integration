@@ -467,10 +467,48 @@ jobs:
           export LINK_LABEL_OUTPUT="$directory/results"
           node --import tsx scripts/verify-link-label-placement-browser.ts
 
+  kb-feedback-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_ENV: development
+      BROWSER_CHANNEL: chromium
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: KB feedback parity (synthetic API, browser)
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/kb-feedback-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-XXXXXX")"
+          profile="$(mktemp -d /tmp/kb30-XXXXXX)"
+          trap 'rm -rf -- "$profile"' EXIT
+          export KB_FEEDBACK_OUTPUT="$directory/results"
+          export KB_FEEDBACK_PROFILE_ROOT="$profile"
+          printf 'KB_FEEDBACK_OUTPUT=%s\n' "$KB_FEEDBACK_OUTPUT" >> "$GITHUB_ENV"
+          npm run test:kb-feedback-parity-browser --prefix frontend
+      - name: Upload synthetic KB feedback measurements
+        if: ${{ always() && env.KB_FEEDBACK_OUTPUT != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kb-feedback-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.KB_FEEDBACK_OUTPUT }}/metrics.json
+          if-no-files-found: warn
+          retention-days: 7
+
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,
     # cancelled or failed dependency cannot be reported as a successful check.
-    needs: [mock-db-regressions, mock-db-secondary-regressions, synthetic-browser-regressions, submission-result-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions, practice-skip-regressions, adaptive-concept-label-regressions]
+    needs: [mock-db-regressions, mock-db-secondary-regressions, synthetic-browser-regressions, submission-result-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions, practice-skip-regressions, adaptive-concept-label-regressions, kb-feedback-regressions]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -486,8 +524,9 @@ jobs:
           SB_LINK_EDITOR_RESULT: ${{ needs.sb-link-editor-regressions.result }}
           PRACTICE_SKIP_RESULT: ${{ needs.practice-skip-regressions.result }}
           ADAPTIVE_LABEL_RESULT: ${{ needs.adaptive-concept-label-regressions.result }}
+          KB_FEEDBACK_RESULT: ${{ needs.kb-feedback-regressions.result }}
         run: |
-          printf 'Mock DB: %s\nMock DB secondary: %s\nSynthetic browser: %s\nSubmission results: %s\nRun deletion: %s\nIntegration display: %s\nSB link editor: %s\nPractice skip: %s\nAdaptive concept labels: %s\n' "$MOCK_DB_RESULT" "$MOCK_DB_SECONDARY_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$SUBMISSION_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT" "$SB_LINK_EDITOR_RESULT" "$PRACTICE_SKIP_RESULT" "$ADAPTIVE_LABEL_RESULT"
+          printf 'Mock DB: %s\nMock DB secondary: %s\nSynthetic browser: %s\nSubmission results: %s\nRun deletion: %s\nIntegration display: %s\nSB link editor: %s\nPractice skip: %s\nAdaptive concept labels: %s\nKB feedback: %s\n' "$MOCK_DB_RESULT" "$MOCK_DB_SECONDARY_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$SUBMISSION_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT" "$SB_LINK_EDITOR_RESULT" "$PRACTICE_SKIP_RESULT" "$ADAPTIVE_LABEL_RESULT" "$KB_FEEDBACK_RESULT"
           test "$MOCK_DB_RESULT" = success &&
           test "$MOCK_DB_SECONDARY_RESULT" = success &&
           test "$SYNTHETIC_BROWSER_RESULT" = success &&
@@ -496,4 +535,5 @@ jobs:
           test "$INTEGRATION_DISPLAY_RESULT" = success &&
           test "$SB_LINK_EDITOR_RESULT" = success &&
           test "$PRACTICE_SKIP_RESULT" = success &&
-          test "$ADAPTIVE_LABEL_RESULT" = success
+          test "$ADAPTIVE_LABEL_RESULT" = success &&
+          test "$KB_FEEDBACK_RESULT" = success

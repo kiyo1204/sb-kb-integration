@@ -278,7 +278,8 @@
   background: var(--surface);
 }
 .tutorial-map-editor .kit-feedback-check-button { order: initial; }
-.tutorial-map-editor .kit-feedback-check-button:enabled {
+.tutorial-map-editor .kit-feedback-check-button:enabled,
+.map-editor-page.is-experiment.is-kb.is-learner .kit-feedback-actions > .kit-feedback-check-button:enabled {
   border-color: #214b3b;
   background: #214b3b;
   color: #fff;
@@ -614,3 +615,34 @@
 
 /* Keep previously visited modes mounted but entirely out of layout and focus. */
 .tutorial-practice-panel[hidden] { display: none !important; }
+
+/* Current learner KB feedback uses the practice result layout. */
+.learner-kb-feedback {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.learner-kb-feedback > * {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  .learner-kb-feedback {
+    padding: 8px 10px;
+    gap: 4px 8px;
+  }
+  .learner-kb-feedback .kit-feedback-dialog-content {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .learner-kb-feedback .kit-feedback-dialog-content > p:not(.kit-feedback-result-heading):not(.kit-feedback-counts) {
+    flex-basis: 100%;
+  }
+  .learner-kb-feedback .kit-practice-link-legend {
+    column-gap: 8px;
+  }
+  .learner-kb-feedback .session-secondary-button {
+    white-space: normal;
+  }
+}
