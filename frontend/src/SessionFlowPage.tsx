@@ -3,7 +3,7 @@ import { capturePracticeSkipScope, isPracticeSkipScopeCurrent, practiceSkipStora
 import {Survey,ResearchSurvey} from "./Survey";
 import TutorialPage from "./TutorialPage";
 import CompletedSessionMaps from "./CompletedSessionMaps";
-import type { IntegrationNodeColorMode } from "./integration-display-settings";
+import { integrationDisplayInvalidMessage, readIntegrationDisplaySettings, type IntegrationDisplaySettingsFields } from "./integration-display-settings";
 import { hasCompletedPracticeProgress } from "./practice-completion";
 import { getPracticeOwnerDigest } from "./practice-progress";
 import {LearnerDeliveryStatus,ResearchDeliveryStatus} from "./DeliveryStatus";
@@ -33,7 +33,7 @@ type SessionStage = {
 };
 
 type SessionFlow = {
-  session: {
+  session: IntegrationDisplaySettingsFields & {
     id: string;
     status: SessionStatus;
     startedAt: string | null;
@@ -44,7 +44,6 @@ type SessionFlow = {
     studyGroup: "EXPERIMENTAL" | "CONTROL" | null;
     groupActivitySeconds: number | null;
     integrationDeadlineMode?: "timed" | "manual_only";
-    integrationNodeColorMode?: IntegrationNodeColorMode | null;
   };
   serverNow: string;
   practiceSkipAllowed?: boolean;
@@ -216,11 +215,29 @@ function SessionDashboard({
         if (response.ok) {
           const refreshed = await response.json().catch(() => null) as SessionFlow | null;
           if (!active) return;
-          if (refreshed?.session?.id === sessionId) {
-            setFlow(previous => previous && previous.practiceSkipAllowed !== refreshed.practiceSkipAllowed ? {...previous, practiceSkipAllowed: refreshed.practiceSkipAllowed} : previous);
+          if (refreshed?.session?.id !== sessionId) {
+            setPracticeWaiver(null);
+            if (practiceSkipped) setError("練習の省略許可を再確認できません。");
+            setPracticeConnectionUncertain(true);
+            return;
           }
-          if (practiceSkipped && (refreshed?.session?.id !== sessionId ||
-              refreshed.session.status !== "NOT_STARTED" || refreshed.practiceSkipAllowed !== true)) {
+          // Refresh the display pair together, including invalid values. The
+          // practice render validates the pair and fails closed, not to defaults.
+          setFlow(previous => {
+            if (!previous || (previous.practiceSkipAllowed === refreshed.practiceSkipAllowed &&
+                previous.session.integrationKitDisplayMode === refreshed.session.integrationKitDisplayMode &&
+                previous.session.integrationNodeColorMode === refreshed.session.integrationNodeColorMode)) return previous;
+            return {
+              ...previous,
+              practiceSkipAllowed: refreshed.practiceSkipAllowed,
+              session: {
+                ...previous.session,
+                integrationKitDisplayMode: refreshed.session.integrationKitDisplayMode,
+                integrationNodeColorMode: refreshed.session.integrationNodeColorMode,
+              },
+            };
+          });
+          if (practiceSkipped && (refreshed.session.status !== "NOT_STARTED" || refreshed.practiceSkipAllowed !== true)) {
             setPracticeWaiver(null);
             setError("練習の省略許可を再確認できません。");
           }
@@ -593,17 +610,38 @@ function SessionDashboard({
     return <main className="page session-page"><section className="session-card" role="alert"><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;
   }
   if (practicing) {
+    let integrationDisplaySettings;
+    try {
+      if (flow?.session.id !== sessionId) throw new Error("Session mismatch");
+      integrationDisplaySettings = readIntegrationDisplaySettings(flow.session) ?? undefined;
+    } catch {
+      return (
+        <main className="page session-page">
+          <section className="session-card" role="alert">
+            <p>{integrationDisplayInvalidMessage}</p>
+            <button type="button" onClick={() => setPracticing(false)}>案内へ戻る</button>
+          </section>
+        </main>
+      );
+    }
     return (
       <div className="session-practice-wrapper">
         <div inert={practiceConnectionUncertain}>
-          <TutorialPage key={`${sessionId}:${getPracticeOwnerDigest() ?? "unverified"}`} returnHref={`/sessions/${sessionId}`} practiceSessionId={isLearner ? sessionId : undefined} onCancel={() => {
-            setPracticing(false);
-            setPracticeConnectionUncertain(false);
-          }} onExit={() => {
-            setPracticeCompleted(hasCompletedPracticeProgress(sessionId));
-            setPracticing(false);
-            setPracticeConnectionUncertain(false);
-          }} />
+          <TutorialPage
+            key={`${sessionId}:${getPracticeOwnerDigest() ?? "unverified"}`}
+            returnHref={`/sessions/${sessionId}`}
+            practiceSessionId={isLearner ? sessionId : undefined}
+            integrationDisplaySettings={integrationDisplaySettings}
+            onCancel={() => {
+              setPracticing(false);
+              setPracticeConnectionUncertain(false);
+            }}
+            onExit={() => {
+              setPracticeCompleted(hasCompletedPracticeProgress(sessionId));
+              setPracticing(false);
+              setPracticeConnectionUncertain(false);
+            }}
+          />
         </div>
         {practiceConnectionUncertain && (
           <div className="session-practice-recheck">

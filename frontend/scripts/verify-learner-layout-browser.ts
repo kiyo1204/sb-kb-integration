@@ -353,12 +353,13 @@ try {
         await expect(materials.locator(".map-study-preview")).toHaveCount(1);
         await expect(materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ })).toHaveCount(0);
         assert.equal(priorReferenceRequests, 0);
+        await expect(materials.locator("input[type=range]")).toHaveCount(0);
         if (width !== 390) {
           const materialBounds = await materials.boundingBox();
           const canvasBounds = await canvas.boundingBox();
           assert.ok(materialBounds && canvasBounds && materialBounds.x + materialBounds.width <= canvasBounds.x);
           assert.ok(canvasBounds.width > materialBounds.width);
-          const size = materials.getByRole("slider", { name: "資料の表示サイズ" });
+          const size = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
           await size.press("End");
           const expanded = await materials.boundingBox();
           const remaining = await canvas.boundingBox();
@@ -370,8 +371,8 @@ try {
           await checkIntegrationCanvas(section, "main-reference-max", directory);
           await size.press("Home");
           await checkIntegrationCanvas(section, "main-reference-min");
-          await size.press("ArrowRight");
-          await size.press("ArrowRight");
+          for (let step = 0; step < 16; step++) await size.press("ArrowRight");
+          await expect(size).toHaveAttribute("aria-valuenow", "41");
           await checkIntegrationCanvas(section, "main-reference-standard", directory);
           if (width === 1366) {
             await checkIntegrationCanvasBoundaries(page, section, "main-boundary");

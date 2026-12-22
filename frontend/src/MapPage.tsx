@@ -1,6 +1,6 @@
 import { usesKbOriginColor, usesMergedConceptColor } from "./integration-node-color";
 import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
-import { clampMaterialsSize, materialsMaxSize, materialsWidthPercent } from "./integration-materials-size";
+import { materialsWidthPercent } from "./integration-materials-size";
 import { useCommandGuard, useMapCommands } from "./learner-commands";
 import {
   readIntegrationDisplaySettings,
@@ -9,7 +9,7 @@ import {
   type IntegrationNodeColorMode,
 } from "./integration-display-settings";
 import { LearnerMapActions } from "./LearnerMapControls";
-import { KitPartActions } from "./KitPartActions";
+import { KitLinkEditorFields, KitPartActions, LinkReconnectionStatus } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
 import { confirmDiscardSbLinkName, confirmSbLinkDeletion } from "./sb-link-editor-confirmation";
@@ -4926,12 +4926,14 @@ function MapEditorShell({
       )}
 
       {validReconnection && (
-        <section className="map-editor-link-creation-status" aria-label="保存済みリンクの接続編集">
-          {validReconnection.error && <p role="alert">{validReconnection.error}</p>}
-          {validReconnection.error && !validReconnection.conflicted && validReconnection.sourceConceptId && validReconnection.targetConceptId &&
-            <button type="button" disabled={interactionLocked} onClick={() => void updateReconnection({ ...validReconnection, error: null })}>接続の保存を再試行</button>}
-          <button type="button" disabled={interactionLocked || validReconnection.saving} onClick={cancelReconnection}>接続編集を取消</button>
-        </section>
+        <LinkReconnectionStatus
+          error={validReconnection.error}
+          disabled={interactionLocked || validReconnection.saving}
+          onRetry={!validReconnection.conflicted && validReconnection.sourceConceptId && validReconnection.targetConceptId
+            ? () => void updateReconnection({ ...validReconnection, error: null })
+            : undefined}
+          onCancel={cancelReconnection}
+        />
       )}
       {reconnectionNotice && <p role="status">{reconnectionNotice}</p>}
       {submissionConfirmed &&
@@ -5080,6 +5082,7 @@ function MapEditorShell({
             learnerConnectionGestures={reconnectionAllowed}
             selectedMapConceptId={activeConcept?.id}
             selectedSbLinkId={sbLinkEditor ? activeLink?.id : undefined}
+            selectedKitLinkId={canReturnKitParts ? activeLink?.id : undefined}
             reconnectionDraft={validReconnection}
             onReconnectionStart={reconnectionAllowed ? beginReconnection : undefined}
             onReconnectionUpdate={updateReconnection}
@@ -5316,23 +5319,18 @@ function MapEditorShell({
               )}
 
             {drawer.kind === "edit-link" && activeLink && canReturnKitParts && (
-              <div className="map-editor-drawer-form">
-                <p className="link-label-fixed"><strong>{activeLink.label}</strong></p>
-                <p className="map-editor-drawer-hint">{sourceLabel} → {targetLabel}</p>
-                <KitPartActions
-                  onEditConnection={
-                    reconnectionAllowed
-                      ? () => canvasFitRef.current?.editConnection?.(activeLink)
-                      : undefined
-                  }
-                  editDisabled={
-                    drawerSaving || interactionLocked ||
-                    validReconnection !== null || linkCreation !== null
-                  }
-                  onReturn={() => void handleLinkDelete()}
-                  returnDisabled={drawerSaving || interactionLocked}
-                />
-              </div>
+              <KitLinkEditorFields
+                label={activeLink.label}
+                sourceLabel={sourceLabel}
+                targetLabel={targetLabel}
+                onEditConnection={reconnectionAllowed
+                  ? () => canvasFitRef.current?.editConnection?.(activeLink)
+                  : undefined}
+                editDisabled={drawerSaving || interactionLocked ||
+                  validReconnection !== null || linkCreation !== null}
+                onReturn={() => void handleLinkDelete()}
+                returnDisabled={drawerSaving || interactionLocked}
+              />
             )}
 
             {drawer.kind === "edit-link" && activeLink && !canReturnKitParts && (
@@ -5623,6 +5621,7 @@ export function ConceptCanvas({
   autoPlaceLinkLabels = false,
   selectedMapConceptId,
   selectedSbLinkId,
+  selectedKitLinkId,
   onReconnectionStart,
   onReconnectionUpdate,
   onReconnectionCancel,
@@ -5713,6 +5712,7 @@ export function ConceptCanvas({
   autoPlaceLinkLabels?: boolean;
   selectedMapConceptId?: string;
   selectedSbLinkId?: string;
+  selectedKitLinkId?: string;
   onReconnectionStart?: (link: MapLink, position: Point, automaticallyAdjusted?: boolean) => void;
   onReconnectionUpdate?: (connector: PracticeReconnectionConnector) => void | Promise<void>;
   onReconnectionCancel?: () => void;
@@ -6018,6 +6018,16 @@ export function ConceptCanvas({
     onPracticeKitDraftsChange?.(kitTemporaryConnectors);
   }, [kitTemporaryConnectors, onPracticeKitDraftsChange]);
   const activeReconnectionDraft = reconnectionDraft ?? practiceReconnectionDraft;
+  const editingKitLinkId = mapType === "KB" ? activeReconnectionDraft?.id ?? selectedKitLinkId : undefined;
+  const previousKitLinkId = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const previous = previousKitLinkId.current;
+    previousKitLinkId.current = editingKitLinkId;
+    // Closing the drawer or removing the cancel button can leave focus on body.
+    if (!previous || editingKitLinkId || document.activeElement !== document.body) return;
+    connectorElementsRef.current.get(previous)?.querySelector<HTMLButtonElement>(".link-connector-label")
+      ?.focus({ preventScroll: true });
+  }, [editingKitLinkId]);
   const temporaryConnectors = activeReconnectionDraft ? [...creationConnectors, activeReconnectionDraft] : creationConnectors;
   const automaticLinkCenters = useLinkLabelPlacement({
     mapId, enabled: autoPlaceLinkLabels,
@@ -6488,7 +6498,7 @@ export function ConceptCanvas({
     endpoint: "source" | "target",
     start: Point,
   ) {
-    if (readOnly || (kind === "saved" && (reconnectionDraft || (mapType === "PRIOR" && practiceReconnectionDraft))) || !event.isPrimary || event.button !== 0) return;
+    if (readOnly || (kind === "saved" && activeReconnectionDraft) || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     const handleBounds = event.currentTarget.getBoundingClientRect();
@@ -6650,7 +6660,7 @@ export function ConceptCanvas({
     }
     if (connector.kind === "reconnect") {
       if (!readOnly) {
-        if (practiceReconnectionDraft?.id === connector.id && updated.sourceConceptId && updated.targetConceptId) {
+        if (practiceReconnectionDraft?.id === connector.id && mapType !== "KB" && updated.sourceConceptId && updated.targetConceptId) {
           await onReconnectionUpdate?.(updated);
           setLinkConnectorPositions((current) => new Map(current).set(connector.id, updated.position));
         } else {
@@ -6803,6 +6813,7 @@ export function ConceptCanvas({
 
   function selectLink(link: MapLink) {
     if (
+      (mapType === "KB" && activeReconnectionDraft) ||
       positionSaving ||
       labelSaving ||
       deletingConceptId !== null ||
@@ -7413,6 +7424,7 @@ export function ConceptCanvas({
     if (
       readOnly ||
       !canMoveConnector ||
+      (mapType === "KB" && kind === "saved" && activeReconnectionDraft) ||
       activeConnectorDragRef.current !== null ||
       positionSaving ||
       !event.isPrimary ||
@@ -7628,34 +7640,16 @@ export function ConceptCanvas({
           </div>
         )}
         <div id={materialsId} className="integration-materials-content" data-open={materialsOpen}>
-          {integrationKbReference && (
-            <>
-              {!kitOnly && (
-                <div className="integration-source-tabs" role="group" aria-label="表示する資料">
-                  <button ref={referenceButton} type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
-                    disabled={!canShowKbReference} onClick={() => {
-                      setPaletteSearchSize(undefined);
-                      setShowKbReference(true);
-                    }}>{showLegacySb ? "参照マップ" : "KBマップを参照"}</button>
-                  <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
-                    onClick={() => setShowKbReference(false)}>キット一覧</button>
-                </div>
-              )}
-              {kbReferenceVisible && <label className="integration-materials-size">
-                表示サイズ
-                <input type="range" min={0} max={materialsMaxSize} step="any" value={materialsSize}
-                  aria-label="資料の表示サイズ"
-                  aria-valuetext={Number.isInteger(materialsSize) ? `${materialsSize + 1} / 5` : `資料幅 ${Math.round(materialsWidthPercent(materialsSize))}%`}
-                  onChange={(event) => setMaterialsSize(clampMaterialsSize(event.currentTarget.valueAsNumber))}
-                  onKeyDown={(event) => {
-                    if (!["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(event.key)) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const decrease = event.key === "ArrowLeft" || event.key === "ArrowDown";
-                    setMaterialsSize((size) => clampMaterialsSize(size + (decrease ? -1 : 1)));
-                  }} />
-              </label>}
-            </>
+          {integrationKbReference && !kitOnly && (
+            <div className="integration-source-tabs" role="group" aria-label="表示する資料">
+              <button ref={referenceButton} type="button" className="session-secondary-button" aria-pressed={Boolean(kbReferenceVisible)}
+                disabled={!canShowKbReference} onClick={() => {
+                  setPaletteSearchSize(undefined);
+                  setShowKbReference(true);
+                }}>{showLegacySb ? "参照マップ" : "KBマップを参照"}</button>
+              <button type="button" className="session-secondary-button" aria-pressed={!kbReferenceVisible}
+                onClick={() => setShowKbReference(false)}>キット一覧</button>
+            </div>
           )}
           {integrationKbReference && kbReferenceVisible && (
             <section className="integration-reference-maps" aria-label={showLegacySb ? "参照マップ" : "KB参照マップ"}
@@ -8272,7 +8266,7 @@ export function ConceptCanvas({
               <button
                 type="button"
                 className="link-connector-label"
-                aria-label={connector.kind === "reconnect" && mapType !== "PRIOR" && practiceReconnectionDraft?.id !== connector.id
+                aria-label={connector.kind === "reconnect" && mapType !== "PRIOR" && (mapType === "KB" || practiceReconnectionDraft?.id !== connector.id)
                   ? `${connector.label}の接続編集中`
                   : canMoveConnector ? `${connector.label}の中央をドラッグして移動` : connector.label}
                 style={canMoveConnector ? undefined : { cursor: "default" }}
@@ -8332,7 +8326,7 @@ export function ConceptCanvas({
               >
                 ×
               </button>
-              {connector.error && (connector.kind !== "reconnect" || practiceReconnectionDraft?.id === connector.id) && (
+              {connector.error && (connector.kind !== "reconnect" || (mapType !== "KB" && practiceReconnectionDraft?.id === connector.id)) && (
                 <span className="temporary-connector-error" role="alert">
                   {connector.error}
                 </span>

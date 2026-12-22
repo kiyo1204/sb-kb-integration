@@ -253,8 +253,10 @@ try {
       } else {
         await expect(referenceButton).toBeVisible();
         await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
+        await expect(materials.locator("input[type=range]")).toHaveCount(0);
         if (!skipped && !failKb) {
-          await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toBeVisible();
+          await expect(reference.locator(".map-study-preview .concept-canvas-viewport"))
+            .toHaveCSS("height", width > 720 ? "292px" : "240px");
         }
         await expectKbReads(fixture, skipped ? 0 : 1);
         await page.screenshot({ path: join(output, "reference-" + index + ".png"), fullPage: true });
@@ -402,12 +404,7 @@ try {
       await openMaterials();
       if (resize) {
         await expect(materials.getByRole("separator", { name: "統合マップの資料幅を調整" })).toHaveAttribute("aria-valuenow", "41");
-        if (kitOnly) {
-          await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveCount(0);
-        } else {
-          // The reference size remains available in the DOM when a skipped reference hides it.
-          await expect(materials.locator(".integration-materials-size input")).toHaveValue("2");
-        }
+        await expect(materials.locator("input[type=range]")).toHaveCount(0);
       }
       if (kitOnly) {
         await assertKitOnly();
@@ -448,7 +445,8 @@ try {
         await page.evaluate((token) => sessionStorage.setItem("stage1-access-token", token), active.token);
         await go();
         await expect(reference.getByText("本人の人工KB", { exact: true })).toBeVisible();
-        await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveValue("2");
+        await expect(materials.locator("input[type=range]")).toHaveCount(0);
+        await expect(materials.getByRole("separator")).toHaveAttribute("aria-valuenow", "41");
         await expectKbReads(active, 1);
         assert.equal(active.sb, 0);
         assert.equal(fixture.kb, 0);

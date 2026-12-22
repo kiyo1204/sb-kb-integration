@@ -4,7 +4,7 @@ import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./L
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
 import { confirmDiscardSbLinkName, confirmSbLinkDeletion } from "./sb-link-editor-confirmation";
-import { KitPartActions } from "./KitPartActions";
+import { KitLinkEditorFields, KitPartActions, LinkReconnectionStatus } from "./KitPartActions";
 import { readKitLinkResults } from "./kit-link-results";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -16,6 +16,7 @@ import {
   type PracticeReconnectionConnector,
   type PracticeReconnectionDraft,
 } from "./MapPage";
+import type { IntegrationDisplaySettings } from "./integration-display-settings";
 import IntegrationPractice from "./IntegrationPractice";
 import { markPracticeCompleted } from "./practice-completion";
 import { newClientId } from "./client-identity";
@@ -77,6 +78,7 @@ const photosynthesisPracticeTasks: KitPracticeTask[] = [
 type TutorialPageProps = {
   returnHref: string;
   practiceSessionId?: string;
+  integrationDisplaySettings?: IntegrationDisplaySettings;
   onExit?: () => void;
   onCancel?: () => void;
 };
@@ -84,6 +86,7 @@ type TutorialPageProps = {
 export default function TutorialPage({
   returnHref,
   practiceSessionId,
+  integrationDisplaySettings,
   onExit,
   onCancel,
 }: TutorialPageProps) {
@@ -126,7 +129,6 @@ export default function TutorialPage({
     return null;
   });
   const [finishError, setFinishError] = useState<string | null>(null);
-  const navigationHeading = useRef<HTMLHeadingElement>(null);
   const selectedMapHeading = useRef<HTMLHeadingElement>(null);
   const pendingHeadingFocus = useRef<{ from: Element | null } | null>(null);
 
@@ -204,13 +206,10 @@ export default function TutorialPage({
           >
             <header className="tutorial-map-heading">
               <h1 ref={mode === step.mode ? selectedMapHeading : undefined} tabIndex={-1} aria-label={`${step.title}の練習`}>{step.title}</h1>
-              <button type="button" onClick={() => navigationHeading.current?.focus()}>
-                操作練習に戻る
-              </button>
             </header>
             {storageNotice && <p className="tutorial-storage-notice" role="alert">{storageNotice}</p>}
             {step.mode === "INTEGRATION" ? (
-              <IntegrationPractice key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} active={mode === "INTEGRATION"} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
+              <IntegrationPractice integrationDisplaySettings={integrationDisplaySettings} key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:INTEGRATION`} active={mode === "INTEGRATION"} sessionId={practiceSessionId} sbProgress={latestSbPractice} kbProgress={latestKbPractice} onComplete={completeStep} retainedTasks={retainedTasks.INTEGRATION} />
             ) : step.mode === "PRIOR" ? (
               <SbPracticeCanvas key={`${practiceSessionId ?? "standalone"}:${ownerDigest ?? "unverified"}:PRIOR`} active={mode === "PRIOR"} sessionId={practiceSessionId} onProgress={rememberSbPractice} onComplete={completeStep} retainedTasks={retainedTasks.PRIOR} />
             ) : (
@@ -228,7 +227,7 @@ export default function TutorialPage({
         ))}
       </section>
       <section className="tutorial-navigation" aria-labelledby="tutorial-navigation-heading">
-        <h2 id="tutorial-navigation-heading" ref={navigationHeading} tabIndex={-1}>操作の練習</h2>
+        <h2 id="tutorial-navigation-heading">操作の練習</h2>
         {finishError && <p role="alert">{finishError}</p>}
         <nav
           className="assessment-actions tutorial-controls"
@@ -616,7 +615,6 @@ function SbPracticeCanvas({
               autoPlaceLinkLabels
               mapId={mapId}
               mapType="PRIOR"
-              showMapContents={active}
               showZoomControls
               concepts={canvasConcepts}
               links={links}
@@ -801,6 +799,7 @@ function KitPracticeCanvas({
   const [error, setError] = useState<string | null>(null);
   const [checkingVisit, setCheckingVisit] = useState<number | null>(null);
   const [reconnectionDraft, setReconnectionDraft] = useState<PracticeReconnectionDraft | null>(null);
+  const [reconnectionNotice, setReconnectionNotice] = useState<string | null>(null);
   const [linkFeedback, setLinkFeedback] = useState<{
     structure: string;
     results: ReadonlyMap<string, boolean> | null;
@@ -846,10 +845,12 @@ function KitPracticeCanvas({
   );
 
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }, positionWasAutomaticallyAdjusted = false) {
-    if (reconnectionDraft) return;
+    if (reconnectionDraft || storageBlocked) return;
     requestId.current += 1;
     setCheckingVisit(null);
     setSelectedLinkId(null);
+    setSelectedConceptId(null);
+    setReconnectionNotice(null);
     setReconnectionDraft({
       id: link.id,
       kind: "reconnect",
@@ -909,6 +910,7 @@ function KitPracticeCanvas({
     try {
       await savePracticeReconnection(current.original, next.sourceConceptId, next.targetConceptId, practiceReconnectionPosition(next));
       setReconnectionDraft((draft) => draft?.id === connector.id ? null : draft);
+      setReconnectionNotice("接続を保存しました。");
     } catch (error) {
       setReconnectionDraft((draft) => draft?.id === connector.id
         ? { ...next, saving: false, error: error instanceof Error ? error.message : "リンクを再接続できませんでした。" }
@@ -1013,6 +1015,16 @@ function KitPracticeCanvas({
     setError(null);
   }
 
+  function cancelKitReconnection() {
+    if (!reconnectionDraft || reconnectionDraft.saving || storageBlocked) return;
+    // After a failed write, confirm the saved local record before reporting
+    // restoration. A failed re-read must not be presented as saved.
+    if (status === "write-error" && !retry()) return;
+    invalidateResult();
+    setReconnectionDraft(null);
+    setReconnectionNotice("接続編集を取消し、保存済みの接続へ戻しました。");
+  }
+
   const correctionHint = result?.matched && !hasFullPlacementMismatch
     ? "「必要とする」の両端を一度逆に接続して判定し、正しい向きに戻して再判定してください。"
     : null;
@@ -1021,7 +1033,9 @@ function KitPracticeCanvas({
     <>
       <div className="map-editor-page is-experiment is-kb is-learner tutorial-map-editor">
         <LearnerMapActions>
-          <PracticeSaveStatus saved={saved} />
+          {reconnectionDraft
+            ? <span className="tutorial-save-status" role="status">接続編集中・未保存</span>
+            : <PracticeSaveStatus saved={saved} />}
           <section className="kit-feedback-actions" aria-label="キットの一致確認">
             <KitBuildFeedbackCheckButton
               disabled={checking || storageBlocked || Boolean(reconnectionDraft?.saving)}
@@ -1041,13 +1055,23 @@ function KitPracticeCanvas({
         {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
         {checking && <p role="status">確認中…</p>}
         {error && <p role="alert">{error}</p>}
+        {reconnectionNotice && <p role="status">{reconnectionNotice}</p>}
+        {reconnectionDraft && (
+          <LinkReconnectionStatus
+            error={reconnectionDraft.error}
+            disabled={storageBlocked || reconnectionDraft.saving}
+            onRetry={reconnectionDraft.sourceConceptId && reconnectionDraft.targetConceptId
+              ? () => void handleReconnectionUpdate({ ...reconnectionDraft, error: null })
+              : undefined}
+            onCancel={cancelKitReconnection}
+          />
+        )}
         <div className={`map-editor-workspace${selectedLink || selectedConcept ? " has-drawer" : ""}`}>
           <div className="map-editor-canvas-column">
             <ConceptCanvas
               autoPlaceLinkLabels
               mapId="tutorial-photosynthesis-kb"
               mapType="KB"
-              showMapContents={active}
               practiceLinkResults={linkResults}
               kitMismatchLabel="誤接続"
               kitFeedback={(result || visibleFeedback) && (
@@ -1195,22 +1219,23 @@ function KitPracticeCanvas({
               }))}
               onMapLinkCreate={async () => undefined}
               onMapLinkSelect={(link) => {
-                if (!reconnectionDraft) {
-                  setSelectedConceptId(null);
-                  setSelectedLinkId(link.id);
-                }
+                if (reconnectionDraft || storageBlocked) return false;
+                setSelectedConceptId(null);
+                setSelectedLinkId(link.id);
               }}
               onMapConceptSelect={(concept) => {
+                if (reconnectionDraft || storageBlocked) return;
                 setSelectedConceptId(concept.id);
                 setSelectedLinkId(null);
                 setReturnError(null);
               }}
               learnerConnectionGestures
               selectedMapConceptId={selectedConcept?.id}
+              selectedKitLinkId={selectedLink?.id}
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
               onReconnectionUpdate={handleReconnectionUpdate}
-              onReconnectionCancel={() => { invalidateResult(); setReconnectionDraft(null); }}
+              onReconnectionCancel={cancelKitReconnection}
             />
           </div>
           {selectedConcept && (
@@ -1247,22 +1272,22 @@ function KitPracticeCanvas({
                 <h2>リンクを編集</h2>
                 <button type="button" aria-label="編集欄を閉じる" onClick={() => setSelectedLinkId(null)}>×</button>
               </div>
-              <div className="map-editor-drawer-form">
-                <p className="link-label-fixed"><strong>{selectedLink.label}</strong></p>
-                <KitPartActions
-                  onEditConnection={() => canvasTools.current?.editConnection?.(selectedLink)}
-                  onReturn={() => {
-                    if (update((current) => ({
-                      ...current,
-                      placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
-                      lastResult: null,
-                    }))) {
-                      invalidateResult();
-                      setSelectedLinkId(null);
-                    }
-                  }}
-                />
-              </div>
+              <KitLinkEditorFields
+                label={selectedLink.label}
+                sourceLabel={concepts.find(c => c.id === selectedLink.sourceConceptId)?.label ?? "概念が見つかりません"}
+                targetLabel={concepts.find(c => c.id === selectedLink.targetConceptId)?.label ?? "概念が見つかりません"}
+                onEditConnection={() => canvasTools.current?.editConnection?.(selectedLink)}
+                onReturn={() => {
+                  if (update((current) => ({
+                    ...current,
+                    placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
+                    lastResult: null,
+                  }))) {
+                    invalidateResult();
+                    setSelectedLinkId(null);
+                  }
+                }}
+              />
             </aside>
           )}
         </div>
