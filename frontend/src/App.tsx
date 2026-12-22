@@ -125,7 +125,11 @@ export default function App() {
     }
   }
 
-  if (window.location.pathname === "/tutorial") {
+  // A restored experiment learner must enter through the existing session/client
+  // gate; showing standalone practice while /api/me is pending would ignore the
+  // session's configured integration materials.
+  if (window.location.pathname === "/tutorial" &&
+      (!token || (principal && principal.protocolKey !== "SBKB_INTEGRATION_V1"))) {
     return <TutorialPage returnHref={principal?.role === "learner" && principal.sessionId ? `/sessions/${principal.sessionId}` : "/"} />;
   }
   if (!token) {
@@ -279,14 +283,17 @@ function ResearcherOnly({ children }: { children: ReactNode }) {
 }
 
 function RouteNotFound() {
+  const tutorial = window.location.pathname === "/tutorial";
   return (
     <main className="page">
       <section className="status-card" aria-labelledby="route-error-title">
         <p className="eyebrow">研究用システム</p>
-        <h1 id="route-error-title">ページが見つかりません</h1>
-        <p className="description">URLを確認してください。</p>
+        <h1 id="route-error-title">{tutorial ? "練習へのアクセスを確認できませんでした" : "ページが見つかりません"}</h1>
+        <p className="description">
+          {tutorial ? "通信状態を確認して、トップ画面でアクセスコードを再入力してください。" : "URLを確認してください。"}
+        </p>
         <a className="demo-map-link" href="/">
-          トップへ戻る
+          {tutorial ? "トップへ戻って再入力する" : "トップへ戻る"}
         </a>
       </section>
     </main>

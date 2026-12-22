@@ -2399,6 +2399,11 @@ span.kit-practice-feedback.is-mismatch::before {
     min-height: clamp(280px, 100vh - 300px, 399px);
     max-height: none;
   }
+
+  /* Use the former size control's 52px for the KB preview in the shared row. */
+  .is-experiment.is-integration.is-learner .align-integration-canvas .integration-reference-maps .map-study-preview .concept-canvas-viewport {
+    height: calc(var(--integration-reference-height) + 52px);
+  }
 }
 
 .integration-materials-heading,
@@ -2432,33 +2437,12 @@ span.kit-practice-feedback.is-mismatch::before {
   color: white;
 }
 
-.integration-materials-size {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 8px;
-  font-size: 0.875rem;
-}
-
-.integration-materials-size input {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
 .integration-materials .integration-materials-toggle {
   display: none;
 }
 
 .integration-materials .integration-reference-maps {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.integration-materials-content:has(> .integration-reference-maps > p:only-child) > .integration-materials-size {
-  display: none;
 }
 
 .integration-materials .integration-reference-maps .map-study-preview .concept-canvas-viewport {

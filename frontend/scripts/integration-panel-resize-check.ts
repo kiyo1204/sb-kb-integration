@@ -157,15 +157,13 @@ export async function verifyIntegrationPanelResize(
     await confirmReferenceReady();
     await expect.poll(async () => (await read()).width).toBe(beforeSwitch.width);
     await screenshot("kb-reference");
-    if (await slider.isVisible()) {
-      await slider.press("End");
-      await widthIs(57);
-      await slider.press("Home");
-      await widthIs(25);
-      await handle.press("Home");
-      for (let i = 0; i < 17; i++) await handle.press("ArrowRight");
-      await widthIs(42);
-    }
+    await expect(slider).toHaveCount(0);
+    await handle.press("End");
+    await widthIs(57);
+    await handle.press("Home");
+    await widthIs(25);
+    for (let i = 0; i < 17; i++) await handle.press("ArrowRight");
+    await widthIs(42);
     await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
     await expect(slider).toHaveCount(0);
     await expect.poll(async () => (await read()).width).toBe(beforeSwitch.width);

@@ -2,7 +2,8 @@ import { useCommandGuard } from "./learner-commands";
 import { practiceReconnectionPosition } from "./link-label-placement";
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { IntegrationDisplaySettings } from "./integration-display-settings";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
 import {
   ConceptCanvas,
@@ -84,6 +85,7 @@ const tasks: PracticeTask[] = [
 export default function IntegrationPractice({
   active,
   sessionId,
+  integrationDisplaySettings,
   sbProgress,
   kbProgress,
   onComplete,
@@ -91,6 +93,7 @@ export default function IntegrationPractice({
 }: {
   active: boolean;
   sessionId?: string;
+  integrationDisplaySettings?: IntegrationDisplaySettings;
   sbProgress: SbPracticeProgress;
   kbProgress: KitPracticeProgress;
   onComplete: (step: "INTEGRATION") => void;
@@ -104,6 +107,12 @@ export default function IntegrationPractice({
     isValidIntegrationPracticeProgress,
   );
   const { concepts, completed, submitted } = progress;
+  const kitOnly = integrationDisplaySettings?.integrationKitDisplayMode === "kit_only";
+  // Keep display attributes out of the strictly validated practice record.
+  const canvasConcepts = useMemo(() => concepts.map(concept => ({
+    ...concept,
+    hasKbKitOrigin: exerciseSide(concept) === "KB" || integrationConceptKitItemIds(concept).length > 0,
+  })), [concepts]);
   const usedKitConceptItemIds = new Set(concepts.flatMap(integrationConceptKitItemIds));
   const achievements = new Set([...completed, ...retainedTasks]);
   const links = progress.links ?? [];
@@ -375,15 +384,15 @@ export default function IntegrationPractice({
               autoPlaceLinkLabels
               mapId={practiceIntegrationMapId}
               mapType="INTEGRATION"
-              showMapContents={active}
+              integrationDisplaySettings={integrationDisplaySettings}
               showZoomControls
-              concepts={concepts}
+              concepts={canvasConcepts}
               displayLabelsByConceptId={displayLabelsByConceptId}
               links={links}
               learnerPalette
               kitDefinitionName="練習用キット：光合成"
               alignIntegrationCanvas
-              integrationKbReference={{ snapshot: kbProgress.placedConcepts.length ? {
+              integrationKbReference={{ snapshot: !kitOnly && kbProgress.placedConcepts.length ? {
                 mapId: "tutorial-photosynthesis-kb",
                 mapType: "KB",
                 concepts: kbProgress.placedConcepts.map(({ concept }) => ({

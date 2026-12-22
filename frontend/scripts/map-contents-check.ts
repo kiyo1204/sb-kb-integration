@@ -79,21 +79,29 @@ export async function setupSubmittedContents(
   return { path: "/maps/" + mapId, graph, requests };
 }
 
-async function setupPracticeContents(page: Page, dataset: "a" | "c") {
+async function setupPracticeContents(page: Page, dataset: "a" | "c", settings: {
+  integrationKitDisplayMode: "kit_only" | "kb_and_kit" | null;
+  integrationNodeColorMode: "by_origin" | "uniform" | null;
+}) {
   const token = "TEST_ONLY_MAP_CONTENTS";
   const digest = createHash("sha256").update(token).digest("hex");
   const graph = denseGraph(dataset);
   const practiceMap = {
     taskSetVersion: 4,
-    concepts: graph.concepts.map(({ id, label, positionX, positionY, createdAt, updatedAt }) => ({
-      id: "practice-" + id, label, positionX, positionY, createdAt, updatedAt, practiceOrigin: "SB_COPY",
+    concepts: graph.concepts.map(({ id, label, positionX, positionY, createdAt, updatedAt }, i) => ({
+      id: "practice-" + id, label, positionX, positionY, createdAt, updatedAt,
+      ...(i === 1 ? { practiceOrigin: "KIT", kitConceptItemId: photosynthesisKitConcepts[0].kitConceptItemId }
+        : i === 2 ? { practiceOrigin: "MERGED", isMergeResult: true,
+            mergedSourceIds: ["practice-source-a", "practice-source-b"],
+            mergedKitConceptItemIds: [photosynthesisKitConcepts[1].kitConceptItemId] }
+        : { practiceOrigin: "SB_COPY" }),
     })),
     links: graph.links.map(({ id, sourceConceptId, targetConceptId, label, labelPositionX, labelPositionY }) => ({
       id: "practice-" + id, mapId: "practice-integration", label,
       sourceConceptId: "practice-" + sourceConceptId, targetConceptId: "practice-" + targetConceptId,
       ...(labelPositionX === null ? {} : { labelPositionX, labelPositionY }),
     })),
-    completed: [], submitted: false, linkCreation: null,
+    completed: ["kit.import", "merge"], submitted: false, linkCreation: null,
   };
   const placedConcepts = photosynthesisKitConcepts.slice(0, 3).map(({ kitConceptItemId, label }, index) => ({
     kitConceptItemId, concept: { id: "practice-kb-" + index, label,
@@ -138,7 +146,7 @@ async function setupPracticeContents(page: Page, dataset: "a" | "c") {
     } });
     if (path.endsWith("/flow")) return route.fulfill({ json: {
       session: { id: sessionId, status: "NOT_STARTED", protocolKey: "SBKB_INTEGRATION_V1",
-        studyGroup: null, integrationDeadlineMode: "manual_only" },
+        studyGroup: null, integrationDeadlineMode: "manual_only", ...settings },
       stages: [], currentStage: null, nextStage: null, currentMapSubmitted: false, serverNow: stamp,
     } });
     return route.fulfill({ json: {} });
@@ -153,13 +161,35 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
       const context = await browser.newContext({ viewport: { width, height: width === 1920 ? 1080 : width === 1440 ? 900 : width === 768 ? 1024 : width === 390 ? 844 : 768 } });
       try {
         const page = await context.newPage();
-        const { graph, requests } = await setupPracticeContents(page, dataset);
+        const legacy = width === 320 || width === 1440;
+        const kitOnly = !legacy && dataset === "c";
+        const color = !legacy && (width === 1366 || width === 390);
+        const { graph, requests } = await setupPracticeContents(page, dataset, {
+          integrationKitDisplayMode: legacy ? null : kitOnly ? "kit_only" : "kb_and_kit",
+          integrationNodeColorMode: legacy ? null : color ? "by_origin" : "uniform",
+        });
         await page.goto(new URL("/sessions/" + sessionId, base).href);
         await page.getByRole("button", { name: /練習を開く/ }).click();
-        const opener = page.getByRole("button", { name: contentsName, exact: true });
-        await expect(opener).toHaveAttribute("aria-expanded", "false");
-        const panel = page.getByRole("region", { name: contentsName, exact: true });
-        const picker = panel.getByLabel("全文を読む対象");
+        const materials = page.getByRole("region", { name: "統合に使う資料" });
+        await expect(materials).toBeVisible();
+        const requestStart = requests.length;
+        const toggle = materials.getByRole("button", { name: "資料を開く" });
+        if (await toggle.isVisible()) await toggle.click();
+        const tabs = materials.getByRole("group", { name: "表示する資料" });
+        await expect(tabs).toHaveCount(kitOnly ? 0 : 1);
+        await expect(materials.locator("input[type=range]")).toHaveCount(0);
+        if (!kitOnly) {
+          await tabs.getByRole("button", { name: "KBマップを参照" }).click();
+          await expect(materials.locator(".map-study-preview")).toBeVisible();
+          await expect(materials.locator(".map-study-preview .concept-canvas-viewport"))
+            .toHaveCSS("height", width > 720 ? "292px" : "240px");
+          await expect(materials.locator("input[type=range]")).toHaveCount(0);
+          await tabs.getByRole("button", { name: "キット一覧" }).click();
+        }
+        await expect(materials.locator(".map-study-preview")).toHaveCount(0);
+        await expect(materials.locator(".learner-kit-palette")).toBeVisible();
+        const close = materials.getByRole("button", { name: "資料を閉じる" });
+        if (await close.isVisible()) await close.click();
         const canvas = page.locator(".tutorial-practice-panel:not([hidden]) .map-editor-canvas-column > .concept-canvas-section > .concept-canvas-viewport > .concept-canvas");
         const state = () => canvas.evaluate((el) => ({
           zoom: getComputedStyle(el).zoom,
@@ -167,52 +197,46 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
           locations: [...el.querySelectorAll<HTMLElement>(".concept-node, .link-connector")].map(({ style }) => [style.left, style.top]),
           arrows: [...el.querySelectorAll("path[marker-end]")].map((arrow) => arrow.getAttribute("d")),
         }));
-        const requestStart = requests.length;
+        const nodes = canvas.locator(".concept-node");
+        await expect(nodes).toHaveCount(graph.concepts.length);
+        await expect(nodes.nth(0)).toHaveCSS("background-color", "rgb(255, 255, 255)");
+        const kbColor = color ? "rgb(255, 237, 213)" : "rgb(255, 255, 255)";
+        const mergedColor = color ? "rgb(237, 233, 254)" : "rgb(255, 255, 255)";
+        await expect(nodes.nth(1)).toHaveCSS("background-color", kbColor);
+        await expect(nodes.nth(2)).toHaveCSS("background-color", mergedColor);
+        const borders = color
+          ? ["rgb(101, 119, 139)", "rgb(234, 88, 12)", "rgb(139, 92, 246)"]
+          : Array(3).fill("rgb(52, 92, 73)");
+        for (const index of [0, 1, 2]) {
+          await expect(nodes.nth(index)).toHaveCSS("border-top-color", borders[index]);
+        }
+        for (const index of [1, 2]) {
+          await nodes.nth(index).press("Enter");
+          await expect(nodes.nth(index)).toHaveCSS("background-color", "rgb(239, 246, 255)");
+          await expect(nodes.nth(index)).toHaveCSS("border-top-color", "rgb(29, 78, 216)");
+          await page.getByRole("button", { name: "編集を閉じる", exact: true }).click();
+          await expect(nodes.nth(index)).toHaveCSS("background-color", index === 1 ? kbColor : mergedColor);
+          await expect(nodes.nth(index)).toHaveCSS("border-top-color", borders[index]);
+        }
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
         for (const zoom of [1, .5, .75, 1.25, 1.5]) {
           await canvas.evaluate((el: HTMLElement, scale) => {
             el.style.zoom = String(scale);
             el.parentElement!.scrollTo(24, 33);
           }, zoom);
-          await opener.scrollIntoViewIfNeeded();
+          await canvas.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
           const oldPageY = await page.evaluate(() => scrollY);
           const original = await state();
           if (width === 390 && zoom === 1) {
             assert.deepEqual(original.inner, [24, 33], "exercise scroll preservation with both axes scrolled");
           }
-          await opener.press("Enter");
-          await expect(panel).toBeFocused();
-          await page.keyboard.press("Tab");
-          await expect(panel.getByRole("button", { name: "閉じる" })).toBeFocused();
-          await page.keyboard.press("Shift+Tab");
-          await expect(opener).toBeFocused();
-          await expect(panel.getByText(`概念 6件・関係語 ${graph.links.length}件`, { exact: true })).toBeVisible();
-          const labels = graph.concepts.map(({ label }, i) => dataset === "c" && i < 3 ? `水 (${i + 1})` : label);
-          if (zoom === 1) {
-            for (const [i, label] of labels.entries()) {
-              await picker.selectOption(`concept:${i}`);
-              await expect(panel.locator(".map-contents-full")).toHaveText(label, { useInnerText: true });
-            }
-            for (const [i, link] of graph.links.entries()) {
-              await picker.selectOption(`link:${i}`);
-              await expect(panel.locator("dd")).toHaveText([labels[link.from], link.label, labels[link.to]]);
-              await expect(panel.getByText("自己ループ", { exact: true })).toHaveCount(link.from === link.to ? 1 : 0);
-              await expect(panel.getByText("平行リンク", { exact: true })).toHaveCount(dataset === "c" && i < 2 ? 1 : 0);
-            }
-            assert.doesNotMatch(await panel.innerText(), /未配置|hidden-source-example|internal-example/);
-          }
-          await picker.selectOption("link:0");
-          await panel.getByRole("button", { name: "マップで強調", exact: true }).press("Enter");
-          await expect(canvas.locator(".link-connector.is-content-highlighted")).toHaveCount(1);
-          await expect(canvas.locator(".link-connector.is-selected")).toHaveCount(0);
-          assert.deepEqual(await state(), original);
-          if (zoom === 1) {
-            await panel.getByRole("button", { name: "強調を解除", exact: true }).press("Enter");
-            await expect(canvas.locator(".is-content-highlighted")).toHaveCount(0);
-            await expect(panel.getByRole("button", { name: "マップで強調", exact: true })).toBeFocused();
-            await picker.press("Escape");
-          } else await page.keyboard.press("Escape");
-          await expect(panel).toHaveCount(0);
-          await expect(opener).toBeFocused();
+          await expect(page.getByRole("button", { name: contentsName, exact: true })).toHaveCount(0);
+          await expect(page.locator(".map-contents")).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "操作練習に戻る" })).toHaveCount(0);
+          await expect(canvas.locator(".link-connector")).toHaveCount(graph.links.length);
+          assert.equal(original.locations.length, graph.links.length + graph.concepts.length);
+          assert.ok(original.arrows.length > 0);
+          await expect(nodes.nth(2)).toHaveCSS("background-color", mergedColor);
           await expect.poll(() => page.evaluate(() => scrollY)).toBe(oldPageY);
           assert.deepEqual(await state(), original);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
@@ -221,15 +245,10 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
         // clamp the canvas scroll offset. Capture after all scroll assertions.
         if (dataset === "c") {
           await canvas.evaluate((el: HTMLElement) => { el.style.zoom = "1"; });
-          await page.screenshot({ path: join(directory, `map-contents-closed-${width}.png`), fullPage: true });
-          await opener.press("Enter");
-          await picker.selectOption("link:0");
-          await panel.getByRole("button", { name: "マップで強調", exact: true }).press("Enter");
-          await expect(canvas.locator(".link-connector.is-content-highlighted")).toHaveCount(1);
-          await page.screenshot({ path: join(directory, `map-contents-open-${width}.png`), fullPage: true });
+          await page.screenshot({ path: join(directory, "practice-integration-" + width + ".png"), fullPage: true });
         }
         assert.deepEqual(requests.slice(requestStart).filter((request) => !request.endsWith("/delivery-status")), []);
-        console.log(`Map contents ${dataset}, ${width}px, both counts, all 5 zooms PASS`);
+        console.log("Practice parity", dataset, width, { kitOnly, color, legacy }, "5 zooms PASS");
       } finally {
         await context.close();
       }

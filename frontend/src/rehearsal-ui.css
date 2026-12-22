@@ -312,8 +312,12 @@
   --map-node-border: #345c49;
   --map-link: #526f61;
 }
-.tutorial-map-editor .concept-canvas:not(.is-read-only) .concept-node:not(.is-editing) {
+/* Let the shared integration rules set both the origin and selection borders. */
+.tutorial-map-editor :where(.is-map-editor-canvas:not([data-integration-node-color-mode="by_origin"])) .concept-canvas:not(.is-read-only) .concept-node:not(.is-editing) {
   border-color: var(--map-node-border);
+}
+.tutorial-map-editor [data-integration-node-color-mode="by_origin"] > .concept-canvas-viewport .concept-node {
+  --map-node-border: #65778b;
 }
 .tutorial-map-editor .concept-canvas-section > .concept-canvas-view-controls {
   justify-content: flex-end;

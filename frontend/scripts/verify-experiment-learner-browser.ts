@@ -1791,11 +1791,17 @@ learnerFlow: try {
   const kbLink = labelForLink(originalLinkId);
   const beginKBLinkEdit = async () => {
     await kbLink.click();
+    await expect(kbDrawer.locator(".link-label-fixed")).toBeVisible();
+    await expect(kbDrawer.locator(".map-editor-drawer-hint")).toContainText(" → ");
+    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を編集", "パレットに戻す"]);
+    await page.screenshot({ path: join(dir, "item35-production-kb-link-drawer.png"), fullPage: true });
     await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
   };
   await beginKBLinkEdit();
   const reconnect = kbCanvas.locator(".link-connector.is-reconnecting");
   await reconnect.waitFor();
+  await expect(page.getByText("接続編集中・未保存", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(dir, "item35-production-kb-reconnect.png"), fullPage: true });
   await dragKBEndpoint(reconnect.locator(".is-source"), sourceConceptId);
   await dragKBEndpoint(reconnect.locator(".is-target"), sourceConceptId);
   await page.getByRole("alert").filter({ hasText: "同じ概念には両端を接続できません" }).waitFor();
@@ -2015,11 +2021,11 @@ learnerFlow: try {
   await verifyManualIntegrationAfterDeadline(page);
   const kbReference = page.getByRole("region", { name: "本人が提出したKit-Buildマップ" });
   const materials = page.getByRole("region", { name: "統合に使う資料", exact: true });
-  const materialsSize = materials.getByRole("slider", { name: "資料の表示サイズ", exact: true });
+  await expect(materials.locator("input[type=range]")).toHaveCount(0);
+  const materialsSize = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
   assert.equal(await materials.getByRole("heading", { name: "統合に使う資料", exact: true }).count(), 0,
     "the materials region keeps its accessible name without a visible heading");
-  assert.equal(await materialsSize.getAttribute("aria-valuetext"), "3 / 5",
-    "production reference materials start at the third of five sizes");
+  await expect(materialsSize).toHaveAttribute("aria-valuenow", "41");
   await kbReference.locator(".concept-canvas.is-read-only .concept-node").first().waitFor();
   assert.equal(await materials.locator(".map-study-preview").count(), 1);
   assert.equal(await materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ }).count(), 0);
