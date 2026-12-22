@@ -97,7 +97,7 @@ try {
     await page
       .getByRole("button", { name: "セッションを開始", exact: true })
       .waitFor();
-    for (const width of [320, 390, 768, 1366, 1440, 1920]) {
+    for (const width of [320, 390, 768, 1280, 1366, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       for (const zoom of [1, 1.25, 1.5, 2]) {
         await settings.evaluate(
@@ -113,16 +113,8 @@ try {
         );
         const command = page.getByLabel("操作コード", { exact: true });
         assert.equal(await command.count(), 0);
-        const menu = page.getByRole("button", {name:"操作メニュー",exact:true});
-        assert.equal(await menu.count(),1);
-        await page.evaluate(()=>window.scrollTo(0,0));
-        const menuGeometry = await menu.evaluate(el=>{
-          const r=el.getBoundingClientRect();
-          return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,viewport:innerWidth,viewportHeight:innerHeight};
-        });
-        assert.ok(menuGeometry.left >= 0 && menuGeometry.right <= menuGeometry.viewport + 1, "Menu is outside initial viewport");
-        await menu.click();
-        await page.getByRole("button",{name:"コマンド入力",exact:true}).click();
+        assert.equal(await page.getByRole("button", { name: "操作メニュー", exact: true }).count(), 0);
+        await page.keyboard.press("Control+Alt+k");
         await command.waitFor();
         const form = await page
           .locator(".learner-commands form")
@@ -163,7 +155,6 @@ try {
         records.push({
           width,
           zoom,
-          menuGeometry,
           form,
           dialog,
           overflow: form.scroll > form.width + 1,

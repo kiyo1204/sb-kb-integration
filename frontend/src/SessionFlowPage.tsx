@@ -1,4 +1,3 @@
-import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { CommandContext, useCommandGuard, usePracticeSkipCommand } from "./learner-commands";
 import { capturePracticeSkipScope, isPracticeSkipScopeCurrent, practiceSkipStorageProblem, type PracticeSkipScope } from "./practice-skip";
 import {Survey,ResearchSurvey} from "./Survey";
@@ -591,7 +590,7 @@ function SessionDashboard({
   });
 
   if (practiceBlocked) {
-    return <main className="page session-page"><section className="session-card" role="alert"><LearnerCommandMenuSlot /><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;
+    return <main className="page session-page"><section className="session-card" role="alert"><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;
   }
   if (practicing) {
     return (
@@ -609,7 +608,6 @@ function SessionDashboard({
         {practiceConnectionUncertain && (
           <div className="session-practice-recheck">
             <section className="session-card" role="status">
-              <LearnerCommandMenuSlot />
               <h1>接続を再確認しています</h1>
               <p>通信状態が確認できないため、練習操作を一時停止しています。練習内容はこの画面内に保持しています。権限が確認できると再開します。</p>
               <button type="button" onClick={() => setPracticeRetry(value => value + 1)}>接続状態を再確認</button>
@@ -622,7 +620,7 @@ function SessionDashboard({
   if (loading) {
     return (
       <main className={`page session-page${isLearner ? " is-learner" : ""}`}>
-        <div className="learner-command-status"><p role="status">セッションを読み込んでいます…</p><LearnerCommandMenuSlot /></div>
+        <p role="status">セッションを読み込んでいます…</p>
       </main>
     );
   }
@@ -630,7 +628,6 @@ function SessionDashboard({
     return (
       <main className={`page session-page${isLearner ? " is-learner" : ""}`}>
         <section className="session-card" role="alert">
-          <LearnerCommandMenuSlot />
           <h1>セッションを開けません</h1>
           <p>{error ?? "セッションが見つかりません。"}</p>
           <button type="button" disabled={busy} onClick={() => {
@@ -680,7 +677,7 @@ function SessionDashboard({
 
   return (
     <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
-      {isLearner && <header className="learner-screen-header"><strong>SB・KB統合システム</strong><span>学習者</span><LearnerCommandMenuSlot /></header>}
+      {isLearner && <header className="learner-screen-header"><strong>SB・KB統合システム</strong><span>学習者</span></header>}
       <section
         className="session-card"
         aria-labelledby={conciseLearnerFlow ? undefined : "session-title"}

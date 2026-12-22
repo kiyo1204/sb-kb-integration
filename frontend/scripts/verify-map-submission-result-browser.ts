@@ -494,6 +494,9 @@ try {
         if (isOriginal) originalCount++;
         const context = await browser.newContext({
           viewport: { width: 1366, height: 850 },
+          ...(process.env.SUBMISSION_VERIFICATION_VIDEO === "1"
+            ? { recordVideo: { dir: join(output, "video", type + "-" + scenario), size: { width: 1366, height: 850 } } }
+            : {}),
         });
         await context.addInitScript(() =>
           sessionStorage.setItem(
@@ -1801,12 +1804,12 @@ try {
                 const field = page.getByLabel("概念名", { exact: true });
                 await field.fill(newLabel);
                 if (holdLabelHistory) {
-                  await page.keyboard.press("Alt+Shift+k");
+                  await page.keyboard.press("Control+Alt+k");
                   assert.equal(await page.getByLabel("操作コード", { exact: true }).count(), 0);
                   assert.equal(await field.inputValue(), newLabel);
                   const commandOrigin = field.locator("xpath=ancestor::form").locator("button[type=submit]");
                   await commandOrigin.focus();
-                  await page.keyboard.press("Alt+Shift+k");
+                  await page.keyboard.press("Control+Alt+k");
                   const command = page.getByLabel("操作コード", { exact: true });
                   await command.fill("switch-code");
                   await command.press("Enter");
@@ -1837,7 +1840,7 @@ try {
                   assert.ok(await field.isVisible());
                   assert.equal(await field.inputValue(), newLabel);
                   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-                  await page.keyboard.press("Alt+Shift+k");
+                  await page.keyboard.press("Control+Alt+k");
                   const savingCommand = page.getByLabel("操作コード", { exact: true });
                   await savingCommand.fill("skip-kb");
                   assert.ok(await skipConfirm.isDisabled());
@@ -2506,7 +2509,7 @@ try {
                 const palette = page.locator(".kit-palette-part");
                 assert.equal(await palette.count(), 2);
                 await tryLockedPaletteDrag(page, palette.first());
-                await page.keyboard.press("Alt+Shift+k");
+                await page.keyboard.press("Control+Alt+k");
                 await skipInput.fill("skip-kb");
                 assert.ok(await skipConfirm.isDisabled());
                 await skipInput.press("Escape");
@@ -2828,7 +2831,7 @@ try {
                 assert.ok(skip);
                 if (scenario === "skip-success") {
                   assert.equal(await page.getByRole("button", {name: "アクセスコードを切り替える"}).count(), 0);
-                  await page.keyboard.press("Alt+Shift+k");
+                  await page.keyboard.press("Control+Alt+k");
                   await skipInput.fill("switch-code");
                   let compositionDialogs = 0;
                   const duringComposition = (dialog: Dialog) => {
@@ -2860,7 +2863,7 @@ try {
                 await guidance.filter({ hasText: "確認結果：一致" }).waitFor();
                 assert.ok(await submit.isEnabled());
                 assert.ok((await undo.isEnabled()) && (await redo.isEnabled()));
-                await page.keyboard.press("Alt+Shift+k");
+                await page.keyboard.press("Control+Alt+k");
                 await skipInput.fill("skip-kb");
                 const waiting = page.waitForRequest((req) =>
                   req.url().endsWith("/skip-rehearsal-kb"),
@@ -2915,7 +2918,7 @@ try {
                   await page
                     .locator(".map-editor-submit-button:enabled")
                     .waitFor();
-                  await page.keyboard.press("Alt+Shift+k");
+                  await page.keyboard.press("Control+Alt+k");
                   await skipInput.fill("skip-kb");
                   const next = page.waitForRequest((req) =>
                     req.url().endsWith("/skip-rehearsal-kb"),
@@ -2974,7 +2977,7 @@ try {
                       .waitFor();
                     assert.equal(await submit.count(), 0);
                     assert.ok(skipped);
-                    await page.keyboard.press("Alt+Shift+k");
+                    await page.keyboard.press("Control+Alt+k");
                     const command = page.getByLabel("操作コード", {exact: true});
                     await command.fill("skip-kb");
                     assert.ok(await skipConfirm.isDisabled());
@@ -3215,7 +3218,7 @@ try {
           if (finalRequest || (pending && type === "KB")) {
             if (finalRequest) await finalRequest;
             await feedback.filter({ hasText: "提出中" }).waitFor();
-            await page.keyboard.press("Alt+Shift+k");
+            await page.keyboard.press("Control+Alt+k");
             const command = page.getByLabel("操作コード", { exact: true });
             await command.fill("skip-kb");
             assert.ok(await skipConfirm.isDisabled());
@@ -3724,7 +3727,7 @@ try {
             await page.keyboard.press("Control+y");
             if (type === "KB") {
               await tryDisabledControl(page, preview);
-              await page.keyboard.press("Alt+Shift+k");
+              await page.keyboard.press("Control+Alt+k");
               await skipInput.fill("skip-kb");
               assert.ok(await skipConfirm.isDisabled());
               await skipInput.fill("switch-code");

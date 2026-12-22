@@ -255,7 +255,7 @@ try {
           await verifyColors();
           const canvasZoom = page.getByRole("group", { name: "マップの表示倍率" });
           await canvasZoom.getByRole("button", { name: "全体表示", exact: true }).click();
-          await page.keyboard.press("Alt+Shift+k");
+          await page.keyboard.press("Control+Alt+k");
           const command = page.getByRole("textbox", { name: "操作コード", exact: true });
           await command.fill("switch-code");
           const confirmation = page.waitForEvent("dialog");

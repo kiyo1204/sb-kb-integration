@@ -13,7 +13,7 @@ const sid = "00000000-0000-4000-8000-000000000101";
 const sid2 = "00000000-0000-4000-8000-000000000102";
 const token = "TEST_ONLY_29B_SYNTHETIC_TOKEN_1234567890";
 const token2 = "TEST_ONLY_29B_SYNTHETIC_TOKEN_9876543210";
-const shortcut = "Alt+Shift+k";
+const shortcut = "Control+Alt+k";
 const results: object[] = [];
 const root = await createServer({
   cacheDir: join(output, "vite-cache"),
@@ -195,14 +195,8 @@ async function test(channel: string, width: number) {
     );
     assert.equal(await command.count(), 0);
     await capture("01-before");
-    if (width <= 768 || width === 1366) {
-      await page
-        .getByRole("button", { name: "操作メニュー", exact: true })
-        .tap();
-      await page
-        .getByRole("button", { name: "コマンド入力", exact: true })
-        .tap();
-    } else await page.keyboard.press(shortcut);
+    assert.equal(await page.getByRole("button", { name: "操作メニュー", exact: true }).count(), 0);
+    await page.keyboard.press(shortcut);
     await command.waitFor();
     await capture("01b-command");
     await command.press("Escape");
@@ -366,9 +360,10 @@ async function test(channel: string, width: number) {
         target.dispatchEvent(
           new KeyboardEvent("keydown", {
             bubbles: true,
-            ctrlKey: false,
+            ctrlKey: true,
             altKey: true,
-            shiftKey: true,
+            shiftKey: false,
+            key: "k",
             code: "KeyK",
             repeat: kind === "repeat",
             isComposing: kind === "composing",
@@ -450,11 +445,15 @@ async function test(channel: string, width: number) {
     await browser.close();
   }
 }
+const widths = [390, 768, 1280, 1366, 1440, 1920];
+const diagnosticWidth = process.env.PRACTICE_SKIP_UI_DIAGNOSTIC_WIDTH;
+assert.ok(!process.env.GITHUB_ACTIONS || !diagnosticWidth, "CI must run all practice widths");
+assert.ok(!diagnosticWidth || widths.includes(Number(diagnosticWidth)), "Unknown diagnostic width");
 try {
   for (const channel of process.env.BROWSER_CHANNEL
     ? [process.env.BROWSER_CHANNEL]
     : ["chrome", "msedge"])
-    for (const width of [390, 768, 1366, 1440, 1920]) {
+    for (const width of diagnosticWidth ? [Number(diagnosticWidth)] : widths) {
       try {
         await test(channel, width);
         console.log(channel, width, "PASS");

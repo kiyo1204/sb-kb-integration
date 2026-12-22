@@ -188,7 +188,7 @@ try {
   });
   await reached;
   assert.equal(await page.getByRole("button", { name: "アクセスコードを切り替える" }).count(), 0);
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   const command = page.getByLabel("操作コード", { exact: true });
   await command.fill("switch-code");
   page.once("dialog", dialog => void dialog.accept());

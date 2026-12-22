@@ -1,4 +1,3 @@
-import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { useCommandGuard } from "./learner-commands";
 import { practiceReconnectionPosition } from "./link-label-placement";
 import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
@@ -208,7 +207,6 @@ export default function TutorialPage({
               <button type="button" onClick={() => navigationHeading.current?.focus()}>
                 操作練習に戻る
               </button>
-              {mode === step.mode && <LearnerCommandMenuSlot />}
             </header>
             {storageNotice && <p className="tutorial-storage-notice" role="alert">{storageNotice}</p>}
             {step.mode === "INTEGRATION" ? (

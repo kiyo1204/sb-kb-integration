@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { chromium, type Dialog, type Page, type Route } from "playwright";
 import { createServer } from "vite";
+import "./learner-command-shortcut-check.ts";
 
 const output = process.env.LEARNER_COMMANDS_OUTPUT;
 assert.ok(output && isAbsolute(output), "Set LEARNER_COMMANDS_OUTPUT to a dedicated absolute directory");
@@ -45,10 +46,7 @@ async function signIn(page: Page, kind: RunKind) {
 
 async function switchCode(page: Page, touch: boolean) {
   assert.equal(await page.getByRole("button", { name: "コマンド入力" }).count(), 0);
-  if (touch) {
-    await page.getByRole("button", { name: "操作メニュー", exact: true }).tap();
-    await page.getByRole("button", { name: "コマンド入力", exact: true }).tap();
-  } else await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   const { input, confirm } = form(page);
   await input.fill("　switch-code ");
   page.once("dialog", dialog => void dialog.accept());
@@ -144,7 +142,10 @@ const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 
 try {
   async function run(name: string, width: number, touch: boolean, test: (page: Page) => Promise<void>) {
     if (process.env.LEARNER_COMMANDS_CASE && process.env.LEARNER_COMMANDS_CASE !== name) return;
-    const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: touch, locale: "ja-JP" });
+    const context = await browser.newContext({
+      viewport: { width, height: 844 }, hasTouch: touch, locale: "ja-JP",
+      ...(process.env.LEARNER_COMMANDS_VIDEO === "1" ? { recordVideo: { dir: join(output, "video"), size: { width, height: 844 } } } : {}),
+    });
     try {
       const page = await context.newPage();
       await test(page);
@@ -184,6 +185,9 @@ try {
     page.on("pageerror", error => jsErrors.push(error.message));
     await installFixture(page, { invalidOnce: true });
     await page.goto(origin);
+    await codeInput(page).waitFor();
+    await page.keyboard.press("Control+Alt+k");
+    assert.equal(await form(page).input.count(), 0, "Signed-out screen has no command entry");
     await signIn(page, "normal");
     await page.getByText("コードを確認できませんでした。再入力してください。", { exact: true }).waitFor();
     assert.equal(await codeInput(page).inputValue(), code.normal);
@@ -200,7 +204,7 @@ try {
       await page.goto(origin);
       await signIn(page, "normal");
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
-      await page.keyboard.press("Alt+Shift+k");
+      await page.keyboard.press("Control+Alt+k");
       const { input, confirm } = form(page);
       await input.fill("skip-kb");
       assert.ok(await confirm.isDisabled());
@@ -215,7 +219,7 @@ try {
     await signIn(page, "normal");
     await page.getByRole("button", { name: /練習を開く/ }).click();
     await page.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
-    await page.keyboard.press("Alt+Shift+k");
+    await page.keyboard.press("Control+Alt+k");
     const { input, confirm } = form(page);
     await input.fill("switch-code");
     await input.press("Enter");
@@ -232,7 +236,7 @@ try {
     await signIn(page, "rehearsal");
     const viewed = page.getByRole("checkbox");
     await viewed.check();
-    await page.keyboard.press("Alt+Shift+k");
+    await page.keyboard.press("Control+Alt+k");
     const { input } = form(page);
     await input.fill("switch-code");
     await input.press("Enter");
@@ -249,7 +253,7 @@ try {
     await page.goto(origin);
     await signIn(page, "normal");
     await page.getByText(/統合マップの自動提出を確認しています/).waitFor();
-    await page.keyboard.press("Alt+Shift+k");
+    await page.keyboard.press("Control+Alt+k");
     const { input } = form(page);
     let confirmations = 0;
     const dismiss = (dialog: Dialog) => {
@@ -279,8 +283,35 @@ try {
       await page.screenshot({ path: join(output, kind + "-" + width + "-map.png") });
       const launch = page.getByRole("button", { name: "コマンド入力", exact: true });
       assert.equal(await launch.count(), 0, "No permanent command input trigger");
+      assert.equal(await page.getByRole("button", { name: "操作メニュー", exact: true }).count(), 0);
       assert.equal(await form(page).input.count(), 0);
-      const originControl = touch ? page.getByRole("button", {name:"操作メニュー", exact:true}) : page.getByRole("link", { name: /セッション画面へ戻る/ });
+      assert.equal(await page.locator(".learner-commands, .learner-command-menu-slot, .learner-operation-menu").count(), 0);
+      assert.equal(await page.getByRole("button", { name: "操作メニュー", exact: true, includeHidden: true }).count(), 0);
+      const originControl = page.getByRole("link", { name: /セッション画面へ戻る/ });
+      await originControl.focus();
+      await page.keyboard.press("Alt+Shift+k");
+      assert.equal(await form(page).input.count(), 0, "Former shortcut stays closed");
+      // Reject former and conflicting chords without consuming browser input.
+      const rejected = await originControl.evaluate(element => {
+        const variants: KeyboardEventInit[] = [
+          { ctrlKey: true }, { altKey: true }, { shiftKey: true },
+          { altKey: true, shiftKey: true }, { ctrlKey: true, shiftKey: true },
+          { ctrlKey: true, altKey: true, shiftKey: true },
+          {}, { ctrlKey: true, altKey: true, metaKey: true },
+          { ctrlKey: true, altKey: true, repeat: true },
+          { ctrlKey: true, altKey: true, isComposing: true },
+          { ctrlKey: true, altKey: true, modifierAltGraph: true },
+        ];
+        return variants.map(options => {
+          const event = new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true, ...options });
+          element.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+      });
+      assert.ok(rejected.every(prevented => !prevented));
+      assert.equal(await form(page).input.count(), 0);
+      await page.keyboard.press("Tab");
+      assert.equal(await form(page).input.count(), 0, "Tab cannot reveal the command form");
       await originControl.focus();
       assert.equal(await page.getByRole("button", { name: "アクセスコードを切り替える", exact: true }).count(), 0);
       if (!touch) {
@@ -291,15 +322,50 @@ try {
           document.body.append(dialog);
           dialog.showModal();
         });
-        await page.keyboard.press("Alt+Shift+k");
+        await page.keyboard.press("Control+Alt+k");
         assert.equal(await form(page).input.count(), 0);
         await page.evaluate(() => document.getElementById("synthetic-modal")?.remove());
         await originControl.focus();
       }
-      if (touch) {
-        await originControl.tap();
-        await launch.tap();
-      } else await page.keyboard.press("Alt+Shift+k");
+      if (kind === "normal" && width === 1366) {
+        // Test real Playwright keyboard dispatch with left/right modifiers and a held key.
+        const input = form(page).input;
+        for (const [ctrl, alt] of [["ControlLeft", "AltLeft"], ["ControlRight", "AltRight"]] as const) {
+          await originControl.focus();
+          await page.keyboard.down(ctrl);
+          await page.keyboard.down(alt);
+          await page.keyboard.down("k");
+          await input.waitFor();
+          assert.ok(await input.evaluate(node => document.activeElement === node));
+          await page.keyboard.up("k");
+          await page.keyboard.up(alt);
+          await page.keyboard.up(ctrl);
+          await input.press("Escape");
+          await input.waitFor({ state: "hidden" });
+          assert.ok(await originControl.evaluate(node => document.activeElement === node));
+        }
+        await page.evaluate(() => window.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+        await page.keyboard.press("Control+Alt+k");
+        assert.equal(await input.count(), 0);
+        await page.evaluate(() => window.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+        await page.keyboard.down("Control");
+        await page.keyboard.down("Alt");
+        await page.keyboard.down("k");
+        await input.waitFor();
+        await page.keyboard.up("Alt");
+        await page.keyboard.up("Control");
+        await input.press("Escape");
+        await input.waitFor({ state: "hidden" });
+        // Repeating a held K with the chord must not reopen the closed form.
+        await page.keyboard.down("Control");
+        await page.keyboard.down("Alt");
+        await page.keyboard.down("k");
+        assert.equal(await input.count(), 0);
+        await page.keyboard.up("k");
+        await page.keyboard.up("Alt");
+        await page.keyboard.up("Control");
+      }
+      await page.keyboard.press("Control+Alt+k");
       const { input, confirm } = form(page);
       await input.waitFor();
       assert.ok(await input.evaluate(node => node === document.activeElement));
