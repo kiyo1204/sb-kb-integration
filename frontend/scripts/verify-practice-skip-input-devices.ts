@@ -40,7 +40,6 @@ async function capabilities(page: Page) {
 async function measure(page: Page) {
   return page.evaluate(() => {
     const geometry = Object.fromEntries([
-      ["menu", ".learner-operation-menu"],
       ["header", ".learner-screen-header, .map-editor-header"],
       ["canvas", ".concept-canvas-viewport"],
       ["map", ".concept-canvas-section"],
@@ -49,7 +48,7 @@ async function measure(page: Page) {
       if (!element) return [key, null];
       const r = element.getBoundingClientRect();
       return [key, { y: r.y, h: r.height, w: r.width, area: r.height * r.width }];
-    })) as Record<"menu" | "header" | "canvas" | "map", { y: number; h: number; w: number; area: number } | null>;
+    })) as Record<"header" | "canvas" | "map", { y: number; h: number; w: number; area: number } | null>;
     return {
       ...geometry,
       documentWidth: document.documentElement.scrollWidth,
@@ -71,7 +70,7 @@ try {
       let forbiddenWrites = 0;
       await page.route("**/api/**", async route => {
         const path = new URL(route.request().url()).pathname;
-        if (route.request().method() !== "GET" && /\/(?:start|submit|skip-rehearsal-kb|position|merge)$/.test(path)) forbiddenWrites++;
+        if (route.request().method() !== "GET" && /\/(?:start|submit|skip-rehearsal-kb|position|merge|save|concepts|links)$/.test(path)) forbiddenWrites++;
         const now = new Date().toISOString();
         const stage = { id: stageId, sessionId, stageType: "KB_MAP", orderIndex: 0, status: "IN_PROGRESS", startedAt: now, completedAt: null, mapId };
         if (path === "/api/me") return route.fulfill({ json: { role: "learner", sessionId, protocolKey: "SBKB_INTEGRATION_V1", flowMode: "enabled", flowAvailable: true, runState: "RUNNING" } });
@@ -97,16 +96,38 @@ try {
           await page.locator(".concept-node").filter({ hasText: "人工概念" }).waitFor();
         }
         const caps = await capabilities(page);
-        const shouldShow = true;
         const menu = page.getByRole("button", { name: "操作メニュー", exact: true });
         const input = page.getByLabel("操作コード", { exact: true });
-        assert.equal(await menu.isVisible(), shouldShow);
-        assert.equal(await menu.count(),1);
-        assert.ok(await menu.evaluate(el=>!!el.closest(".learner-command-menu-slot")?.parentElement?.matches(".learner-screen-header,.map-editor-title")));
-        assert.equal(await menu.innerText(),"⋯");
-        assert.equal(await page.getByRole("button",{name:"練習をスキップ",exact:true}).count(),0);
-        assert.equal(await input.count(), 0);
+        assert.equal(await menu.count(), 0, "No menu on any pointer type");
         assert.equal(await page.getByRole("button", { name: "コマンド入力", exact: true }).count(), 0);
+        assert.equal(await page.locator(".learner-command-menu-slot, .learner-operation-menu").count(), 0);
+        assert.equal(await input.count(), 0);
+        const header = page.locator(screen === "session" ? ".learner-screen-header" : ".map-editor-title");
+        if (profile.name.startsWith("stylus-")) {
+          const cdp = await context.newCDPSession(page);
+          try {
+            await header.scrollIntoViewIfNeeded();
+            const bounds = await header.boundingBox();
+            assert.ok(bounds);
+            await page.evaluate(() => {
+              document.addEventListener("pointerdown", event => {
+                document.documentElement.setAttribute("data-test-pointer", event.pointerType);
+              }, { capture: true, once: true });
+            });
+            const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+            await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1, pointerType: "pen" });
+            await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1, pointerType: "pen" });
+            assert.equal(await page.locator("html").getAttribute("data-test-pointer"), "pen");
+            assert.equal(await input.count(), 0, "Pen does not open command input");
+          } finally { await cdp.detach(); }
+        } else if (profile.touch) {
+          await header.tap();
+          assert.equal(await input.count(), 0, "Touch does not open command input");
+        }
+        const originControl = screen === "session"
+          ? page.getByRole("button", { name: /練習を開く/ })
+          : page.getByRole("link", { name: /セッション画面へ戻る/ });
+        await originControl.focus();
         const canvas = page.locator(".concept-canvas-viewport").first();
         const canvasScroll = screen === "map" && await canvas.count() ? await canvas.evaluate(el => {
           el.scrollTop = Math.min(el.scrollHeight - el.clientHeight, 40);
@@ -116,39 +137,10 @@ try {
         const geometry = await measure(page);
         assert.ok(geometry.documentWidth <= geometry.viewportWidth + 1, "horizontal overflow");
         await page.screenshot({ path: join(output, profile.name + "-" + screen + ".png") });
-        const reachable = true;
         const confirmations: string[] = [];
-        if (reachable) {
-          if (shouldShow) {
-            if (profile.name==="keyboard-only") {
-              await menu.focus(); await menu.press("Enter");
-              await page.getByRole("button",{name:"コマンド入力",exact:true}).press("Enter");
-            } else if (profile.name.startsWith("stylus-")) {
-              const cdp = await context.newCDPSession(page);
-              const penPress = async (target: typeof menu) => {
-                await target.scrollIntoViewIfNeeded();
-                const bounds = await target.boundingBox();
-                assert.ok(bounds);
-                const x=bounds.x+bounds.width/2, y=bounds.y+bounds.height/2;
-                await page.evaluate(() => {
-                  document.documentElement.removeAttribute("data-test-pointer");
-                  document.addEventListener("pointerdown", event => {
-                    document.documentElement.setAttribute("data-test-pointer",event.pointerType);
-                  },{capture:true,once:true});
-                });
-                await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:1,pointerType:"pen"});
-                await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",clickCount:1,pointerType:"pen"});
-                assert.equal(await page.locator("html").getAttribute("data-test-pointer"),"pen");
-              };
-              await penPress(menu);
-              await penPress(page.getByRole("button",{name:"コマンド入力",exact:true}));
-              await cdp.detach();
-            } else if (profile.touch) {
-              await menu.tap(); await page.getByRole("button",{name:"コマンド入力",exact:true}).tap();
-            } else {
-              await menu.click(); await page.getByRole("button",{name:"コマンド入力",exact:true}).click();
-            }
-          } else await page.keyboard.press("Alt+Shift+k");
+        {
+          // Playwright supplies an external keyboard even for touch profiles.
+          await page.keyboard.press("Control+Alt+k");
           await input.waitFor();
           assert.ok(await input.evaluate(el => document.activeElement === el));
           const confirm = page.getByRole("button", { name: "確認へ進む", exact: true });
@@ -182,26 +174,20 @@ try {
             confirmations.push("skip-practice");
           }
           assert.equal(await input.count(), 0);
-          assert.ok(await menu.evaluate(el=>document.activeElement===el));
-          await menu.focus(); await menu.press("Enter");
-          const item = page.getByRole("button",{name:"コマンド入力",exact:true});
-          await item.waitFor();
-          await item.press("Escape");
-          assert.equal(await item.count(),0);
-          assert.ok(await menu.evaluate(el=>document.activeElement===el));
+          assert.ok(await originControl.evaluate(el => document.activeElement === el), "Focus returns to the originating control");
         }
         // Keyboard shortcuts must not open while typing or composing elsewhere.
         await page.evaluate(() => {
           const el = document.createElement("input"); el.id="prototype-text";
           el.value="編集中の人工入力"; document.body.append(el); el.focus();
         });
-        await page.keyboard.press("Alt+Shift+k");
+        await page.keyboard.press("Control+Alt+k");
         assert.equal(await input.count(), 0);
         assert.equal(await page.locator("#prototype-text").inputValue(),"編集中の人工入力");
         await page.evaluate(() => {
           const el = document.querySelector("#prototype-text")!;
           el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
-          window.dispatchEvent(new KeyboardEvent("keydown",{altKey:true,shiftKey:true,code:"KeyK",bubbles:true,isComposing:true}));
+          window.dispatchEvent(new KeyboardEvent("keydown",{ctrlKey:true,altKey:true,key:"k",bubbles:true,isComposing:true}));
         });
         assert.equal(await input.count(), 0);
         await page.evaluate(() => {
@@ -209,11 +195,10 @@ try {
           el.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})); el.remove();
         });
         if (canvasScroll) assert.deepEqual(await canvas.evaluate(el=>({top:el.scrollTop,left:el.scrollLeft})),canvasScroll);
-        results.push({ canvasScroll, profile:profile.name, screen, keyboardAssumed:profile.keyboard, inputCapabilityAssumed:profile.override, caps, menuVisible:shouldShow, reachable, confirmations, geometry, typingProtected:true, imeProtected:true });
+        results.push({ canvasScroll, profile:profile.name, screen, keyboardAssumed:profile.keyboard, inputCapabilityAssumed:profile.override, caps, menuVisible:false, externalKeyboardShortcut:true, confirmations, geometry, typingProtected:true, imeProtected:true });
         if (profile.name === "tablet" && screen === "session") {
           const cdp = await context.newCDPSession(page);
-          await menu.click();
-          await page.getByRole("button",{name:"コマンド入力",exact:true}).click();
+          await page.keyboard.press("Control+Alt+k");
           await input.fill("skip-practice");
           await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});
           await page.setViewportSize({width:900,height:768});
@@ -221,7 +206,7 @@ try {
           await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});
           assert.equal(await input.inputValue(),"skip-practice");
           await page.getByRole("button",{name:"入力を閉じる",exact:true}).click();
-          assert.ok(await menu.isVisible());
+          assert.equal(await menu.count(), 0);
           await page.setViewportSize({width:768,height:900});
           results.push({profile:"tablet-pointer-change",screen:"session",draftPreserved:true,rotation:await measure(page)});
           await cdp.detach();
@@ -231,7 +216,7 @@ try {
     } finally { await context.close(); }
   }
   await writeFile(join(output, "results.json"), JSON.stringify(results, null, 2));
-  console.log("Integrated command menu: 12 profiles / 24 screens PASS");
+  console.log("Keyboard-only command: 12 profiles / 24 screens PASS");
 } finally {
   await browser.close();
   await vite.close();

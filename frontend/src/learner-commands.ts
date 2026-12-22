@@ -18,7 +18,6 @@ export const CommandContext = createContext<{
   guards: Set<CommandGuard>;
   registerPracticeSkip: (command: PracticeSkipCommand) => () => void;
   setMap: Dispatch<MapCommands | null>;
-  registerMenuHost: (host: HTMLElement) => () => void;
 } | null>(null);
 
 // Read transient input (including a drag in progress) again at confirmation.

@@ -1,7 +1,5 @@
 import {
   useCallback,
-  useContext,
-  useId,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -21,17 +19,8 @@ import {
   type MapCommands,
   type PracticeSkipCommand,
 } from "./learner-commands";
-import { createPortal } from "react-dom";
+import { isLearnerCommandShortcut } from "./learner-command-shortcut";
 import "./learner-commands.css";
-
-export function LearnerCommandMenuSlot() {
-  const context = useContext(CommandContext);
-  const host = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (context && host.current) return context.registerMenuHost(host.current);
-  }, [context]);
-  return context ? <div ref={host} className="learner-command-menu-slot" /> : null;
-}
 
 export default function LearnerCommands({
   children,
@@ -41,19 +30,9 @@ export default function LearnerCommands({
   onSwitch: () => void;
 }) {
   const [map, setMap] = useState<MapCommands | null>(null);
-  const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
-  const hosts = useRef<HTMLElement[]>([]);
   const practiceSkip = useRef<PracticeSkipCommand | null>(null);
   const [context] = useState(() => ({
     guards: new Set<CommandGuard>(),
-    registerMenuHost(host: HTMLElement) {
-      hosts.current.push(host);
-      setMenuHost(host);
-      return () => {
-        hosts.current = hosts.current.filter(item => item !== host);
-        setMenuHost(hosts.current.at(-1) ?? null);
-      };
-    },
     setMap,
     registerPracticeSkip(command: PracticeSkipCommand) {
       practiceSkip.current = command;
@@ -67,7 +46,6 @@ export default function LearnerCommands({
       <CommandEntry
         key={map?.mapId ?? "session"}
         map={map}
-        menuHost={menuHost}
         guards={context.guards}
         practiceSkip={practiceSkip}
         onSwitch={onSwitch}
@@ -108,19 +86,16 @@ function isTextEntry(target: EventTarget | null) {
 
 function CommandEntry({
   map,
-  menuHost,
   guards,
   practiceSkip,
   onSwitch,
 }: {
   map: MapCommands | null;
-  menuHost: HTMLElement | null;
   guards: Set<CommandGuard>;
   practiceSkip: RefObject<PracticeSkipCommand | null>;
   onSwitch: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [entry, setEntry] = useState("");
   const [warning, setWarning] = useState<string | null>(null);
   const [practiceConfirmation, setPracticeConfirmation] = useState<
@@ -131,10 +106,6 @@ function CommandEntry({
   >(null);
   const [practiceError, setPracticeError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const menuRoot = useRef<HTMLDivElement>(null);
-  const menuItem = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLElement | null>(null);
@@ -160,14 +131,12 @@ function CommandEntry({
       (skip && !map?.saving));
 
   const show = useCallback(
-    (from?: HTMLElement | null) => {
+    () => {
       if (!open) {
         origin.current =
-          from ??
           (document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null);
-        setMenuOpen(false);
         setOpen(true);
       } else input.current?.focus();
     },
@@ -186,20 +155,8 @@ function CommandEntry({
     else if (restoreFocus.current) {
       restoreFocus.current = false;
       if (origin.current?.isConnected) origin.current.focus();
-      else menuButton.current?.focus();
     }
   }, [open]);
-  useLayoutEffect(() => {
-    if (menuOpen && !open) menuItem.current?.focus();
-  }, [menuOpen, open, menuHost]);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menuRoot.current?.contains(event.target)) setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [menuOpen]);
   useEffect(() => {
     const beginComposition = () => {
       pageComposing.current = true;
@@ -214,13 +171,8 @@ function CommandEntry({
         event.keyCode === 229 ||
         pageComposing.current ||
         composing.current ||
-        event.repeat ||
         (!open && isTextEntry(event.target)) ||
-        !event.altKey ||
-        !event.shiftKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.code !== "KeyK" ||
+        !isLearnerCommandShortcut(event) ||
         document.querySelector("dialog[open]")
       )
         return;
@@ -362,39 +314,6 @@ function CommandEntry({
   }
   return (
     <>
-      {menuHost && createPortal(
-      <div className="learner-operation-menu" ref={menuRoot} hidden={open}
-        onKeyDown={event => {
-          if (event.key === "Escape" && menuOpen) {
-            event.preventDefault();
-            event.stopPropagation();
-            setMenuOpen(false);
-            menuButton.current?.focus();
-          }
-        }}>
-        <button
-          ref={menuButton}
-          type="button"
-          aria-label="操作メニュー"
-          aria-expanded={menuOpen}
-          aria-controls={menuOpen ? menuId : undefined}
-          onClick={() => setMenuOpen((value) => !value)}
-        >
-          <span aria-hidden="true">⋯</span>
-        </button>
-        {menuOpen && (
-          <div className="learner-operation-menu-items" id={menuId}>
-            <button
-              ref={menuItem}
-              type="button"
-              aria-keyshortcuts="Alt+Shift+K"
-              onClick={() => show(menuButton.current)}
-            >
-              コマンド入力
-            </button>
-          </div>
-        )}
-      </div>, menuHost)}
       {open && (
         <div className="learner-commands">
           <form

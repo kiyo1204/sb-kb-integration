@@ -1,4 +1,3 @@
-import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch, getAuthenticationRevision } from "./auth-client";
 export default function ExperimentEndBoundary({
@@ -46,7 +45,6 @@ export default function ExperimentEndBoundary({
   return ended ? (
     <main className="page learner-experiment-ended">
       <section className="session-card">
-        <LearnerCommandMenuSlot />
         <h1>実施は終了しました</h1>
         <p>
           研究者が実施を終了しました。学習操作と保存済みマップの閲覧は利用できません。研究者の指示を待ってください。

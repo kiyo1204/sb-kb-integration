@@ -106,7 +106,7 @@ function tracePractice(testCase: string, phase: string, kind: string) {
 }
 async function reauthenticateIntegration(page: import("playwright").Page) {
   const path = new URL(page.url()).pathname;
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   const command = page.getByRole("textbox", { name: "操作コード", exact: true });
   await command.fill("switch-code");
   await command.press("Enter");
@@ -1311,7 +1311,7 @@ learnerFlow: try {
     const cancelDraft = viewport.getByRole("button", { name: /をキャンセル$/ });
     await cancelDraft.waitFor();
 
-    await page.keyboard.press("Alt+Shift+k");
+    await page.keyboard.press("Control+Alt+k");
     const confirmSkip = page.getByRole("button", { name: "確認へ進む", exact: true });
     await skipInput.fill("switch-code");
     await confirmSkip.click();
@@ -1430,7 +1430,7 @@ learnerFlow: try {
   await page
     .getByRole("heading", { name: "Kit-Build", exact: true })
     .waitFor();
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   const command = page.getByLabel("操作コード", { exact: true });
   await command.fill("skip-kb");
   if (!submitRehearsalKb)

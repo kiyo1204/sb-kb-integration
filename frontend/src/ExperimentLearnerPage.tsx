@@ -1,4 +1,3 @@
-import { LearnerCommandMenuSlot } from "./LearnerCommands";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { acquireExperimentTabLease, getReloadableExperimentClient } from "./experiment-client-tab";
 import {
@@ -243,7 +242,6 @@ export default function ExperimentLearnerPage({
           className="session-card"
           aria-labelledby="experiment-access-heading"
         >
-          <LearnerCommandMenuSlot />
           <h1 id="experiment-access-heading">
             {tabCollision ? "この画面は別タブで利用中です" : experimentAccessCopy[issue].title}
           </h1>
@@ -297,7 +295,7 @@ export default function ExperimentLearnerPage({
           )}
         </section>
       ) : !material ? (
-        <div className="learner-command-status"><p>接続状態を確認しています…</p><LearnerCommandMenuSlot /></div>
+        <p>接続状態を確認しています…</p>
       ) : map ? (
         <MapPage
           key={map[1]}

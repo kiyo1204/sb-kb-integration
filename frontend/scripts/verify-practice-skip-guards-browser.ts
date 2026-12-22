@@ -18,7 +18,12 @@ const root = await createServer({ cacheDir: join(output, "vite-cache"), server: 
 await root.listen();
 const base = root.resolvedUrls!.local[0];
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? "chromium" });
-const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+const context = await browser.newContext({
+  viewport: { width: 1366, height: 900 },
+  ...(process.env.PRACTICE_SKIP_RECORD_VIDEO === "1"
+    ? { recordVideo: { dir: join(output, "video"), size: { width: 1366, height: 900 } } }
+    : {}),
+});
 const page = await context.newPage();
 const results: string[] = [];
 const writes: string[] = [];
@@ -59,7 +64,7 @@ const snapshot = () => page.evaluate(() => Object.entries(sessionStorage).filter
 async function blocked(name: string, expected: string) {
   const before = await snapshot();
   for (const command of ["skip-practice", "switch-code", "skip-kb"]) {
-    await page.keyboard.press("Alt+Shift+k");
+    await page.keyboard.press("Control+Alt+k");
     await input.waitFor();
     await input.fill(command);
     if (command === "skip-kb") {
@@ -109,7 +114,7 @@ try {
   await secondNode.click();
   const conceptName = panel.getByLabel("概念名");
   await conceptName.fill("未確定の名称");
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   assert.equal(await input.count(), 0, "text input suppresses shortcut");
   await panel.getByRole("button", { name: "編集を閉じる" }).focus();
   await blocked("node-name-edit", editBlocked);
@@ -190,7 +195,7 @@ try {
     document.body.append(d);
     d.showModal();
   });
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   assert.equal(await input.count(), 0);
   await page.evaluate(() => document.getElementById("synthetic-other-dialog")?.remove());
   results.push("other-dialog");

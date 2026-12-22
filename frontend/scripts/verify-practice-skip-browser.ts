@@ -63,7 +63,7 @@ async function login(page: Page, person: Person) {
   await start(page).waitFor();
 }
 async function open(page: Page) {
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   await command(page).waitFor();
   assert.ok(
     await command(page).evaluate((el) => el === document.activeElement),
@@ -104,7 +104,7 @@ async function practice(page: Page, title: string) {
     .waitFor();
 }
 async function signout(page: Page) {
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   await command(page).fill("switch-code");
   page.once("dialog", (d) => void d.accept());
   await command(page).press("Enter");
@@ -180,13 +180,16 @@ async function saveFixture(
 try {
   const context = await browser.newContext({
     viewport: { width: 1366, height: 900 },
+    ...(process.env.PRACTICE_SKIP_RECORD_VIDEO === "1"
+      ? { recordVideo: { dir: join(output, "video"), size: { width: 1366, height: 900 } } }
+      : {}),
   });
   const normal = await context.newPage();
   await normal.goto(url);
   await login(normal, fixtures.normal);
   assert.ok(await start(normal).isDisabled());
   assert.equal(await command(normal).count(), 0);
-  await normal.keyboard.press("Alt+Shift+k");
+  await normal.keyboard.press("Control+Alt+k");
   await command(normal).fill("skip-practice");
   await command(normal).press("Enter");
   await normal.locator(".learner-commands [role=alert]").waitFor();
@@ -261,7 +264,7 @@ try {
   await practice(page, "Scratch-Build");
   await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
   await page.getByLabel("概念名", { exact: true }).fill("人工の保存済み概念");
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   assert.equal(await command(page).count(), 0);
   await page.getByRole("button", { name: "概念を追加", exact: true }).click();
   await page.getByText("人工の保存済み概念", { exact: true }).waitFor();
@@ -377,7 +380,7 @@ try {
   await page.getByRole("button", { name: "練習を終了", exact: true }).click();
   await start(page).waitFor();
   assert.ok(await start(page).isEnabled());
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   await command(page).fill("skip-practice");
   await command(page).press("Enter");
   await page.locator(".learner-commands [role=alert]").waitFor();
@@ -398,7 +401,7 @@ try {
   await delayed.arrived;
   assert.ok(await confirmSkip.isDisabled());
   await confirmSkip.dispatchEvent("click");
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   assert.equal(await modal(page).count(), 1);
   assert.ok(await start(page).isDisabled());
   assert.equal(delayed.requests, 1);
@@ -418,7 +421,7 @@ try {
   await start(page).click();
   await page.getByRole("button", { name: "開始する", exact: true }).waitFor();
   assert.equal(starts, 1);
-  await page.keyboard.press("Alt+Shift+k");
+  await page.keyboard.press("Control+Alt+k");
   await command(page).fill("skip-practice");
   await command(page).press("Enter");
   await page.locator(".learner-commands [role=alert]").waitFor();
