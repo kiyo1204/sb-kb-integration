@@ -13,6 +13,21 @@ export async function dragKitPart(page: Page, source: Locator, point: { x: numbe
   await page.mouse.up();
 }
 
+// The full-screen board keeps the kit open when the editor closes. The
+// fixed-offset point can hit the kit or the zoom/history controls, not
+// the graph. Use the strip between these two panels and verify the hit.
+export async function exposedBoardDropY(scope: Locator, frame: { y: number; height: number }) {
+  const palette = scope.locator(".has-toolbar-zoom > :is(.canvas-palette-slot,.integration-materials)");
+  const view = scope.locator(".learner-map-view-actions");
+  const paletteBounds = await palette.boundingBox();
+  const viewBounds = await view.boundingBox();
+  if (!paletteBounds || !viewBounds) throw new Error("The visible kit and view controls must have bounds");
+  const top = Math.max(frame.y, paletteBounds.y + paletteBounds.height);
+  const bottom = Math.min(frame.y + frame.height, viewBounds.y);
+  assert.ok(bottom - top > 8, JSON.stringify({ frame, paletteBounds, viewBounds }));
+  return Math.round((top + bottom) / 2);
+}
+
 export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: string, reload?: () => Promise<void>) {
   const size = page.viewportSize()!;
   const floating = await scope.evaluate(el => !!(el.closest(".learner-board") || el.querySelector(".learner-board")));
@@ -39,7 +54,8 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
 
     return {
       viewport: box.toJSON(), canvas: surface.toJSON(), zoom: Number(getComputedStyle(canvas).zoom),
-      hit: hit?.getAttribute("class"), hitCanvas: Boolean(hit?.closest(".concept-canvas")),
+      hit: hit ? { tag: hit.tagName, className: hit.getAttribute("class"), parent: hit.parentElement?.getAttribute("class") } : null,
+      hitCanvas: Boolean(hit?.closest(".concept-canvas")),
       hitDrawer: Boolean(hit?.closest(".map-editor-drawer")), logicalWidth: canvas.offsetWidth, logicalHeight: canvas.offsetHeight,
     };
   }, point);
@@ -81,10 +97,11 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
   await drawer.waitFor({ state: "detached" });
   await part.scrollIntoViewIfNeeded();
   const frame = await viewport.boundingBox();
-  assert.ok(frame);
+  if (!frame) throw new Error("The visible map viewport must have bounds");
+  const floatingDropY = floating ? await exposedBoardDropY(scope, frame) : undefined;
   const point = {
     x: Math.round(frame.x + frame.width - 82),
-    y: Math.round(frame.y + (floating ? frame.height - 115 : 107)),
+    y: floatingDropY ?? Math.round(frame.y + 107),
   };
   const closed = await measure(point);
   if (page.viewportSize()!.width > 760)
@@ -110,7 +127,7 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
   assert.ok(linkFrame);
   const linkPoint = {
     x: Math.round(linkFrame.x + linkFrame.width - (floating ? 230 : 82)),
-    y: Math.round(linkFrame.y + (floating ? linkFrame.height - 115 : 205)),
+    y: floatingDropY ?? Math.round(linkFrame.y + 205),
   };
   const linkCoords = await measure(linkPoint);
   assert.ok(linkCoords.hitCanvas, JSON.stringify(linkCoords));

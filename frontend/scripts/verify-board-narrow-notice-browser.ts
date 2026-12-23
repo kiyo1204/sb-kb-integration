@@ -63,9 +63,66 @@ try {
   const scrollNotice = async (page: Page, stack: Locator, notice: Locator) => {
     const box = await stack.boundingBox();
     assert.ok(box);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.wheel(0, 100);
-    await expect.poll(() => stack.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    const geometry = await stack.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      let point: { x: number; y: number } | null = null;
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      // Nested notifications may consume a wheel gesture independently.
+      // Find a real point whose nearest scrollable ancestor is the stack.
+      for (let y = Math.max(0, r.top) + 2; y < Math.min(innerHeight, r.bottom); y += 2) {
+        for (let x = Math.max(0, r.left) + 2; x < Math.min(innerWidth, r.right); x += 2) {
+          let target = document.elementFromPoint(x, y);
+          if (!el.contains(target)) continue;
+          while (target && target !== el &&
+            !(target.scrollHeight > target.clientHeight && /auto|scroll/.test(getComputedStyle(target).overflowY))) {
+            target = target.parentElement;
+          }
+          if (target === el) { point = { x, y }; break; }
+        }
+        if (point) break;
+      }
+      return { clientHeight: el.clientHeight, scrollHeight: el.scrollHeight, scrollTop: el.scrollTop,
+        hit: el.contains(hit), hitClass: hit?.className.toString(), point };
+    });
+    console.log("notice scroll geometry", JSON.stringify(geometry));
+    assert.ok(geometry.hit, "notification viewport must receive pointer input");
+    if (geometry.scrollHeight > geometry.clientHeight) {
+      const point = geometry.point ?? { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const scrollState = () => stack.evaluate((el, p) => {
+        const chain: { top: number; remaining: number; overflow: string; name: string }[] = [];
+        let hit = document.elementFromPoint(p.x, p.y);
+        while (hit && el.contains(hit)) {
+          if (hit.scrollHeight > hit.clientHeight && /auto|scroll/.test(getComputedStyle(hit).overflowY)) {
+            chain.push({ top: hit.scrollTop, remaining: hit.scrollHeight - hit.clientHeight - hit.scrollTop,
+              overflow: getComputedStyle(hit).overscrollBehaviorY, name: hit.className.toString() });
+          }
+          if (hit === el) break;
+          hit = hit.parentElement;
+        }
+        return { outer: el.scrollTop, chain };
+      }, point);
+      await page.mouse.move(point.x, point.y);
+      // The warning may fill the entire scrollport. Scroll its own content
+      // first, then let the next wheel gesture reach the outer container.
+      for (let gesture = 0; gesture < 8; gesture++) {
+        const before = await scrollState();
+        if (before.outer > geometry.scrollTop) break;
+        assert.ok(before.chain.length > 0, "wheel target must be in the notice scroll chain");
+        const remaining = Math.max(...before.chain.map(item => item.remaining));
+        assert.ok(remaining > 0, "a scrollable notice must have remaining content");
+        await page.mouse.wheel(0, Math.max(100, remaining));
+        await expect.poll(async () => JSON.stringify(await scrollState())).not.toBe(JSON.stringify(before));
+        console.log("notice wheel", JSON.stringify(await scrollState()));
+      }
+      assert.ok((await scrollState()).outer > geometry.scrollTop, "outer notice must scroll by normal wheel input");
+    } else {
+      assert.ok(await notice.evaluate(el => {
+        const parent = el.closest<HTMLElement>(".map-editor-page")!;
+        const r = el.getBoundingClientRect(), p = parent.getBoundingClientRect();
+        return r.top >= p.top && r.bottom <= p.bottom + 1 &&
+          r.left >= p.left && r.right <= p.right + 1 && r.top >= 0 && r.bottom <= innerHeight;
+      }), "non-scrolling notice must be fully visible");
+    }
     // Every part of a long notice must fit in the scrollable content.
     const reachable = await notice.evaluate(el => {
       const parent = el.closest<HTMLElement>(".map-editor-page")!;

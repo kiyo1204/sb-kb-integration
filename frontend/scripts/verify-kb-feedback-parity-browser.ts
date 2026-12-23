@@ -414,16 +414,6 @@ async function run(
       ? "/scripts/fixtures/kb-feedback-practice.html?state=" + state
       : "/maps/" + mid;
   await page.goto(new URL(path, url).href);
-  if (mode === "improved") {
-    // The map route is opened directly in this fixture. Supply the same
-    // synthetic ownership that the experiment learner entry point binds.
-    await page.evaluate(async ({ sessionId, clientId }) => {
-      const modulePath = "/src/auth-client.ts";
-      const auth = await import(/* @vite-ignore */ modulePath);
-      const owner = auth.registerExperimentClientOwner(sessionId);
-      auth.bindExperimentClient({ secret: "synthetic-client", generation: 1, clientId }, owner);
-    }, { sessionId: sid, clientId: id(6) });
-  }
   const root =
     mode === "practice"
       ? page.locator(".tutorial-practice-panel:not([hidden])")

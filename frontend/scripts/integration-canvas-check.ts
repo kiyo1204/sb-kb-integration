@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "playwright/test";
-import { dragKitPart } from "./kit-drawer-drop-check";
+import { dragKitPart, exposedBoardDropY } from "./kit-drawer-drop-check";
 
 const sectionSelector = ".has-integration-sources:visible";
 const viewportSelector = ":scope > .concept-canvas-viewport";
@@ -81,7 +81,11 @@ export async function dropNearIntegrationEdge(page: Page, source: Locator, beyon
   const frame = section.locator(viewportSelector);
   const canvas = frame.locator(".concept-canvas");
   await source.scrollIntoViewIfNeeded();
-  const hit = await frame.evaluate((viewport, limit) => {
+  const board = page.locator(".learner-board:visible");
+  const box = await frame.boundingBox();
+  if (!box) throw new Error("The visible integration viewport must have bounds");
+  const boardY = await board.count() ? await exposedBoardDropY(board, box) : undefined;
+  const hit = await frame.evaluate((viewport, { limit, boardY }) => {
     const surface = viewport.querySelector<HTMLElement>(".concept-canvas")!;
     const outer = viewport.getBoundingClientRect();
     const inner = surface.getBoundingClientRect();
@@ -89,15 +93,15 @@ export async function dropNearIntegrationEdge(page: Page, source: Locator, beyon
     const right = Math.min(outer.left + viewport.clientLeft + viewport.clientWidth, inner.right, innerWidth);
     const bottom = Math.min(outer.top + viewport.clientTop + viewport.clientHeight, inner.bottom, innerHeight);
     for (const dx of [36, 64, 90]) {
-      for (const dy of (viewport.closest(".learner-board") ? [90, 105, 120] : [24, 42, 60])) {
-        const point = { x: Math.floor(right - dx), y: Math.floor(bottom - dy) };
-        if (point.x >= Math.max(outer.left + 8, 0) &&
+      for (const y of (boardY === undefined ? [bottom - 24, bottom - 42, bottom - 60] : [boardY])) {
+        const point = { x: Math.floor(right - dx), y: Math.floor(y) };
+        if (point.x >= Math.max(outer.left + 8, 0) && point.y < bottom &&
             point.y >= Math.max(outer.top + 8, 0, inner.top + (limit ?? 0) * scale) &&
             document.elementFromPoint(point.x, point.y) === surface) return point;
       }
     }
     return null;
-  }, beyondLogicalHeight);
+  }, { limit: beyondLogicalHeight, boardY });
   assert.ok(hit, "a visible empty drop point must be reachable near the bottom and right edges");
   const dropState = await canvas.evaluateHandle((element) => {
     const surface = element as HTMLElement;

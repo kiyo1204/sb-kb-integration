@@ -436,6 +436,7 @@ try {
     await label.scrollIntoViewIfNeeded();
     const beforeClick = await label.boundingBox();
     const canvasBefore = await page.locator(".concept-canvas").boundingBox();
+    const viewportBefore = await page.locator(".concept-canvas-viewport").boundingBox();
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 1000));
     await label.click();
@@ -459,7 +460,23 @@ try {
     assert.ok(canvasAfter.width <= canvasBefore.width, "the SB drawer may narrow the surface");
     const viewportAfter = await page.locator(".concept-canvas-viewport").boundingBox();
     const drawerAfter = await page.locator(".sb-link-editor-drawer").boundingBox();
-    assert.ok(viewportAfter && drawerAfter && drawerAfter.x >= viewportAfter.x + viewportAfter.width);
+    if (!viewportBefore || !viewportAfter || !drawerAfter) throw new Error("Missing viewport or drawer bounds");
+    if (await page.locator(".learner-board").count() === 1) {
+      assert.deepEqual(viewportAfter, viewportBefore, "floating drawer must preserve the viewport");
+      const placement = await page.locator(".sb-link-editor-drawer").evaluate(el => {
+        const { position, right } = getComputedStyle(el);
+        return { position, inset: parseFloat(right), windowWidth: window.innerWidth };
+      });
+      assert.equal(placement.position, "fixed");
+      assert.ok(drawerAfter.x >= viewportAfter.x && drawerAfter.y >= viewportAfter.y &&
+        drawerAfter.x + drawerAfter.width <= viewportAfter.x + viewportAfter.width &&
+        drawerAfter.y + drawerAfter.height <= viewportAfter.y + viewportAfter.height,
+        "floating drawer stays completely inside the viewport");
+      assert.equal(drawerAfter.x + drawerAfter.width, placement.windowWidth - placement.inset,
+        "floating drawer aligns to the right inset");
+    } else {
+      assert.ok(drawerAfter.x >= viewportAfter.x + viewportAfter.width, "legacy drawer is adjacent to the canvas");
+    }
     assert.deepEqual([map.links[0].id, map.links[0].sourceConceptId, map.links[0].targetConceptId, map.links[0].labelPositionX, map.links[0].labelPositionY], [lid, id(5), id(6), 450, 180]);
     await page.clock.resume();
     await page
@@ -667,7 +684,7 @@ try {
     await begin();
     await drag(page, "source", id(5));
     await page
-      .getByRole("link", { name: "← セッション画面へ戻る", exact: true })
+      .getByRole("link", { name: /^(?:← )?セッション画面へ戻る$/ })
       .click();
     await page.waitForURL("**/sessions/" + sid);
     assert.equal(await page.locator(".is-reconnecting").count(), 0);
@@ -902,7 +919,14 @@ try {
     assert.deepEqual(map.kitLinks, [{ kitLinkItemId: kbPartId, label: kitOriginal.label, used: true }]);
     assert.equal(await kitPart.isDisabled(), true);
     assert.match(await kitPart.innerText(), /使用済み/);
-    await cancel();
+    if (await page.locator(".learner-board").count() === 1) {
+      // The feedback overlay owns the bottom panel in the full-screen layout.
+      // Cancel from the active connector itself without closing its feedback.
+      await page.locator(root + ".is-reconnecting").getByRole("button", { name: kitOriginal.label + "の接続編集を取消", exact: true }).click();
+      await page.locator(root + ".is-reconnecting").waitFor({ state: "detached" });
+    } else {
+      await cancel();
+    }
     await feedback.waitFor({ state: "hidden" });
     assert.deepEqual(map.links[0], kitOriginal, "cancel restores the same saved Kit link");
     assert.equal(await kitPart.isDisabled(), true);

@@ -323,12 +323,25 @@ async function prepareMerge(page: Page) {
 }
 
 async function tryLockedPaletteDrag(page: Page, part: Locator) {
+  const materials = page.locator('.learner-board [data-opens="materials"]');
+  const opened = await materials.count() > 0 && await materials.getAttribute("aria-expanded") !== "true";
+  if (opened) await materials.click();
   await part.scrollIntoViewIfNeeded();
   const from = await part.boundingBox();
   const to = await page.locator(".concept-canvas.is-read-only").boundingBox();
   assert.ok(from && to);
-  const x = to.x + 70;
-  const y = to.y + 45;
+  const point = await page.evaluate(() => {
+    const canvas = document.querySelector(".concept-canvas.is-read-only")!;
+    const bounds = canvas.getBoundingClientRect();
+    for (let y = Math.max(0, bounds.top) + 45; y < Math.min(innerHeight, bounds.bottom); y += 40) {
+      for (let x = Math.max(0, bounds.left) + 70; x < Math.min(innerWidth, bounds.right); x += 60) {
+        if (document.elementFromPoint(x, y) === canvas) return { x, y };
+      }
+    }
+    return null;
+  });
+  if (point === null) throw new Error("An exposed read-only canvas point must be available");
+  const { x, y } = point;
   assert.ok(
     await page.evaluate(
       ({ x, y }) =>
@@ -342,6 +355,7 @@ async function tryLockedPaletteDrag(page: Page, part: Locator) {
   await page.mouse.down();
   await page.mouse.move(x, y, { steps: 6 });
   await page.mouse.up();
+  if (opened) await materials.click();
 }
 
 async function afterRender(page: Page) {
@@ -1792,6 +1806,10 @@ try {
                   ".kit-palette-part.is-concept",
                 );
                 if (holdLabelHistory) {
+                  const materials = page.locator(".learner-board [data-opens=materials]");
+                  if (await materials.count() && await materials.getAttribute("aria-expanded") !== "true") {
+                    await materials.click();
+                  }
                   await page
                     .getByRole("button", { name: "キット一覧", exact: true })
                     .click();
@@ -2034,7 +2052,7 @@ try {
                 }
                 await verifyLock();
                 if (!timed) {
-                  await page.locator(".map-editor-back-link").click();
+                  await page.getByRole("link", { name: /^(?:← )?セッション画面へ戻る$/ }).click();
                   await page.waitForURL("**/sessions/" + sessionId);
                   offline = false;
                   await page
@@ -2088,7 +2106,7 @@ try {
                       .isVisible(),
                   );
                 }
-                await page.locator(".map-editor-back-link").click();
+                await page.getByRole("link", { name: /^(?:← )?セッション画面へ戻る$/ }).click();
               } else {
                 const receipt = scenario === "sync-receipt";
                 const ack = page.waitForResponse((r) =>
@@ -2111,7 +2129,7 @@ try {
                     /すでに提出済み.*最新の状態を取得できません/,
                   );
                   await tryDisabledControl(page, submit);
-                  await page.locator(".map-editor-back-link").click();
+                  await page.getByRole("link", { name: /^(?:← )?セッション画面へ戻る$/ }).click();
                 }
                 assert.equal(submitAttempts, receipt ? 2 : 1);
                 assert.equal(keys.size, 1);
@@ -2893,7 +2911,7 @@ try {
                 assert.equal(skipAttempts, 1);
                 if (scenario === "skip-late") {
                   assert.ok(skipped);
-                  await page.locator(".map-editor-back-link").click();
+                  await page.getByRole("link", { name: /^(?:← )?セッション画面へ戻る$/ }).click();
                   await page
                     .getByRole("button", { name: "開始する", exact: true })
                     .click();
@@ -3771,7 +3789,7 @@ try {
               .waitFor({ state: "attached" });
           }
           if (needsVerification) {
-            await page.locator(".map-editor-back-link").click();
+            await page.getByRole("link", { name: /^(?:← )?セッション画面へ戻る$/ }).click();
             await page.waitForURL("**/sessions/" + sessionId);
           } else if (sameMap) {
             await page.goto(new URL("/sessions/" + sessionId, origin).href, {

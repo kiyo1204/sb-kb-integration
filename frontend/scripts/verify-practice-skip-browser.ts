@@ -96,9 +96,12 @@ async function practice(page: Page, title: string) {
       .getByRole("heading", { name: title + "の練習", exact: true })
       .count()) === 0
   )
-    await page
-      .getByRole("button", { name: title + "の練習", exact: true })
-      .click();
+    {
+      const progress = page.locator("details.board-steps");
+      await progress.waitFor();
+      if (await progress.getAttribute("open") === null) await progress.locator("summary").click();
+      await page.getByRole("button", { name: title + "の練習", exact: true }).click();
+    }
   await page
     .getByRole("heading", { name: title + "の練習", exact: true })
     .waitFor();
@@ -281,6 +284,7 @@ try {
   await approve(page);
   assert.deepEqual(await snapshot(page), sbBefore);
   await practice(page, "Scratch-Build");
+  await page.locator("details.board-steps:not([open]) summary").click();
   await page.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
   assert.ok(await start(page).isDisabled());
   results.push("SB-saved-and-return");
@@ -377,6 +381,7 @@ try {
   assert.ok(await start(page).isDisabled());
   await saveFixture(page, fixtures.third, "COMPLETE");
   await practice(page, "統合マップ");
+  await page.locator("details.board-steps:not([open]) summary").click();
   await page.getByRole("button", { name: "練習を終了", exact: true }).click();
   await start(page).waitFor();
   assert.ok(await start(page).isEnabled());

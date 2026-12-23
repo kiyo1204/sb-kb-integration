@@ -2,7 +2,7 @@ import { integrationLayout, setIntegrationMaterialsOpen, verifyIntegrationBoardP
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
 import { checkFeedbackHeading } from "./map-readability-check";
-import { dragKitPart, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
+import { dragKitPart, exposedBoardDropY, verifyProductionKitDrawerDrops } from "./kit-drawer-drop-check";
 import { duplicateConceptWarning, verifyDuplicateConceptWarning } from "./duplicate-concept-warning-check";
 import { checkIntegrationCanvas, dropNearIntegrationEdge, readIntegrationCanvas } from "./integration-canvas-check";
 import { chromium, type Request } from "playwright";
@@ -711,6 +711,9 @@ learnerFlow: try {
         response.status() === 200,
     );
     await page.getByRole("button", { name: /練習を開く/ }).click();
+    const progress = page.locator("details.board-steps");
+    await progress.waitFor();
+    if (await progress.getAttribute("open") === null) await progress.locator("summary").click();
     await page
       .getByRole("heading", { name: "操作の練習", exact: true })
       .waitFor();
@@ -739,6 +742,7 @@ learnerFlow: try {
     tracePractice(testCase, phase, "delivery-response-complete");
     assert.equal(await settleDelivery(), true);
     await page.unroute("**/api/me", holdIdentity);
+    if (await progress.getAttribute("open") !== null) await progress.locator("summary").click();
     const conceptName = `TEST ONLY practice concept ${testCase}`;
     const linkName = `TEST ONLY practice relation ${testCase}`;
     await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
@@ -756,6 +760,7 @@ learnerFlow: try {
     // The next delivery case reopens the same practice in the same tab.
     await page.getByRole("button", { name: `${linkName}をキャンセル`, exact: true }).click();
     await pendingLink.waitFor({ state: "hidden" });
+    if (await progress.getAttribute("open") === null) await progress.locator("summary").click();
     await page.getByRole("button", { name: "案内へ戻る（練習未完了）", exact: true }).click();
     await page.getByRole("heading", { name: "活動の案内" }).waitFor();
     phase = "returned";
@@ -1034,7 +1039,9 @@ learnerFlow: try {
   // remains the same while MapPage fetches the persisted state again.
   await reopenCurrentMap();
   await heldObservation;
-  const deliveryNotice = page.locator(".map-editor-delivery-status p");
+  const deliveryNotice = page.locator(
+    ".map-editor-delivery-status p, .map-editor-deadline-delivery p",
+  );
   await deliveryNotice.waitFor({ state: "visible" });
   await page.setViewportSize({ width: 1366, height: 640 });
   const scrollState = await page.evaluate(() => {
@@ -1323,14 +1330,22 @@ learnerFlow: try {
     const linkPart = page.locator(".kit-palette-links .kit-palette-part").first();
     const viewport = page.locator(".concept-canvas-viewport");
     await linkPart.scrollIntoViewIfNeeded();
-    const from = await linkPart.boundingBox();
-    const into = await viewport.boundingBox();
-    assert.ok(from && into);
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(into.x + 200, into.y + 80, { steps: 15 });
-    await page.mouse.move(into.x + 205, into.y + 85);
-    await page.mouse.up();
+    // The full-screen toolbar can cover the old fixed-offset point.
+    // Put the actual drag on a visible, unobstructed part of the graph.
+    const point = await viewport.evaluate((frame) => {
+      const canvas = frame.querySelector(".concept-canvas");
+      if (!canvas) throw new Error("Missing rehearsal KB canvas");
+      const rect = frame.getBoundingClientRect();
+      for (const yRatio of [0.45, 0.6, 0.35, 0.75]) {
+        for (const xRatio of [0.23, 0.34, 0.42, 0.16]) {
+          const x = Math.round(rect.x + rect.width * xRatio);
+          const y = Math.round(rect.y + rect.height * yRatio);
+          if (document.elementFromPoint(x, y) === canvas) return { x, y };
+        }
+      }
+      throw new Error(`No exposed canvas for rehearsal KB drag: ${JSON.stringify(rect.toJSON())}`);
+    });
+    await dragKitPart(page, linkPart, point);
     const cancelDraft = viewport.getByRole("button", { name: /をキャンセル$/ });
     await cancelDraft.waitFor();
 
@@ -1393,6 +1408,8 @@ learnerFlow: try {
     const node = (id: string) => canvas.locator(`.concept-node[data-concept-id="${id}"]`);
     await node(kitConceptId).waitFor();
 
+    const mergeToggle = page.locator(".learner-board [data-opens=merge]");
+    if (await mergeToggle.count() && await mergeToggle.getAttribute("aria-expanded") !== "true") await mergeToggle.click();
     const merge = editor.getByRole("region", { name: "概念をマージ" });
     await merge.getByLabel("概念A").selectOption(sbCloneId);
     await merge.getByLabel("概念B").selectOption(kitConceptId);
@@ -1498,7 +1515,9 @@ learnerFlow: try {
   await expect(inlineFeedback).toHaveClass(/learner-kb-feedback/);
   await expect(inlineFeedback.locator('[role="status"]')).toHaveAttribute("aria-atomic", "true");
   await expect(clearFeedback).toHaveClass("session-secondary-button");
-  await expect(page.getByRole("button", { name: "一時提出", exact: true })).toHaveCSS("background-color", "rgb(33, 75, 59)");
+  const checkButton = page.getByRole("button", { name: "一時提出", exact: true });
+  const fullScreenBoard = await checkButton.evaluate(el => el.closest(".learner-board") !== null);
+  await expect(checkButton).toHaveCSS("background-color", fullScreenBoard ? "rgb(34, 95, 76)" : "rgb(33, 75, 59)");
   assert.equal(await inlineFeedback.locator(".kit-feedback-counts").innerText(), "関係 0/1");
   assert.doesNotMatch(await inlineFeedback.innerText(), /概念 \d+\/\d+/);
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -1512,11 +1531,16 @@ learnerFlow: try {
   assert.deepEqual(initialFeedbackRequests, ["GET kit-feedback"], "checking and clearing must not save or submit a map");
   assert.equal(await page.getByRole("button", { name: "一時提出", exact: true })
     .evaluate((button) => button === document.activeElement), true);
-  assert.ok(
-    (await page.locator(".concept-canvas-viewport").boundingBox())!.height <=
-      601,
-    "bounded visible working area",
-  );
+  const workArea = await page.locator(".concept-canvas-viewport").boundingBox();
+  if (workArea === null) throw new Error("The learner work area must have a visible bounding box");
+  if (fullScreenBoard) {
+    assert.equal(workArea.height, await page.evaluate(() => innerHeight), "full-screen working area");
+    assert.equal(workArea.width, await page.evaluate(() => innerWidth));
+    assert.equal(workArea.x, 0);
+    assert.equal(workArea.y, 0);
+  } else {
+    assert.ok(workArea.height <= 601, "bounded visible working area");
+  }
   await page.setViewportSize({ width: 1366, height: 1200 });
   await page
     .locator("#kb-submission-guidance")
@@ -1766,8 +1790,16 @@ learnerFlow: try {
       await controls.getByRole("button", { name: "マップを縮小" }).click();
     assert.equal(await percentage.innerText(), "80%");
   };
+  const setBoardMaterialsOpen = async (open: boolean) => {
+    const toggle = page.locator(".learner-board [data-opens=materials]");
+    if (await toggle.count() && (await toggle.getAttribute("aria-expanded") === "true") !== open) {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", String(open));
+    }
+  };
   const placeKitLinkOnRight = async () => {
     await zoomKBTo80();
+    await setBoardMaterialsOpen(true);
     await nodeFor(sourceConceptId).press("Enter");
     const form = await kbDrawer.locator(".map-editor-drawer-form").boundingBox();
     assert.ok(form);
@@ -1776,10 +1808,11 @@ learnerFlow: try {
     assert.ok(await kitLinkPart.isEnabled());
     await kitLinkPart.scrollIntoViewIfNeeded();
     const frame = await kbCanvas.locator(".concept-canvas-viewport").boundingBox();
-    assert.ok(frame);
+    if (!frame) throw new Error("The visible KB viewport must have bounds");
+    const board = page.locator(".learner-board");
     const point = {
       x: Math.round(frame.x + frame.width - 82),
-      y: Math.round(frame.y + 205),
+      y: await board.count() ? await exposedBoardDropY(board, frame) : Math.round(frame.y + 205),
     };
     assert.ok(point.x >= form.x && point.x <= form.x + form.width,
       "the link is dropped in the drawer's former horizontal range");
@@ -1791,6 +1824,9 @@ learnerFlow: try {
     await dragKitPart(page, kitLinkPart, point);
     const draft = kbCanvas.locator(".link-connector.is-temporary");
     await draft.waitFor();
+    // A floating panel can cover the handle above the drop point.
+    // Close it through the learner control before connecting the endpoints.
+    await setBoardMaterialsOpen(false);
     return draft;
   };
   const placeAndConnectKitLink = async () => {
@@ -1871,12 +1907,14 @@ learnerFlow: try {
   console.log("KB_REAL_DB_DRAWER_RECONNECT_RELOAD_PASS");
 
   await zoomKBTo80();
+  await setBoardMaterialsOpen(false);
   await kbLink.click();
   await kbDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
   await kbLink.waitFor({ state: "detached" });
   const returnedKB = await readKB();
   assert.equal(returnedKB.links.filter((link) => link.kitLinkItemId === kitLinkItemId).length, 0);
   assert.equal(returnedKB.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId)?.used, false);
+  await setBoardMaterialsOpen(true);
   await kitLinkPart.waitFor();
   assert.equal(await kitLinkPart.isEnabled(), true);
 
@@ -1891,11 +1929,15 @@ learnerFlow: try {
   assert.equal(reloadedLinks[0].sourceConceptId, sourceConceptId);
   assert.equal(reloadedLinks[0].targetConceptId, targetConceptId);
   assert.equal(reloadedKB.kitLinks.find((item) => item.kitLinkItemId === kitLinkItemId)?.used, true);
+  await setBoardMaterialsOpen(true);
+  await expect(kitLinkPart).toBeVisible();
   assert.equal(await kitLinkPart.isDisabled(), true);
+  await setBoardMaterialsOpen(false);
   console.log("KB_REAL_DB_RETURN_REUSE_RELOAD_PASS");
   console.log("KB_REAL_DB_RIGHT_SIDE_1366_80_ROUND_TRIP_PASS");
   await page.getByRole("link", { name: /セッション画面へ戻る/ }).click();
   await page.getByRole("button", { name: "続ける", exact: true }).click();
+  await setBoardMaterialsOpen(false);
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
   await inlineFeedback.getByText("一致", { exact: true }).waitFor();
   await checkFeedbackHeading(inlineFeedback, true);
@@ -1913,6 +1955,7 @@ learnerFlow: try {
   });
   const assertSelectedKitLink = async (status?: "match" | "mismatch") => {
     const label = status ? coloredLinks.first() : page.locator(".is-kb-canvas .link-connector-label").first();
+    await setBoardMaterialsOpen(false);
     await label.click();
     const connector = label.locator("..");
     await connector.and(page.locator(".is-selected")).waitFor();
@@ -1936,6 +1979,7 @@ learnerFlow: try {
   await legend.getByText("青い枠は選択中のリンクです。").waitFor();
   await assertSelectedKitLink("match");
   const colorLabel = coloredLinks.first();
+  await setBoardMaterialsOpen(false);
   await colorLabel.scrollIntoViewIfNeeded();
   const position = await colorLabel.boundingBox();
   assert.ok(position);
@@ -2160,8 +2204,16 @@ learnerFlow: try {
     }
   };
   const importPath = `/api/maps/${integrationMapId}/kit-concepts/${kitConcept.kitConceptItemId}/import`;
+  const showIntegrationKit = async () => {
+    await setBoardMaterialsOpen(true);
+    if (!await conceptPart.isVisible()) {
+      await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
+    }
+    await expect(conceptPart).toBeVisible();
+  };
   const edgePlacements = new Map<string, [number, number]>();
   const placeKitConcept = async (atEdge = false) => {
+    await showIntegrationKit();
     assert.ok(await conceptPart.isEnabled());
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === importPath && r.request().method() === "POST");
     let point: { x: number; y: number } | undefined;
@@ -2191,6 +2243,7 @@ learnerFlow: try {
     return placed.id;
   };
   const assertKitConceptUsed = async (phase: string) => {
+    await showIntegrationKit();
     await conceptPart.getByText("使用済み", { exact: true }).waitFor();
     assert.ok(await conceptPart.isDisabled(), phase);
     assert.equal(await conceptPart.getAttribute("draggable"), "false", phase);
@@ -2210,6 +2263,8 @@ learnerFlow: try {
   };
   const mergedConceptLabel = "TEST ONLY Kit provenance merge";
   const mergeKitConcept = async (conceptId: string) => {
+    const mergeToggle = page.locator(".learner-board [data-opens=merge]");
+    if (await mergeToggle.count() && await mergeToggle.getAttribute("aria-expanded") !== "true") await mergeToggle.click();
     const form = page.getByRole("region", { name: "概念をマージ" });
     await form.getByLabel("概念A").selectOption(sbConcept.id);
     await form.getByLabel("概念B").selectOption(conceptId);
@@ -2253,7 +2308,6 @@ learnerFlow: try {
   assert.ok(mergedMap.concepts.every((concept) => !originalConceptIds.includes(concept.id)),
     "the two original concepts are hidden in the saved map before release");
   await conceptNode(mergeToRelease).waitFor();
-  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
   await assertKitConceptUsed("reload");
 
   const addConcept = page.getByRole("button", { name: "＋ 概念", exact: true });
@@ -2316,7 +2370,7 @@ learnerFlow: try {
   await deleteConcept(initialKitPlacement, kitConcept.label);
   await page.reload();
   await conceptNode(sbConcept.id).waitFor();
-  await page.getByRole("button", { name: "キット一覧", exact: true }).click();
+  await showIntegrationKit();
   await conceptPart.getByText("未使用", { exact: true }).waitFor({ state: "attached" });
   const submittedKitPlacement = await placeKitConcept();
   assert.notEqual(submittedKitPlacement, initialKitPlacement);
@@ -2351,6 +2405,8 @@ learnerFlow: try {
   }, kitTransfer);
   await kitTransfer.dispose();
   const importedDraft = integrationEditor.locator(".link-connector.is-temporary");
+  await importedDraft.waitFor();
+  await setBoardMaterialsOpen(false);
   const sourceId = seedClone.id;
   const targetId = submittedMergeId;
   assert.notEqual(sourceId, targetId);

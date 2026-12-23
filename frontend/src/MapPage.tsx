@@ -8033,6 +8033,11 @@ export function ConceptCanvas({
                               kitConceptSavingId === item.kitConceptItemId
                             }
                             onDragStart={(event) => {
+                              // A resize can put the palette beneath an active connector drag.
+                              if (activeConnectorDragRef.current) {
+                                event.preventDefault();
+                                return;
+                              }
                               event.dataTransfer.effectAllowed = "copy";
                               event.dataTransfer.setData(
                                 KIT_PALETTE_MIME,
@@ -8085,6 +8090,11 @@ export function ConceptCanvas({
                             draggable={!readOnly && !item.used}
                             disabled={readOnly || item.used}
                             onDragStart={(event) => {
+                              // A resize can put the palette beneath an active connector drag.
+                              if (activeConnectorDragRef.current) {
+                                event.preventDefault();
+                                return;
+                              }
                               event.dataTransfer.effectAllowed = "copy";
                               event.dataTransfer.setData(
                                 KIT_PALETTE_MIME,
