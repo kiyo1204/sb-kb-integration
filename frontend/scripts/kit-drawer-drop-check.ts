@@ -13,8 +13,29 @@ export async function dragKitPart(page: Page, source: Locator, point: { x: numbe
   await page.mouse.up();
 }
 
+// The full-screen board keeps the kit open when the editor closes. The
+// fixed-offset point can hit the kit or the zoom/history controls, not
+// the graph. Use the strip between these two panels and verify the hit.
+export async function exposedBoardDropY(scope: Locator, frame: { y: number; height: number }) {
+  const palette = scope.locator(".has-toolbar-zoom > :is(.canvas-palette-slot,.integration-materials)");
+  const view = scope.locator(".learner-map-view-actions");
+  const paletteBounds = await palette.boundingBox();
+  const viewBounds = await view.boundingBox();
+  if (!paletteBounds || !viewBounds) throw new Error("The visible kit and view controls must have bounds");
+  const top = Math.max(frame.y, paletteBounds.y + paletteBounds.height);
+  const bottom = Math.min(frame.y + frame.height, viewBounds.y);
+  assert.ok(bottom - top > 8, JSON.stringify({ frame, paletteBounds, viewBounds }));
+  return Math.round((top + bottom) / 2);
+}
+
 export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: string, reload?: () => Promise<void>) {
   const size = page.viewportSize()!;
+  const floating = await scope.evaluate(el => !!(el.closest(".learner-board") || el.querySelector(".learner-board")));
+  const kit = scope.locator("[data-opens=materials]");
+  const showKit = async (show: boolean) => {
+    if (floating && (await kit.getAttribute("aria-expanded") === "true") !== show) await kit.click();
+  };
+  await showKit(true);
   await page.setViewportSize({ width: size.width, height: Math.max(size.height, 1100) });
   const viewport = scope.locator(".concept-canvas-viewport");
   const canvas = viewport.locator(".concept-canvas");
@@ -33,7 +54,8 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
 
     return {
       viewport: box.toJSON(), canvas: surface.toJSON(), zoom: Number(getComputedStyle(canvas).zoom),
-      hit: hit?.getAttribute("class"), hitCanvas: Boolean(hit?.closest(".concept-canvas")),
+      hit: hit ? { tag: hit.tagName, className: hit.getAttribute("class"), parent: hit.parentElement?.getAttribute("class") } : null,
+      hitCanvas: Boolean(hit?.closest(".concept-canvas")),
       hitDrawer: Boolean(hit?.closest(".map-editor-drawer")), logicalWidth: canvas.offsetWidth, logicalHeight: canvas.offsetHeight,
     };
   }, point);
@@ -43,23 +65,43 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
   await viewport.evaluate(el => el.scrollTo(0, 0));
   await nodes.first().press("Enter");
   await drawer.getByRole("button", { name: "編集欄を閉じる" }).waitFor();
-  await part.scrollIntoViewIfNeeded();
+  if (floating) {
+    assert.equal(await part.isVisible(), false, "drawer blocks kit interactions");
+    assert.equal(await drawer.isVisible(), true);
+  } else await part.scrollIntoViewIfNeeded();
   const form = await drawer.locator(".map-editor-drawer-form").boundingBox();
   assert.ok(form);
   const blocked = { x: form.x + form.width / 2, y: form.y + Math.min(18, form.height / 2) };
   const open = await measure(blocked);
   assert.equal(open.hitDrawer, true, JSON.stringify(open));
-  await dragKitPart(page, part, blocked);
+  if (floating) {
+    // Even a stale drag payload delivered over the editor must not reach the graph.
+    const transfer = await page.evaluateHandle(() => new DataTransfer());
+    try {
+      await part.dispatchEvent("dragstart", { dataTransfer: transfer });
+      assert.ok(await transfer.evaluate(data => data.types.includes("application/x-kbcm-kit-part")));
+      const hit = await page.evaluateHandle(({ x, y }) => document.elementFromPoint(x, y)!, blocked);
+      await hit.evaluate((el, data) => {
+        for (const type of ["dragover", "drop"]) el.dispatchEvent(new DragEvent(type,
+          { bubbles: true, cancelable: true, clientX: data.x, clientY: data.y, dataTransfer: data.transfer }));
+      }, { ...blocked, transfer });
+      await hit.dispose();
+      await part.dispatchEvent("dragend", { dataTransfer: transfer });
+    } finally { await transfer.dispose(); }
+    assert.equal(await drawer.isVisible(), true);
+    assert.equal(await part.isVisible(), false);
+  } else await dragKitPart(page, part, blocked);
   assert.equal(await nodes.count(), count);
   assert.ok(await part.isEnabled());
   await drawer.getByRole("button", { name: "編集欄を閉じる" }).click();
   await drawer.waitFor({ state: "detached" });
   await part.scrollIntoViewIfNeeded();
   const frame = await viewport.boundingBox();
-  assert.ok(frame);
+  if (!frame) throw new Error("The visible map viewport must have bounds");
+  const floatingDropY = floating ? await exposedBoardDropY(scope, frame) : undefined;
   const point = {
     x: Math.round(frame.x + frame.width - 82),
-    y: Math.round(frame.y + 107),
+    y: floatingDropY ?? Math.round(frame.y + 107),
   };
   const closed = await measure(point);
   if (page.viewportSize()!.width > 760)
@@ -83,7 +125,10 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
   await linkPart.scrollIntoViewIfNeeded();
   const linkFrame = await viewport.boundingBox();
   assert.ok(linkFrame);
-  const linkPoint = { x: Math.round(linkFrame.x + linkFrame.width - 82), y: Math.round(linkFrame.y + 205) };
+  const linkPoint = {
+    x: Math.round(linkFrame.x + linkFrame.width - (floating ? 230 : 82)),
+    y: floatingDropY ?? Math.round(linkFrame.y + 205),
+  };
   const linkCoords = await measure(linkPoint);
   assert.ok(linkCoords.hitCanvas, JSON.stringify(linkCoords));
   // Native dragging can scroll the page after choosing the target point.
@@ -118,6 +163,7 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
     Math.round((drop.point.x - drop.bounds.x) * drop.width / drop.bounds.width),
     Math.round((drop.point.y - drop.bounds.y) * drop.height / drop.bounds.height),
   ];
+  await showKit(false);
   assert.deepEqual(await readPosition(draft), draftPosition, "link draft matches the drop-time canvas coordinates");
   assert.equal(await percentage.innerText(), "80%", "drawer preserves zoom");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -148,6 +194,7 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
     await draft.getByRole("button", { name: linkLabel + "をキャンセル", exact: true }).click();
     await draft.waitFor({ state: "detached" });
   }
+  await showKit(true);
   await page.setViewportSize(size);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   return placed;
@@ -158,7 +205,16 @@ export async function verifyProductionKitDrawerDrops(page: Page) {
   const scope = page.locator(".map-editor-page.is-kb");
   const nodes = scope.locator(".concept-canvas .concept-node");
   const drawer = scope.locator(".map-editor-workspace > .map-editor-drawer");
+  const materials = scope.locator("[data-opens=materials]");
+  const showMaterials = async () => {
+    if (await materials.count() && await materials.getAttribute("aria-expanded") !== "true") {
+      await materials.click();
+    }
+  };
   const returnConcept = async (concept: Locator) => {
+    if (await materials.count() && await materials.getAttribute("aria-expanded") === "true") {
+      await materials.click();
+    }
     await concept.press("Enter");
     await drawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
     await concept.waitFor({ state: "detached" });
@@ -168,6 +224,7 @@ export async function verifyProductionKitDrawerDrops(page: Page) {
   const needsSeed = await nodes.count() === 0;
   const seed = nodes.first();
   if (needsSeed) {
+    await showMaterials();
     const part = scope.locator(".kit-palette-part.is-concept:not(:disabled)").first();
     await part.scrollIntoViewIfNeeded();
     const frame = await scope.locator(".concept-canvas-viewport").boundingBox();

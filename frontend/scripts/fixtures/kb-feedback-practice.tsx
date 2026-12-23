@@ -4,6 +4,8 @@ import TutorialPage from "../../src/TutorialPage";
 import { requestDigest } from "../../src/client-identity";
 import {
   createInitialSbPracticeProgress,
+  isValidSbPracticeProgress,
+  isValidKitPracticeProgress,
   createInitialKitPracticeProgress,
   photosynthesisKitConcepts,
   photosynthesisKitLinks,
@@ -16,6 +18,7 @@ import "../../src/r05-analysis-ui.css";
 import "../../src/learner-non-map.css";
 import "../../src/typography-readability.css";
 import "../../src/learner-commands.css";
+import "../../src/map-board.css";
 const sid = "item30-synthetic-practice";
 const token = "TEST_ONLY_ITEM30_BROWSER";
 sessionStorage.setItem("stage1-access-token", token);
@@ -74,6 +77,10 @@ kb.placedLinks = pairs.map(([a, b], i) => ({
     labelPositionY: 135,
   },
 }));
+// Reject invalid fixtures before mounting the full-screen practice.
+if (!isValidSbPracticeProgress(sb) || !isValidKitPracticeProgress(kb)) {
+  throw new Error("Invalid synthetic KB practice progress");
+}
 const save = (step: string, value: unknown) =>
   sessionStorage.setItem(
     "sbkb-practice-progress-v1:" +

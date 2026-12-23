@@ -2542,3 +2542,82 @@ span.kit-practice-feedback.is-mismatch::before {
     overflow-wrap: anywhere;
   }
 }
+
+/* Shared history and primary-canvas display controls for learner editors. */
+.map-editor-page.is-learner .map-editor-header-actions.has-map-view-actions {
+  gap: 4px 6px;
+  padding: 6px 8px;
+}
+.map-editor-header-actions > .learner-map-view-actions {
+  order: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.map-editor-page .learner-map-view-actions .map-editor-history-actions {
+  order: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.learner-map-view-actions .map-editor-history-actions > button {
+  flex: 1 1 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+.map-editor-page .learner-map-view-actions .map-editor-history-actions > span {
+  position: static;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-basis: 100%;
+}
+/* Announce a late history reason without reflowing an active drag. */
+.map-editor-page .learner-map-view-actions .map-editor-history-actions > span.map-editor-history-live-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.learner-map-zoom-host { min-width: 0; }
+.learner-map-view-actions .concept-canvas-view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 0;
+  min-height: 0;
+}
+.learner-map-view-actions .concept-canvas-view-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+.learner-map-view-actions .concept-canvas-view-controls span { min-width: 44px; }
+.learner-map-view-actions .concept-canvas-view-controls button:last-child { padding-inline: 6px; }
+@media (min-width: 481px) {
+  .learner-map-view-actions .concept-canvas-view-controls {
+    display: grid;
+    grid-template-columns: 44px minmax(44px, 1fr) 44px minmax(70px, auto);
+  }
+}
+.has-map-view-actions > .map-editor-back-link {
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+@media (width > 720px) {
+  .concept-canvas-section.has-integration-sources.align-integration-canvas.has-toolbar-zoom {
+    grid-template-rows: auto 0 1fr;
+  }
+  .concept-canvas-section.has-integration-sources.align-integration-canvas.has-toolbar-zoom[data-editor-locked="true"] {
+    grid-template-rows: var(--integration-unlocked-guidance-height, auto) 0 1fr;
+  }
+}

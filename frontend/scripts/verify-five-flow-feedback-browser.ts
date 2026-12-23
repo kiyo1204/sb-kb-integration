@@ -209,6 +209,8 @@ try {
   kind = "INTEGRATION";
   await page.goto(mapUrl(integrationMapId));
   await page.getByRole("region", { name: /概念キャンバス/ }).waitFor();
+  const mergeToggle = page.locator(".learner-board [data-opens=merge]");
+  if (await mergeToggle.count() && await mergeToggle.getAttribute("aria-expanded") !== "true") await mergeToggle.click();
   await page.getByRole("region", { name: "概念をマージ", exact: true }).waitFor();
   await page.getByText("マージには概念が2件以上必要です。", { exact: true }).waitFor();
   await page.getByRole("button", { name: "＋ 概念", exact: true }).waitFor();

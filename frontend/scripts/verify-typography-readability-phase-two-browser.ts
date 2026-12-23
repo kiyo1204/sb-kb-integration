@@ -266,7 +266,7 @@ try {
     await page.goto(new URL("/maps/" + mapId, url).href);
     const status = page.locator(".map-editor-save-status");
     await status.getByText("保存済み", { exact: true }).waitFor();
-    await checkText(status, 12);
+    await checkText(status, await status.evaluate(el => el.closest(".learner-board") !== null) ? 13 : 12);
     const node = page.locator(".map-editor-canvas-column .concept-node").first();
     await node.press("Enter");
     const drawer = page.locator(".map-editor-drawer");

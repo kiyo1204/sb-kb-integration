@@ -257,6 +257,7 @@ export async function setup(
   },
   stress = false,
   practiceLong = false,
+  runKind: "normal" | "rehearsal" | "REHEARSAL" = "REHEARSAL",
 ) {
   const practice = mode.startsWith("practice");
   const kind =
@@ -444,7 +445,7 @@ export async function setup(
         protocolKey: "SBKB_INTEGRATION_V1",
         flowAvailable: true,
         runState: "RUNNING",
-        runKind: "REHEARSAL",
+        runKind,
       });
     if (path.endsWith("/claim"))
       return ok({ clientId: id(90), ownership: "OWNED", deviceGeneration: 1 });
@@ -468,11 +469,12 @@ export async function setup(
           groupActivitySeconds: null,
           integrationDeadlineMode: "manual_only",
           ...settings,
-          runKind: "REHEARSAL",
+          runKind,
         },
         stages: practice ? [] : [stage],
         currentStage: practice || mode === "submitted" ? null : stage,
         nextStage: null,
+        ...(runKind === "normal" || runKind === "rehearsal" ? { canSkipKitBuild: !practice && runKind === "rehearsal" && kind === "KB" } : {}),
         currentMapSubmitted: mode === "submitted",
         currentMapAutoSubmittedAt: null,
         currentIntegrationMapExists: kind === "INTEGRATION",
@@ -585,9 +587,8 @@ export async function setup(
 
 export async function zoomTo(canvas: Locator, z: number) {
   const controls = canvas
-    .locator("..")
-    .locator("..")
-    .getByRole("group", { name: "マップの表示倍率" });
+    .locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' map-editor-page ')][1]")
+    .getByRole("group", { name: "マップの表示倍率", exact: true });
   const current = Number(
     (await controls.getByLabel("現在の倍率").innerText()).replace("%", ""),
   );

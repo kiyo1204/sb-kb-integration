@@ -336,14 +336,17 @@ try {
     const column = page.locator(".map-editor-canvas-column > .concept-canvas-section > .concept-canvas-viewport > .concept-canvas");
     await column.waitFor();
     if (type === "INTEGRATION") {
+      const materials = page.locator(".learner-board [data-opens=materials]");
+      if (await materials.count() && await materials.getAttribute("aria-expanded") !== "true") await materials.click();
       await page.getByRole("region", { name: "本人が提出したKit-Buildマップ", exact: true }).waitFor();
+      if (await materials.count()) await materials.click();
     }
     const node = column.locator(".concept-node h3").first();
     const label = column.locator(".link-connector-label").first();
     const save = page.locator(".map-editor-save-status");
     assert.equal(await node.evaluate((element) => getComputedStyle(element).fontSize), type === "PRIOR" ? "20px" : "21px");
     assert.equal(await label.evaluate((element) => getComputedStyle(element).fontSize), "14px");
-    assert.equal(await save.evaluate((element) => getComputedStyle(element).fontSize), "12px");
+    assert.equal(await save.evaluate((element) => getComputedStyle(element).fontSize), await save.evaluate((element) => element.closest(".learner-board") !== null) ? "13px" : "12px");
     for (const factor of [1, 1.25, 1.5, 2]) {
       for (const viewport of factor === 1 ? viewports : [viewports[2]]) {
         await page.setViewportSize(viewport);

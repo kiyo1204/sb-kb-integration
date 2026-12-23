@@ -28,7 +28,7 @@ try {
   page.setDefaultTimeout(15000);
   const editor = page.locator(".map-editor-canvas-column > .concept-canvas-section");
   const editorCanvas = editor.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)");
-  const editorZoom = editor.locator(":scope > .concept-canvas-view-controls");
+  const editorZoom = page.getByRole("group", { name: "マップの表示倍率", exact: true });
   await page.addInitScript(
     (t) => sessionStorage.setItem("stage1-access-token", t),
     code,
@@ -441,12 +441,22 @@ try {
   const fullMap = await page.request.get(base + `/api/maps/${mapId}`, { headers: learnerHeaders });
   const originalMap = await fullMap.json();
   if (originalMap.type === "INTEGRATION") {
-    const kbReference = editor.getByRole("region", {
+    const board = page.locator('.learner-board[data-kind="INTEGRATION"]');
+    const toggle = board.locator('[data-opens="materials"]');
+    const fullBoard = await board.count() === 1;
+    if (fullBoard && await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+    const kbReference = (fullBoard ? board : editor).getByRole("region", {
       name: "本人が提出したKit-Buildマップ",
       exact: true,
     });
     await kbReference.locator(".concept-canvas.is-read-only").waitFor();
     assert.deepEqual([...referenceRequests], [`/api/sessions/${sid}/integration-kb-reference`]);
+    if (fullBoard) {
+      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+      await toggle.click();
+      await kbReference.waitFor({ state: "hidden" });
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    }
     await editorCanvas.waitFor();
   }
   if (originalMap.type === "PRIOR" || originalMap.type === "INTEGRATION") {

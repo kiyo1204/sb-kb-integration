@@ -593,9 +593,8 @@ async function measure(canvas: Locator, fixture: ReturnType<typeof graph>) {
 }
 async function zoomTo(canvas: Locator, z: number) {
   const controls = canvas
-    .locator("..")
-    .locator("..")
-    .getByRole("group", { name: "マップの表示倍率" });
+    .locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' map-editor-page ')][1]")
+    .getByRole("group", { name: "マップの表示倍率", exact: true });
   const current = Number(
     (await controls.getByLabel("現在の倍率").innerText()).replace("%", ""),
   );

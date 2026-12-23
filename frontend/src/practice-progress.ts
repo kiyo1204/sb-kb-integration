@@ -52,7 +52,7 @@ export type KitPracticeResult = {
 export type KitPracticeProgress = {
   placedConcepts: KitConceptPlacement[];
   placedLinks: KitLinkPlacement[];
-  completedTasks: Array<"kit.place" | "kit.judge" | "kit.correct" | "kit.rejudge">;
+  completedTasks: Array<"kit.place" | "kit.judge" | "kit.correct" | "kit.rejudge" | "kit.submit">;
   hasFullPlacementMismatch: boolean;
   correctedAfterMismatch: boolean;
   successfulRejudge: boolean;
@@ -108,7 +108,7 @@ function practiceRecordLengthLimit(step: PracticeRecordStep) {
 }
 const legacySbTaskKeys = ["concept.add", "concept.move", "link.add"] as const;
 const sbTaskKeys = new Set([...legacySbTaskKeys, "concept.rename", "link.reconnect", "element.delete"]);
-const kitTaskKeys = new Set(["kit.place", "kit.judge", "kit.correct", "kit.rejudge"]);
+const kitTaskKeys = new Set(["kit.place", "kit.judge", "kit.correct", "kit.rejudge", "kit.submit"]);
 // Old integration records may still contain the retired identify task.
 const integrationTaskKeys = new Set(["identify", "merge", "submit"]);
 const currentIntegrationTaskKeys = new Set([...integrationTaskKeys, "kit.import"]);
@@ -274,6 +274,17 @@ export function kitPracticeMapSignature(progress: Pick<KitPracticeProgress, "pla
   });
 }
 
+export function canSubmitKitPractice(progress: KitPracticeProgress) {
+  return !progress.completedTasks.includes("kit.submit") && hasCurrentKitMatch(progress);
+}
+
+function hasCurrentKitMatch(progress: KitPracticeProgress) {
+  return progress.placedConcepts.length === 3 && progress.placedLinks.length === 2 &&
+    progress.completedTasks.includes("kit.place") && progress.completedTasks.includes("kit.judge") &&
+    progress.lastResult?.result.matched === true &&
+    progress.lastResult.mapSignature === kitPracticeMapSignature(progress);
+}
+
 export function isValidKitPracticeProgress(value: unknown): value is KitPracticeProgress {
   if (!isRecord(value) || !hasKeys(value, [
     "placedConcepts", "placedLinks", "completedTasks", "hasFullPlacementMismatch",
@@ -320,7 +331,7 @@ export function isValidKitPracticeProgress(value: unknown): value is KitPractice
       !isKitResult(value.lastResult.result) || typeof value.lastResult.mapSignature !== "string" ||
       value.lastResult.mapSignature.length > 100_000) return false;
   }
-  return true;
+  return !completed.has("kit.submit") || hasCurrentKitMatch(value as unknown as KitPracticeProgress);
 }
 
 function isEditableIntegrationProgress(value: Record<string, unknown>): boolean {
@@ -461,8 +472,12 @@ export function isPracticeStepComplete(step: PracticeStep, value: unknown) {
       : value.taskSetVersion === 2 ? [...legacySbTaskKeys, "concept.rename"] : [...sbTaskKeys];
     return requiredTasks.every((key) => value.completedTasks.includes(key as SbPracticeProgress["completedTasks"][number]));
   }
-  if (step === "KB") return isValidKitPracticeProgress(value) && value.successfulRejudge &&
-    ["kit.place", "kit.judge", "kit.correct", "kit.rejudge"].every((key) => value.completedTasks.includes(key as KitPracticeProgress["completedTasks"][number]));
+  if (step === "KB") {
+    if (!isValidKitPracticeProgress(value)) return false;
+    // Existing completed records remain eligible without inventing a submission.
+    return value.completedTasks.includes("kit.submit") ||
+      (value.successfulRejudge && value.completedTasks.includes("kit.place") && value.completedTasks.includes("kit.judge"));
+  }
   return isValidIntegrationPracticeProgress(value) && value.submitted &&
     (value.taskSetVersion !== 3 || value.completed.includes("kit.import"));
 }

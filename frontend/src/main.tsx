@@ -8,6 +8,7 @@ import "./researcher-ui.css";
 import "./r05-analysis-ui.css";
 import "./learner-non-map.css";
 import "./typography-readability.css";
+import "./map-board.css";
 
 document.documentElement.setAttribute("data-r05-analysis-ui", "");
 
