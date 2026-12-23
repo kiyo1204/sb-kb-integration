@@ -122,7 +122,6 @@ async function reauthenticateIntegration(page: import("playwright").Page) {
 // The editor initializes its toolbar from the loaded map on a fresh navigation.
 async function openFreshIntegrationMaterials(page: import("playwright").Page) {
   await page.waitForURL("**/maps/*");
-  await page.locator(".map-editor-page.is-integration").waitFor();
   const state = await page.evaluate(async () => {
     const modulePath = "/src/auth-client.ts";
     const { apiFetch } = await import(/* @vite-ignore */ modulePath) as {
@@ -137,7 +136,13 @@ async function openFreshIntegrationMaterials(page: import("playwright").Page) {
   const layout = integrationLayout({ learner: true, protocol: state.sessionProtocolKey,
     status: state.status, deadlineRestore: false, submittedGraphUnverified: false });
   const materials = page.getByRole("region", { name: "統合に使う資料", exact: true });
-  if (layout === "board") await setIntegrationMaterialsOpen(page, materials, layout, true);
+  if (layout === "board") {
+    // The full-screen wrapper is visible even when the editor shell uses display: contents.
+    await page.locator('.learner-board[data-kind="INTEGRATION"]').waitFor();
+    await setIntegrationMaterialsOpen(page, materials, layout, true);
+  } else {
+    await page.locator(".map-editor-page.is-integration").waitFor();
+  }
   return layout;
 }
 
