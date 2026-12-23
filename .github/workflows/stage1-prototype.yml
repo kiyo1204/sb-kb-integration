@@ -505,10 +505,193 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  full-screen-board-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: development
+      BROWSER_CHANNEL: chromium
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Practice completion state and legacy records
+        working-directory: frontend
+        run: node --import tsx scripts/verify-board-practice.ts
+      - name: Full screen map board (36 cases)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_OUTPUT="$directory/results"
+          mkdir "$BOARD_OUTPUT"
+          node --import tsx scripts/verify-map-board.ts
+      - name: Full screen layout and command matrix (252 cases)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_QA_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-board-command-qa.ts
+          node -e 'const r=require(process.env.BOARD_QA_OUTPUT+"/results.json"); if(r.cases.length!==252 || r.cases.some(c=>!c.pass) || r.routeSummary.length!==9 || r.failures!==0) process.exit(1);'
+      - name: KB practice final submission
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export KB_PRACTICE_OUTPUT="$directory/results"
+          export KB_PRACTICE_PORT=0
+          node --import tsx scripts/verify-kb-practice-final-browser.ts
+      - name: Narrow notices and cancellation
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_NOTICE_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-board-narrow-notice-browser.ts
+      - name: Integration draft manual submission and automatic deadline
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export INTEGRATION_DRAFT_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-integration-draft-submit-browser.ts
+      - name: Extreme narrow integration draft connection and cancellation (16 cases)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_NARROW_DRAFT_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-board-narrow-draft-browser.ts
+
+  board-coordinate-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: development
+      BROWSER_CHANNEL: chromium
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Board coordinates core
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_COORDINATE_OUTPUT="$directory/results"
+          export BOARD_COORDINATE_PRESET=core
+          node --import tsx scripts/board-coordinate-diagnostic.ts
+      - name: Board coordinates matrix
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_COORDINATE_OUTPUT="$directory/results"
+          export BOARD_COORDINATE_PRESET=matrix
+          node --import tsx scripts/board-coordinate-diagnostic.ts
+      - name: Board coordinates conflicts
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export BOARD_COORDINATE_OUTPUT="$directory/results"
+          export BOARD_COORDINATE_PRESET=conflicts
+          node --import tsx scripts/board-coordinate-diagnostic.ts
+      - name: History notification and panel closing (12 cases)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export HISTORY_LAYOUT_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-history-layout-and-close-browser.ts
+      - name: Map view controls (12 cases)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export MAP_VIEW_CONTROLS_OUTPUT="$directory/results"
+          node --import tsx scripts/verify-map-view-controls-browser.ts
+
+  board-draft-real-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: development
+      STAGE1_MOCK_DATA: ONLY_SYNTHETIC
+      BROWSER_CHANNEL: chromium
+      API_PROXY_TARGET: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --prefix backend
+        id: board-draft-backend
+      - run: npm ci --prefix frontend
+      - name: Install disposable browser runtime
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Prepare dedicated output path
+        run: |
+          directory="$(mktemp -d /tmp/sbkb41-real-XXXXXX)"
+          printf 'BOARD_DRAFT_CI_OUTPUT=%s\n' "$directory/results" >> "$GITHUB_ENV"
+      - name: Real API, dedicated database and practice preservation
+        timeout-minutes: 10
+        run: npm run test:board-draft-ci --prefix backend
+      - name: Verify cleanup of dedicated board database
+        if: ${{ always() && steps.board-draft-backend.outcome == 'success' && env.BOARD_DRAFT_CI_OUTPUT != '' }}
+        run: npm run test:board-draft-ci --prefix backend -- --cleanup
+      - name: Upload timing and status only
+        if: ${{ always() && env.BOARD_DRAFT_CI_OUTPUT != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: board-draft-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.BOARD_DRAFT_CI_OUTPUT }}/summary.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   isolated-research-events:
     # Preserve the existing check context. Always run the gate so a skipped,
     # cancelled or failed dependency cannot be reported as a successful check.
-    needs: [mock-db-regressions, mock-db-secondary-regressions, synthetic-browser-regressions, submission-result-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions, practice-skip-regressions, adaptive-concept-label-regressions, kb-feedback-regressions]
+    needs: [mock-db-regressions, mock-db-secondary-regressions, synthetic-browser-regressions, submission-result-regressions, run-deletion-regressions, integration-display-regressions, sb-link-editor-regressions, practice-skip-regressions, adaptive-concept-label-regressions, kb-feedback-regressions, full-screen-board-regressions, board-coordinate-regressions, board-draft-real-regressions]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -525,6 +708,9 @@ jobs:
           PRACTICE_SKIP_RESULT: ${{ needs.practice-skip-regressions.result }}
           ADAPTIVE_LABEL_RESULT: ${{ needs.adaptive-concept-label-regressions.result }}
           KB_FEEDBACK_RESULT: ${{ needs.kb-feedback-regressions.result }}
+          FULL_SCREEN_BOARD_RESULT: ${{ needs.full-screen-board-regressions.result }}
+          BOARD_COORDINATE_RESULT: ${{ needs.board-coordinate-regressions.result }}
+          BOARD_DRAFT_REAL_RESULT: ${{ needs.board-draft-real-regressions.result }}
         run: |
           printf 'Mock DB: %s\nMock DB secondary: %s\nSynthetic browser: %s\nSubmission results: %s\nRun deletion: %s\nIntegration display: %s\nSB link editor: %s\nPractice skip: %s\nAdaptive concept labels: %s\nKB feedback: %s\n' "$MOCK_DB_RESULT" "$MOCK_DB_SECONDARY_RESULT" "$SYNTHETIC_BROWSER_RESULT" "$SUBMISSION_RESULT" "$RUN_DELETION_RESULT" "$INTEGRATION_DISPLAY_RESULT" "$SB_LINK_EDITOR_RESULT" "$PRACTICE_SKIP_RESULT" "$ADAPTIVE_LABEL_RESULT" "$KB_FEEDBACK_RESULT"
           test "$MOCK_DB_RESULT" = success &&
@@ -536,4 +722,7 @@ jobs:
           test "$SB_LINK_EDITOR_RESULT" = success &&
           test "$PRACTICE_SKIP_RESULT" = success &&
           test "$ADAPTIVE_LABEL_RESULT" = success &&
-          test "$KB_FEEDBACK_RESULT" = success
+          test "$KB_FEEDBACK_RESULT" = success &&
+          test "$FULL_SCREEN_BOARD_RESULT" = success &&
+          test "$BOARD_COORDINATE_RESULT" = success &&
+          test "$BOARD_DRAFT_REAL_RESULT" = success

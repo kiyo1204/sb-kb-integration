@@ -1,3 +1,4 @@
+import { integrationLayout, setIntegrationMaterialsOpen, verifyIntegrationBoardPanelLayout } from "./integration-panel-resize-check";
 // Synthetic display fixtures only. These checks do not connect to an API or DB.
 import assert from "node:assert/strict";
 import { checkReadabilityGraph, readabilityGraph } from "./map-readability-check";
@@ -57,13 +58,17 @@ try {
     headless: true,
   });
   const activeBrowser = browser;
+  if (process.env.LEARNER_SUBMISSION_ONLY === "1") {
+    await mkdir(directory, { recursive: true });
+    await verifySubmissionRecovery(activeBrowser, vite.resolvedUrls!.local[0]!, directory);
+  } else {
   await mkdir(directory, { recursive: true });
   const screens = (Object.keys(stageIds) as Screen[]).filter(
     (screen) =>
       !process.env.LEARNER_LAYOUT_SCREEN ||
       process.env.LEARNER_LAYOUT_SCREEN === screen,
   );
-  for (const width of [1366, 1440, 390]) {
+  for (const width of [1366, 1440, 390].filter(value => !process.env.LEARNER_LAYOUT_WIDTH || String(value) === process.env.LEARNER_LAYOUT_WIDTH)) {
     const screensAtWidth = width === 390 ? (["prior", "kb", "integration"] as const) : screens;
     for (const screen of screensAtWidth) {
       const context = await activeBrowser.newContext({
@@ -341,7 +346,12 @@ try {
         const materials = page.getByRole("region", { name: "統合に使う資料" });
         const tabs = materials.getByRole("group", { name: "表示する資料" });
         const canvas = page.locator(".has-integration-sources > .concept-canvas-viewport");
-        if (width === 390) {
+        const layout = integrationLayout({ learner: true, protocol: "SBKB_INTEGRATION_V1",
+          status: "DRAFT", deadlineRestore: false, submittedGraphUnverified: false });
+        if (layout === "board") {
+          await setIntegrationMaterialsOpen(page, materials, layout, true);
+          await tabs.waitFor();
+        } else if (width === 390) {
           assert.equal(await tabs.isVisible(), false);
           const open = materials.getByRole("button", { name: "資料を開く" });
           await open.focus();
@@ -354,7 +364,10 @@ try {
         await expect(materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ })).toHaveCount(0);
         assert.equal(priorReferenceRequests, 0);
         await expect(materials.locator("input[type=range]")).toHaveCount(0);
-        if (width !== 390) {
+        if (layout === "board") {
+          await verifyIntegrationBoardPanelLayout(page, materials);
+          await expect(materials.getByRole("button", { name: "KBマップを参照" })).toBeVisible();
+        } else if (width !== 390) {
           const materialBounds = await materials.boundingBox();
           const canvasBounds = await canvas.boundingBox();
           assert.ok(materialBounds && canvasBounds && materialBounds.x + materialBounds.width <= canvasBounds.x);
@@ -374,11 +387,20 @@ try {
           for (let step = 0; step < 16; step++) await size.press("ArrowRight");
           await expect(size).toHaveAttribute("aria-valuenow", "41");
           await checkIntegrationCanvas(section, "main-reference-standard", directory);
-          if (width === 1366) {
+        }
+        if (width === 1366) {
+            const section = page.locator(".has-integration-sources");
             await checkIntegrationCanvasBoundaries(page, section, "main-boundary");
-            const zoom = section.getByRole("button", { name: "マップを縮小", exact: true });
-            await zoom.click();
-            await zoom.click();
+            const zoomControls = page.getByRole("group", { name: "マップの表示倍率", exact: true });
+            if (layout === "board") {
+              const zoomIn = zoomControls.getByRole("button", { name: "マップを拡大", exact: true });
+              for (let step = 0; step < 5; step++) await zoomIn.click();
+              await expect(zoomControls.getByText("150%", { exact: true })).toBeVisible();
+            } else {
+              const zoomOut = zoomControls.getByRole("button", { name: "マップを縮小", exact: true });
+              await zoomOut.click();
+              await zoomOut.click();
+            }
             await canvas.evaluate((element) => { element.scrollLeft = 160; });
             const beforeLock = await checkIntegrationCanvas(section, "main-before-offline");
             assert.ok(beforeLock.scroll[0] > 0, "offline check starts with the editor scrolled");
@@ -397,16 +419,21 @@ try {
               await context.setOffline(false);
             }
             await section.locator(".integration-reference-maps .concept-canvas.is-read-only").waitFor();
-            await section.locator(":scope > .concept-canvas-view-controls").getByRole("button", { name: "全体表示", exact: true }).click();
+            await page.getByRole("group", { name: "マップの表示倍率", exact: true }).getByRole("button", { name: "全体表示", exact: true }).click();
             await checkIntegrationCanvas(section, "main-fit");
-            await section.getByRole("button", { name: "マップを拡大", exact: true }).click();
+            await page.getByRole("group", { name: "マップの表示倍率", exact: true }).getByRole("button", { name: "マップを拡大", exact: true }).click();
             await checkIntegrationCanvas(section, "main-zoom-in");
             await page.getByRole("button", { name: "＋ 概念", exact: true }).click();
             const drawer = page.getByRole("complementary", { name: "マップ編集" });
             await drawer.waitFor();
+            if (layout === "board") {
+              await expect(materials).toBeHidden();
+              await expect(page.locator(".learner-board")).toHaveAttribute("data-panel", "materials");
+            }
             await checkIntegrationCanvasBoundaries(page, section, "main-drawer-boundary", [760, 761]);
             await drawer.getByRole("button", { name: "キャンセル", exact: true }).click();
             await drawer.waitFor({ state: "hidden" });
+            if (layout === "board") await expect(materials).toBeVisible();
 
             const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
             let submitCount = 0;
@@ -458,9 +485,9 @@ try {
             await drawer.getByRole("button", { name: "キャンセル", exact: true }).click();
             await drawer.waitFor({ state: "hidden" });
             console.log(JSON.stringify({check:"draft-after-503", submitCount, draftReads, recovered}));
-          }
-          await size.press("Home");
         }
+        if (layout === "legacy" && width !== 390)
+          await materials.getByRole("separator", { name: "統合マップの資料幅を調整" }).press("Home");
         const kit = tabs.getByRole("button", { name: "キット一覧", exact: true });
         await kit.focus();
         await kit.press("Space");
@@ -469,14 +496,19 @@ try {
         await checkIntegrationCanvas(section, "main-kit", directory);
         const palette = materials.locator(".learner-kit-palette");
         await checkKitPalette(palette);
-        if (width === 1366 || width === 1440) {
+        if (layout === "board") {
+          await verifyIntegrationBoardPanelLayout(page, materials);
+        } else if (width === 1366 || width === 1440) {
           await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveCount(0);
           const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
           await handle.press("End");
           if (width === 1440) {
             await page.setViewportSize({ width, height: 900 });
             const maximum = await checkIntegrationCanvas(section, "kit-maximum");
-            assert.ok(Math.abs(maximum.frame.height - 478) <= 1, "the editor keeps its pre-layout height");
+            // The former 44px zoom row and its 8px spacing now belong to the viewport.
+            await expect(page.locator(".learner-map-zoom-host > .concept-canvas-view-controls")).toHaveCount(1);
+            await expect(section.locator(":scope > .concept-canvas-view-controls")).toHaveCount(0);
+            assert.ok(Math.abs(maximum.frame.height - (478 + 52)) <= 1, "the editor gains the relocated zoom row without losing its former height");
             await page.setViewportSize({ width, height: 768 });
           }
           await checkKitPalette(palette, width === 1366);
@@ -493,7 +525,10 @@ try {
           await handle.press("Home");
         }
         assert.equal((await readIntegrationCanvas(section)).windowWidth, width);
-        if (width === 390) {
+        if (layout === "board") {
+          await setIntegrationMaterialsOpen(page, materials, layout, false);
+          assert.equal(await tabs.isVisible(), false);
+        } else if (width === 390) {
           await materials.getByRole("button", { name: "資料を閉じる" }).click();
           assert.equal(await tabs.isVisible(), false);
         }
@@ -719,19 +754,37 @@ try {
             metrics.palette?.visible,
             `KB at ${width}: palette must be visible`,
           );
-          assert.ok(
-            metrics.palette.bottom < metrics.canvas.y,
-            `KB at ${width}: palette and canvas must not overlap`,
-          );
+          // Fullscreen renders the palette over the fixed canvas.
+          const kbBoardLayout = integrationLayout({ learner: true, protocol: "SBKB_INTEGRATION_V1", status: "DRAFT", deadlineRestore: false, submittedGraphUnverified: false });
+          if (kbBoardLayout === "board") {
+            await expect(page.locator(".learner-board .is-kb-palette")).toBeVisible();
+            assert.equal(metrics.canvas.height, page.viewportSize()!.height, "KB fullscreen canvas fills viewport");
+          } else {
+            assert.ok(metrics.palette.bottom < metrics.canvas.y, "KB legacy palette and canvas must not overlap");
+          }
           const kbPalette = page.locator(".is-kb-palette");
           await checkKitPalette(kbPalette, width === 1366);
           if (width === 1366) {
             const groups = kbPalette.locator(".kit-palette-groups");
-            assert.ok(await groups.evaluate((element) =>
-              element.scrollHeight <= element.clientHeight &&
-              Array.from(element.querySelectorAll("button")).every((part) =>
-                part.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 1)),
-              "all 9 concepts and 9 links fit at 1366px");
+            if (kbBoardLayout === "board") {
+              const parts = groups.locator(".kit-palette-part");
+              assert.equal(await parts.count(), 18);
+              for (const part of await parts.all()) {
+                await part.scrollIntoViewIfNeeded();
+                await expect(part).toBeVisible();
+                assert.ok(await part.evaluate(element => {
+                  const bounds = element.getBoundingClientRect();
+                  const scrollport = element.closest(".kit-palette-groups")!.getBoundingClientRect();
+                  return bounds.top >= scrollport.top && bounds.bottom <= scrollport.bottom;
+                }), "each KB part is reachable inside the palette scrollport");
+              }
+            } else {
+              assert.ok(await groups.evaluate((element) =>
+                element.scrollHeight <= element.clientHeight &&
+                Array.from(element.querySelectorAll("button")).every((part) =>
+                  part.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 1)),
+                "all 9 concepts and 9 links fit at 1366px");
+            }
           }
           assert.equal(metrics.palettePartLists.length, 2);
           assert.ok(
@@ -866,11 +919,15 @@ try {
             assert.ok(linkReachability, "KB at 390: last link is reachable by vertical scrolling");
           }
         }
-        if (screen === "prior")
-          assert.ok(
-            metrics.canvas.height <= 576,
-            `SB at ${width}: viewport should match P05 height`,
-          );
+        if (screen === "prior") {
+          // The fullscreen learner board fills the viewport; legacy P05 retains its height constraint.
+          const boardLayout = integrationLayout({ learner: true, protocol: "SBKB_INTEGRATION_V1", status: "DRAFT", deadlineRestore: false, submittedGraphUnverified: false });
+          if (boardLayout === "board") {
+            assert.equal(metrics.canvas.height, page.viewportSize()!.height, "SB fullscreen canvas fills viewport");
+          } else {
+            assert.ok(metrics.canvas.height <= 576, "SB viewport should match P05 height");
+          }
+        }
       } else {
         assert.ok(
           metrics.lessonVideo?.visible,
@@ -917,11 +974,27 @@ try {
         if (width === 1440) await page.setViewportSize({ width, height: 900 });
         if (width === 1366) {
           const url = page.url();
+          useReadabilityGraph = true;
+          await page.goto(url);
+          try {
+            await expect(page.getByRole("button", { name: "最終提出", exact: true })).toBeVisible();
+          } catch (error) {
+            console.error("submission fixture unavailable", page.url(), await page.locator("body").innerText());
+            await page.screenshot({ path: join(directory, "submission-fixture-unavailable.png") });
+            throw error;
+          }
           const submitPath = "**/api/maps/" + mapIds.integration + "/submit";
           const mapPath = "**/api/maps/" + mapIds.integration;
           let submits = 0;
           let reads = 0;
           let commits = 0;
+          const caseAWrites: string[] = [];
+          const caseAObserver = (request: import("playwright").Request) => {
+            const pathname = new URL(request.url()).pathname;
+            if (pathname.startsWith("/api/maps/") && !pathname.endsWith("/submit") && request.method() !== "GET")
+              caseAWrites.push(request.method() + " " + pathname);
+          };
+          page.on("request", caseAObserver);
           const keys = new Set<string>();
           await page.route(submitPath, async (route) => {
             keys.add(route.request().headers()["idempotency-key"] ?? "");
@@ -945,25 +1018,91 @@ try {
           await expect(page.getByRole("button", { name: "マップの内容一覧", exact: true })).toHaveCount(0);
           assert.doesNotMatch(await notice.innerText(), /提出済み|未提出|再度提出/);
           assert.ok(await submit.isDisabled());
-          assert.ok(await page.getByRole("button", { name: "＋ 概念", exact: true }).isDisabled());
+          // Case A: no receipt establishes submission. Preserve the original keyboard guard check.
+          await expect(page.getByRole("button", { name: "＋ 概念", exact: true })).toBeDisabled();
           const lockedPalette = page.locator(".learner-kit-palette");
-          await lockedPalette.locator(".kit-palette-part").first().waitFor();
+          await expect(lockedPalette.locator(".kit-palette-part").first()).toBeAttached();
           await expect(lockedPalette.locator(
             '.kit-palette-part:not(:disabled), .kit-palette-part[draggable="true"]',
           )).toHaveCount(0);
           const node = page.locator(".has-integration-sources > .concept-canvas-viewport [data-concept-id]").first();
           await node.press("Enter");
           assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+          const existingLink = page.locator(".concept-edge-hit-target").first();
+          await expect(existingLink).toBeAttached();
+          await existingLink.press("Enter");
+          assert.equal(await page.locator(".map-editor-drawer").count(), 0);
+          await expect(page.getByRole("button", { name: "元に戻す", exact: true })).toBeDisabled();
+          await expect(page.getByRole("button", { name: "やり直す", exact: true })).toBeDisabled();
+          const beforePosition = await node.getAttribute("style");
+          const nodeBox = await node.boundingBox();
+          assert.ok(nodeBox);
+          await page.mouse.move(nodeBox.x + nodeBox.width / 2, nodeBox.y + nodeBox.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(nodeBox.x + nodeBox.width / 2 + 35, nodeBox.y + nodeBox.height / 2 + 25, { steps: 4 });
+          await page.mouse.up();
+          assert.equal(await node.getAttribute("style"), beforePosition);
+          await page.screenshot({ path: join(directory, "submission-unknown-1366.png") });
+          assert.equal(await page.locator(".map-editor-drawer").count(), 0);
           await submit.scrollIntoViewIfNeeded();
           const box = await submit.boundingBox();
           assert.ok(box);
           await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-          await page.locator(".map-editor-back-link").click();
+          await page.getByRole("link", { name: "セッション画面へ戻る", exact: true }).click();
           await page.getByRole("button", { name: "活動を終了する", exact: true }).waitFor();
           assert.deepEqual([submits, keys.size, keys.has(""), commits, reads], [2, 1, false, 1, 1]);
+          assert.deepEqual(caseAWrites, [], "uncertain submission must not generate graph writes");
+          page.off("request", caseAObserver);
           console.log(JSON.stringify({check:"blocked-after-503", submits, keyCount:keys.size, commits, reads}));
           await page.unroute(submitPath);
           await page.unroute(mapPath);
+          submittedIntegration = false;
+          useReadabilityGraph = true;
+          await page.goto(url);
+          // Case B: the receipt confirms submission, but the submitted graph cannot be read.
+          let receiptPosts = 0;
+          let failedGraphReads = 0;
+          const extraWrites: string[] = [];
+          const observeWrites = (request: import("playwright").Request) => {
+            const pathname = new URL(request.url()).pathname;
+            if (pathname.startsWith("/api/maps/") && !pathname.endsWith("/submit") && request.method() !== "GET")
+              extraWrites.push(request.method() + " " + pathname);
+          };
+          await expect(page.locator(".has-integration-sources > .concept-canvas-viewport [data-concept-id]").first()).toBeVisible();
+          page.on("request", observeWrites);
+          await page.route(submitPath, async route => {
+            ++receiptPosts;
+            submittedIntegration = true;
+            return route.fulfill({ status: 409, json: { error: "operation_already_committed", operationCommitted: true, operationOutcome: "SUCCESS" } });
+          });
+          await page.route(mapPath, async route => {
+            assert.equal(route.request().method(), "GET");
+            ++failedGraphReads;
+            return route.fulfill({ status: 503, json: { error: "map_read_failed" } });
+          });
+          page.once("dialog", dialog => dialog.accept());
+          await page.getByRole("button", { name: "最終提出", exact: true }).click();
+          await expect(page.getByRole("status").filter({ hasText: "最新の提出内容を取得できないため、マップを非表示" })).toBeVisible();
+          await expect(page.locator(".map-editor-workspace")).toBeHidden();
+          const oldConcepts = page.locator(".map-editor-workspace [data-concept-id]");
+          assert.ok(await oldConcepts.count() > 0, "the old graph fixture exists for the hidden-state check");
+          for (const oldConcept of await oldConcepts.all()) await expect(oldConcept).toBeHidden();
+          const oldLinks = page.locator(".map-editor-workspace .concept-edge-hit-target");
+          assert.ok(await oldLinks.count() > 0, "the old link fixture exists for the hidden-state check");
+          for (const oldLink of await oldLinks.all()) await expect(oldLink).toBeHidden();
+          await expect(page.getByRole("button", { name: "最終提出", exact: true })).toBeDisabled();
+          await expect(page.locator(".map-editor-drawer")).toHaveCount(0);
+          await page.screenshot({ path: join(directory, "submission-confirmed-graph-unavailable-1366.png") });
+          await page.getByRole("link", { name: "セッション画面へ戻る", exact: true }).click();
+          await page.getByRole("button", { name: "活動を終了する", exact: true }).waitFor();
+          assert.deepEqual([receiptPosts, failedGraphReads], [1, 1]);
+          assert.deepEqual(extraWrites, [], "confirmed unavailable graph must not generate edits");
+          page.off("request", observeWrites);
+          await page.unroute(submitPath);
+          await page.unroute(mapPath);
+          console.log(JSON.stringify({check:"submitted-graph-unavailable", receiptPosts, failedGraphReads, extraWrites}));
+          await verifySubmissionRecovery(activeBrowser, vite.resolvedUrls!.local[0]!, directory);
+          useReadabilityGraph = false;
           await page.goto(url);
         }
         submittedIntegration = true;
@@ -999,7 +1138,271 @@ try {
   console.log(
     `Learner lesson/SB/KB/integration synthetic browser layout: PASS; screenshots: ${directory}`,
   );
+  }
 } finally {
   await browser?.close();
   await vite.close();
+}
+
+// Separate synthetic sessions exercise the real submit and completed-map routes.
+// A confirmed receipt and a readable graph are deliberately independent.
+async function verifySubmissionRecovery(
+  activeBrowser: import("playwright").Browser,
+  origin: string,
+  output: string,
+) {
+  const { writeFile } = await import("node:fs/promises");
+  const cases = ["C-normal", "D-rejected", "E-recovery"] as const;
+  for (const scenario of cases) {
+    const context = await activeBrowser.newContext({
+      viewport: { width: 1366, height: 768 },
+      ...(scenario === "D-rejected" || process.env.LEARNER_SUBMISSION_VIDEO !== "1" ? {} : {
+        recordVideo: { dir: join(output, "video-raw"), size: { width: 1366, height: 768 } },
+      }),
+    });
+    await context.addInitScript(() => sessionStorage.setItem("stage1-access-token", "TEST_ONLY_SYNTHETIC_TOKEN"));
+    const page = await context.newPage();
+    const video = page.video();
+    const requests: { method: string; path: string; status: number; keyPresent: boolean }[] = [];
+    const graphWrites: string[] = [];
+    const cancellations: string[] = [];
+    let draftRechecks = 0;
+    let submitted = false;
+    let completed = false;
+    let attempts = 0;
+    let commits = 0;
+    let failedReads = 0;
+    let completions = 0;
+    const id = mapIds.integration;
+    const labels = scenario === "E-recovery"
+      ? ["旧下書きの概念", "旧下書きの接続先"]
+      : ["提出対象の概念", "提出対象の接続先"];
+    const makeGraph = (names: string[], x: number, suffix = "") => ({
+      concepts: [
+        { id: id + suffix + "-c1", mapId: id, label: names[0], positionX: x, positionY: 150, createdAt: now, updatedAt: now },
+        { id: id + suffix + "-c2", mapId: id, label: names[1], positionX: 520, positionY: 290, createdAt: now, updatedAt: now },
+      ],
+      links: [{
+        id: id + suffix + "-l1", mapId: id, label: names[0] + "からの関係",
+        sourceConceptId: id + suffix + "-c1", targetConceptId: id + suffix + "-c2",
+        labelPositionX: 440, labelPositionY: 260, createdAt: now, updatedAt: now,
+      }],
+    });
+    const draft = makeGraph(labels, 170);
+    const latest = scenario === "E-recovery"
+      ? makeGraph(["提出確定の概念", "提出確定の接続先"], 238, "-submitted")
+      : structuredClone(draft);
+    function mapResponse() {
+      return {
+        id, type: "INTEGRATION", status: "DRAFT", title: null, createdAt: now,
+        submittedAt: null, basedOnMapId: null, kitDefinitionId: "synthetic-kit",
+        sessionStageId: stageIds.integration, sessionId, sessionStageStatus: "IN_PROGRESS",
+        sessionProtocolKey: "SBKB_INTEGRATION_V1", ...draft,
+        kitLinks: [], kitConcepts: [], availableKitDefinitions: [],
+      };
+    }
+    function flowResponse() {
+      const flowStages = stages.map((stage, index) => ({
+        ...stage,
+        status: completed || index < 3 ? "COMPLETED" : "IN_PROGRESS",
+        completedAt: completed || index < 3 ? now : null,
+        mapId: index === 3 && !submitted ? id : null,
+      }));
+      return {
+        session: {
+          id: sessionId, status: completed ? "COMPLETED" : "IN_PROGRESS",
+          startedAt, completedAt: completed ? now : null, protocolKey: "SBKB_INTEGRATION_V1",
+          integrationDeadlineMode: "manual_only", groupActivitySeconds: null,
+        },
+        serverNow: now, stages: flowStages,
+        currentStage: completed ? null : flowStages[3], nextStage: null,
+        currentMapSubmitted: submitted && !completed, currentIntegrationMapExists: !completed,
+        currentMapAutoSubmittedAt: null, canSkipKitBuild: false, kitBuildSkipped: false,
+      };
+    }
+    await context.route("**/api/**", async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const method = request.method();
+      const entry = { method, path, status: 0, keyPresent: !!request.headers()["idempotency-key"] };
+      requests.push(entry);
+      async function respond(body: unknown, status = 200) {
+        entry.status = status;
+        await route.fulfill({ status, json: body });
+      }
+      if (path === "/api/maps/" + id + "/submit" && method === "POST") {
+        attempts++;
+        assert.equal(attempts, 1, "no duplicate submission");
+        assert.ok(entry.keyPresent, "submission carries an idempotency key");
+        if (scenario === "D-rejected") return respond({ error: "submit_unavailable" }, 503);
+        submitted = true;
+        commits++;
+        if (scenario === "E-recovery")
+          return respond({ error: "operation_already_committed", operationCommitted: true, operationOutcome: "SUCCESS" }, 409);
+        return respond({ id, type: "INTEGRATION", status: "SUBMITTED", submittedAt: now });
+      }
+      if (method === "POST" && path.startsWith("/api/maps/" + id + "/operation-cancellations/EDIT_CONCEPT/")) {
+        cancellations.push(path);
+        return respond({ logSaved: true });
+      }
+      if (method !== "GET" && /^\/api\/(maps|concepts|links)\//.test(path)) {
+        graphWrites.push(method + " " + path);
+        return respond({ error: "unexpected_graph_write" }, 409);
+      }
+      if (path === "/api/maps/" + id && method === "GET") {
+        if (submitted) {
+          if (scenario === "E-recovery" && !completed) {
+            failedReads++;
+            return respond({ error: "map_read_failed" }, 503);
+          }
+          return respond({ error: "not_found" }, 404);
+        }
+        if (attempts > 0) draftRechecks++;
+        return respond(mapResponse());
+      }
+      if (path === "/api/experiment-status") return respond({ state: "RUNNING" });
+      if (path === "/api/sessions/" + sessionId + "/delivery-status") return respond({ logSaved: true });
+      if (path === "/api/me") return respond({ role: "learner", sessionId, protocolKey: "SBKB_INTEGRATION_V1", flowAvailable: true, runState: "RUNNING" });
+      if (path === "/api/experiment-client/claim") return respond({ clientId: "00000000-0000-4000-8000-000000000401", ownership: "OWNED", deviceGeneration: 1 });
+      if (path === "/api/experiment-material") return respond({ sbInstructions: "人工", kbInstructions: "人工", integrationInstructions: "人工" });
+      if (path === "/api/sessions/" + sessionId + "/flow") return respond(flowResponse());
+      if (path === "/api/session-stages/" + stageIds.integration + "/complete" && method === "POST") {
+        assert.ok(submitted && !completed, "complete only the submitted activity");
+        completions++;
+        completed = true;
+        return respond({ logSaved: true });
+      }
+      const completedUrl = "/api/sessions/" + sessionId + "/completed-maps";
+      if (path === completedUrl) {
+        assert.ok(completed, "completed maps require session completion");
+        return respond({ maps: ["PRIOR", "KB", "INTEGRATION"].map(mapType => ({
+          mapType, status: mapType === "INTEGRATION" ? "submitted" : "missing",
+        })) });
+      }
+      if (path === completedUrl + "/INTEGRATION") {
+        assert.ok(completed && submitted, "only the submitted snapshot is available");
+        return respond({ mapId: id, mapType: "INTEGRATION", ...latest });
+      }
+      if (path.endsWith("/undo-redo"))
+        return respond({ mapId: id, status: "AVAILABLE", sequenceNumber: 0, canUndo: false, canRedo: false, undoOperation: null, redoOperation: null, reason: null });
+      if (path.endsWith("/access")) return respond({ access: "ALLOWED" });
+      if (path.endsWith("/events")) return respond({ logSaved: true, eventId: "synthetic-event", sequenceNumber: "1" });
+      if (path.endsWith("/kit-graph-signature")) return respond({ mapSignature: "synthetic" });
+      if (path.endsWith("/integration-kb-reference") || path.endsWith("/integration-prior-reference"))
+        return respond({ mapType: path.endsWith("kb-reference") ? "KB" : "PRIOR", mapId: "synthetic-reference", concepts: [], links: [] });
+      return respond({ error: "unexpected_synthetic_request" }, 404);
+    });
+    async function checkGraph(root: import("playwright").Locator, graph: ReturnType<typeof makeGraph>) {
+      const nodes = root.locator("[data-concept-id]");
+      await expect(nodes).toHaveCount(graph.concepts.length);
+      const actual = await nodes.evaluateAll(elements => elements.map(element => {
+        const node = element as HTMLElement;
+        return [node.dataset.conceptId, node.querySelector("h3")?.textContent, parseFloat(node.style.left), parseFloat(node.style.top)];
+      }).sort());
+      assert.deepEqual(actual, graph.concepts.map(c => [c.id, c.label, c.positionX, c.positionY]).sort());
+      const edge = root.locator(".concept-edge-hit-target");
+      await expect(edge).toHaveCount(1);
+      const link = graph.links[0];
+      const connector = root.locator('[data-connector-id="' + link.id + '"]');
+      await expect(connector.locator(".link-connector-label")).toHaveText(link.label);
+      assert.deepEqual(await connector.evaluate((el: HTMLElement) => [parseFloat(el.style.left), parseFloat(el.style.top)]),
+        [link.labelPositionX, link.labelPositionY], "saved relationship position is preserved");
+      assert.ok((await edge.getAttribute("aria-label"))?.endsWith(
+        link.id + ": " + graph.concepts[0].label + " → " + link.label + " → " + graph.concepts[1].label,
+      ), "direction and relationship label match the snapshot");
+    }
+    try {
+      await page.goto(new URL("/maps/" + id, origin).href);
+      const workspace = page.locator(".map-editor-workspace");
+      await checkGraph(workspace, draft);
+      const submit = page.getByRole("button", { name: "最終提出", exact: true });
+      await expect(submit).toBeEnabled();
+      await page.screenshot({ path: join(output, scenario + "-before.png") });
+      let dialogs = 0;
+      page.once("dialog", async dialog => {
+        assert.equal(dialog.type(), "confirm");
+        assert.match(dialog.message(), /提出しますか/);
+        dialogs++;
+        await dialog.accept();
+      });
+      await submit.click();
+      if (scenario === "D-rejected") {
+        await expect(page.getByText(/未提出です。/)).toBeVisible();
+        await expect(submit).toBeEnabled();
+        await checkGraph(workspace, draft);
+        await workspace.locator("[data-concept-id]").first().press("Enter");
+        const drawer = page.locator(".map-editor-drawer");
+        await expect(drawer).toBeVisible();
+        await drawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+        await expect.poll(() => cancellations.length).toBe(1);
+        assert.equal(draftRechecks, 1);
+        await page.screenshot({ path: join(output, scenario + "-restored.png") });
+        assert.deepEqual([attempts, commits, failedReads, completions], [1, 0, 0, 0]);
+      } else {
+        if (scenario === "E-recovery") {
+          await expect(page.getByRole("status").filter({ hasText: "最新の提出内容を取得できないため、マップを非表示" })).toBeVisible();
+          await expect(workspace).toBeHidden();
+          await expect(workspace.locator("[data-concept-id]")).toHaveCount(2);
+          await expect(workspace.locator(".concept-edge-hit-target")).toHaveCount(1);
+          for (const node of await workspace.locator("[data-concept-id], .concept-edge-hit-target").all())
+            await expect(node).toBeHidden();
+          await expect(submit).toBeDisabled();
+          await page.screenshot({ path: join(output, scenario + "-hidden.png") });
+          await page.getByRole("link", { name: "セッション画面へ戻る", exact: true }).click();
+        }
+        await page.waitForURL("**/sessions/" + sessionId);
+        await expect(page.getByText("統合マップは提出済みです。", { exact: true })).toBeVisible();
+        const end = page.getByRole("button", { name: "活動を終了する", exact: true });
+        await expect(end).toBeEnabled();
+        await page.screenshot({ path: join(output, scenario + "-session.png") });
+        await end.click();
+        await page.getByRole("region", { name: "P08 完了・待機" }).waitFor();
+        await page.getByRole("button", { name: "統合マップを開く", exact: true }).click();
+        const viewer = page.locator(".completed-map-list .map-study-preview");
+        await expect(viewer.locator(".concept-canvas.is-read-only")).toBeVisible();
+        await checkGraph(viewer, latest);
+        await expect(page.getByRole("button", { name: "最終提出", exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "＋ 概念", exact: true })).toHaveCount(0);
+        await expect(viewer.locator(".map-editor-drawer")).toHaveCount(0);
+        if (scenario === "E-recovery")
+          await expect(viewer.getByText(labels[0], { exact: true })).toHaveCount(0);
+        if (scenario === "E-recovery")
+          await expect(viewer.locator('[data-concept-id="' + draft.concepts[0].id + '"]')).toHaveCount(0);
+        const node = viewer.locator("[data-concept-id]").first();
+        await node.scrollIntoViewIfNeeded();
+        const box = await node.boundingBox();
+        assert.ok(box);
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        assert.ok(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".concept-canvas.is-read-only"), point));
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+        await page.mouse.move(point.x + 30, point.y + 15, { steps: 4 });
+        await page.mouse.up();
+        await expect(page.locator(".map-editor-drawer")).toHaveCount(0);
+        await checkGraph(viewer, latest);
+        await page.screenshot({ path: join(output, scenario + "-completed.png"), fullPage: true });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(page.locator(".completed-map-list .concept-canvas.is-read-only")).toBeVisible();
+        await checkGraph(page.locator(".completed-map-list .map-study-preview"), latest);
+        assert.deepEqual([attempts, commits, failedReads, completions], [1, 1, scenario === "E-recovery" ? 1 : 0, 1]);
+        const completedReads = requests.filter(r => r.path.endsWith("/completed-maps/INTEGRATION") && r.status === 200);
+        assert.ok(completedReads.length >= 2, "completed snapshot is fetched again after reload");
+      }
+      assert.equal(dialogs, 1);
+      assert.deepEqual(requests.filter(r => r.status === 0 || r.status === 404), [], "all synthetic requests have an expected response");
+      assert.deepEqual(graphWrites, []);
+      console.log(JSON.stringify({ check: "submission-recovery", scenario, attempts, commits, failedReads, completions, graphWrites, cancellations: cancellations.length, draftRechecks }));
+    } catch (error) {
+      try {
+        await page.screenshot({ path: join(output, scenario + "-failure.png") });
+      } catch (screenshotError) {
+        console.warn("Failure screenshot unavailable", screenshotError);
+      }
+      throw error;
+    } finally {
+      await writeFile(join(output, scenario + "-requests.json"), JSON.stringify(requests, null, 2));
+      await context.close();
+      if (video) await video.saveAs(join(output, scenario + ".webm"));
+    }
+  }
 }

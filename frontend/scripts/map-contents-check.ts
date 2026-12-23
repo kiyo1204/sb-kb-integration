@@ -154,9 +154,9 @@ async function setupPracticeContents(page: Page, dataset: "a" | "c", settings: {
   return { graph, requests };
 }
 
-export async function checkMapContentsCases(browser: Browser, base: string, directory: string) {
+export async function checkMapContentsCases(browser: Browser, base: string, directory: string, widths: readonly number[] = [1920, 1440, 1366, 768, 390, 320]) {
   const started = performance.now();
-  for (const width of [1920, 1440, 1366, 768, 390, 320]) {
+  for (const width of widths) {
     for (const dataset of ["a", "c"] as const) {
       const context = await browser.newContext({ viewport: { width, height: width === 1920 ? 1080 : width === 1440 ? 900 : width === 768 ? 1024 : width === 390 ? 844 : 768 } });
       try {
@@ -170,11 +170,42 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
         });
         await page.goto(new URL("/sessions/" + sessionId, base).href);
         await page.getByRole("button", { name: /練習を開く/ }).click();
-        const materials = page.getByRole("region", { name: "統合に使う資料" });
-        await expect(materials).toBeVisible();
+        // TutorialPage always mounts a practice MapBoard. Its materials toggle
+        // is outside the overlay, and the overlay is hidden until opened.
+        const board = page.locator('.tutorial-practice-panel:not([hidden]) .learner-board');
+        await expect(board).toHaveCount(1);
+        await expect(board).toHaveAttribute("data-kind", "INTEGRATION");
+        await expect(board).toHaveAttribute("data-practice", "true");
+        await expect(board).toHaveAttribute("data-panel", "tasks");
+        const toggle = board.locator('[data-opens="materials"]');
+        const materials = board.locator(".integration-materials");
+        const viewport = board.locator(".concept-canvas-section.has-toolbar-zoom > .concept-canvas-viewport");
+        const canvas = viewport.locator(":scope > .concept-canvas");
+        await expect(toggle).toBeVisible();
+        await expect(toggle).toBeEnabled();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(materials).toHaveCount(1);
+        await expect(materials).toBeHidden();
+        await expect(viewport).toBeVisible();
+        const boardState = () => viewport.evaluate((el) => ({
+          rect: [el.getBoundingClientRect().x, el.getBoundingClientRect().y,
+            el.getBoundingClientRect().width, el.getBoundingClientRect().height],
+          scroll: [el.scrollLeft, el.scrollTop],
+          positions: [...el.querySelectorAll<HTMLElement>(".concept-node, .link-connector")]
+            .map(({ style }) => [style.left, style.top]),
+        }));
+        const beforeMaterials = await boardState();
         const requestStart = requests.length;
-        const toggle = materials.getByRole("button", { name: "資料を開く" });
-        if (await toggle.isVisible()) await toggle.click();
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        await expect(board).toHaveAttribute("data-panel", "materials");
+        await expect(materials).toBeVisible();
+        await expect(materials).toHaveAttribute("aria-label", "統合に使う資料");
+        await expect(materials.locator(".integration-materials-content")).toHaveAttribute("data-open", "true");
+        await expect(board.locator(".integration-materials-resize-handle")).toBeHidden();
+        if (dataset === "c" && (width === 1366 || width === 1440)) {
+          await page.screenshot({ path: join(directory, "materials-open-" + width + ".png") });
+        }
         const tabs = materials.getByRole("group", { name: "表示する資料" });
         await expect(tabs).toHaveCount(kitOnly ? 0 : 1);
         await expect(materials.locator("input[type=range]")).toHaveCount(0);
@@ -188,10 +219,15 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
         }
         await expect(materials.locator(".map-study-preview")).toHaveCount(0);
         await expect(materials.locator(".learner-kit-palette")).toBeVisible();
-        const close = materials.getByRole("button", { name: "資料を閉じる" });
-        if (await close.isVisible()) await close.click();
-        const canvas = page.locator(".tutorial-practice-panel:not([hidden]) .map-editor-canvas-column > .concept-canvas-section > .concept-canvas-viewport > .concept-canvas");
-        const state = () => canvas.evaluate((el) => ({
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(board).toHaveAttribute("data-panel", "none");
+        await expect(materials).toBeHidden();
+        await expect(viewport).toBeVisible();
+        assert.deepEqual(await boardState(), beforeMaterials, "materials do not move the canvas or change graph positions");
+        if (dataset === "c" && (width === 1366 || width === 1440)) {
+          await page.screenshot({ path: join(directory, "materials-closed-" + width + ".png") });
+        }        const state = () => canvas.evaluate((el) => ({
           zoom: getComputedStyle(el).zoom,
           inner: [el.parentElement!.scrollLeft, el.parentElement!.scrollTop],
           locations: [...el.querySelectorAll<HTMLElement>(".concept-node, .link-connector")].map(({ style }) => [style.left, style.top]),
@@ -240,6 +276,13 @@ export async function checkMapContentsCases(browser: Browser, base: string, dire
           await expect.poll(() => page.evaluate(() => scrollY)).toBe(oldPageY);
           assert.deepEqual(await state(), original);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+          console.log("Map contents condition " + JSON.stringify({
+            width, dataset, zoom, kitOnly, color, legacySettings: legacy,
+            scrollLeft: original.inner[0], scrollTop: original.inner[1],
+            elements: original.locations.length, arrows: original.arrows.length,
+            pageOverflow: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+            result: "pass",
+          }));
         }
         // Chromium's full-page capture can temporarily resize the viewport and
         // clamp the canvas scroll offset. Capture after all scroll assertions.

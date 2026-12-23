@@ -1,6 +1,7 @@
+import { BoardMark, MapBoard, BoardTools } from "./MapBoard";
 import { useCommandGuard } from "./learner-commands";
 import { practiceReconnectionPosition } from "./link-label-placement";
-import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
+import { LearnerMapActions, LearnerMapViewActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
 import { confirmDiscardSbLinkName, confirmSbLinkDeletion } from "./sb-link-editor-confirmation";
@@ -24,6 +25,7 @@ import {
   createInitialIntegrationPracticeProgress,
   createInitialKitPracticeProgress,
   createInitialSbPracticeProgress,
+  canSubmitKitPractice,
   isPracticeStepComplete,
   isValidIntegrationPracticeProgress,
   isValidKitPracticeProgress,
@@ -53,7 +55,7 @@ const practiceSteps: { mode: PracticeStep; title: string }[] = [
   { mode: "INTEGRATION", title: "統合マップ" },
 ];
 type SbPracticeTask = { key: SbPracticeProgress["completedTasks"][number]; label: string };
-type KitPracticeTask = { key: "kit.place" | "kit.judge" | "kit.correct" | "kit.rejudge"; label: string };
+type KitPracticeTask = { key: "kit.place" | "kit.judge" | "kit.submit"; label: string };
 const sbPracticeTasks: SbPracticeTask[] = [
   { key: "concept.add", label: "概念を追加する" },
   { key: "concept.rename", label: "概念の名前を変更する" },
@@ -70,9 +72,8 @@ const sbPracticeTasks: SbPracticeTask[] = [
 // graph and its correct endpoints remain in backend/src/tutorial-kit-practice.ts.
 const photosynthesisPracticeTasks: KitPracticeTask[] = [
   { key: "kit.place", label: "部品を配置する" },
-  { key: "kit.judge", label: "配置後に一致状況を確認する" },
-  { key: "kit.correct", label: "不一致を修正する" },
-  { key: "kit.rejudge", label: "再判定で一致する" },
+  { key: "kit.judge", label: "一時提出で完全一致を確認する" },
+  { key: "kit.submit", label: "最終提出する" },
 ];
 
 type TutorialPageProps = {
@@ -204,7 +205,9 @@ export default function TutorialPage({
             hidden={mode !== step.mode}
             inert={mode !== step.mode}
           >
+            <MapBoard kind={step.mode} practice>
             <header className="tutorial-map-heading">
+              <BoardMark />
               <h1 ref={mode === step.mode ? selectedMapHeading : undefined} tabIndex={-1} aria-label={`${step.title}の練習`}>{step.title}</h1>
             </header>
             {storageNotice && <p className="tutorial-storage-notice" role="alert">{storageNotice}</p>}
@@ -223,9 +226,11 @@ export default function TutorialPage({
                 retainedTasks={retainedTasks.KB}
               />
             )}
+            </MapBoard>
           </div>
         ))}
       </section>
+      <details key={mode} className="board-steps"><summary>練習の進行 {currentIndex + 1} / {practiceSteps.length}{currentCompleted ? " ✓" : ""}</summary>
       <section className="tutorial-navigation" aria-labelledby="tutorial-navigation-heading">
         <h2 id="tutorial-navigation-heading">操作の練習</h2>
         {finishError && <p role="alert">{finishError}</p>}
@@ -296,6 +301,7 @@ export default function TutorialPage({
         </div>
 
       </section>
+      </details>
     </main>
   );
 }
@@ -320,6 +326,7 @@ function SbPracticeCanvas({
   onProgress: (progress: SbPracticeProgress) => void;
   retainedTasks: readonly string[];
 }) {
+  const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null);
   const { value: progress, valueRef, update, status, storageBlocked, retry, saved } = usePracticeProgress(
     sessionId,
     "PRIOR",
@@ -556,8 +563,8 @@ function SbPracticeCanvas({
   return (
     <>
       <div className="map-editor-page is-experiment is-prior is-learner tutorial-map-editor">
-        <LearnerMapActions>
-          <div className="map-editor-tools" aria-label="マップ操作">
+        <LearnerMapActions withViewControls>
+          <BoardTools><div className="map-editor-tools" aria-label="マップ操作">
             <button
               type="button"
               disabled={storageBlocked}
@@ -580,7 +587,8 @@ function SbPracticeCanvas({
             >
               ＋ リンク
             </button>
-          </div>
+          </div></BoardTools>
+          <LearnerMapViewActions zoomTargetRef={setZoomTarget} />
           <PracticeSaveStatus saved={saved} />
         </LearnerMapActions>
 
@@ -616,6 +624,7 @@ function SbPracticeCanvas({
               mapId={mapId}
               mapType="PRIOR"
               showZoomControls
+              zoomControlsTarget={zoomTarget}
               concepts={canvasConcepts}
               links={links}
               kitDefinitionName={null}
@@ -790,6 +799,7 @@ function KitPracticeCanvas({
   onComplete: (step: PracticeStep) => void;
   retainedTasks: readonly string[];
 }) {
+  const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null);
   const { value: progress, valueRef, update, status, storageBlocked, retry, saved } = usePracticeProgress(
     sessionId,
     "KB",
@@ -810,8 +820,13 @@ function KitPracticeCanvas({
   const [kitDrafts, setKitDrafts] = useState<readonly PracticeReconnectionConnector[]>([]);
   const checking = checkingVisit === visit;
   const requestId = useRef(0);
+  const checkingRequest = useRef<number | null>(null);
+  const latestKitDraftKey = useRef("[]");
+  const [practiceOwnerDigest] = useState(getPracticeOwnerDigest);
+  const submitRetryRef = useRef<HTMLButtonElement>(null);
+  const focusSubmitRetry = useRef(false);
   const kitCheckButtonRef = useRef<HTMLButtonElement>(null);
-  const { placedConcepts, placedLinks, completedTasks, hasFullPlacementMismatch } = progress;
+  const { placedConcepts, placedLinks, completedTasks } = progress;
   const achievements = new Set([...completedTasks, ...retainedTasks]);
   useLayoutEffect(() => onProgress(progress), [onProgress, progress]);
   const concepts = placedConcepts.map(({ concept }) => concept);
@@ -827,7 +842,8 @@ function KitPracticeCanvas({
     : undefined;
   const canvasTools = useRef<{ fit: () => void; editConnection?: (link: MapLink) => void; hasUnsavedInteraction?: () => boolean }>(null);
   useCommandGuard(command => command === "skip-practice" && active &&
-    (status !== "ready" || checking || !!reconnectionDraft || kitDrafts.length > 0 ||
+    (status !== "ready" || checking || checkingRequest.current !== null || !!reconnectionDraft ||
+     kitDrafts.length > 0 || latestKitDraftKey.current !== "[]" ||
      !!selectedConcept || !!selectedLink || canvasTools.current?.hasUnsavedInteraction?.()) ?
     "判定中・編集中の練習内容を確認してください。" : null);
   const allPartsPlaced = placedConcepts.length === 3 && placedLinks.length === 2;
@@ -835,19 +851,43 @@ function KitPracticeCanvas({
   const structure = kitPracticeStructure(progress);
   const draftKey = JSON.stringify([...kitDrafts, ...(reconnectionDraft ? [reconnectionDraft] : [])]
     .map(({ id, sourceConceptId, targetConceptId }) => [id, sourceConceptId, targetConceptId]));
-  const visibleFeedback = !checking && !storageBlocked && !feedbackHidden &&
+  const visibleFeedback = !checking && !storageBlocked && !feedbackHidden && !error &&
     linkFeedback?.structure === structure && linkFeedback.draft === draftKey ? linkFeedback : null;
   const linkResults = visibleFeedback?.results ?? undefined;
   const result = visibleFeedback?.result ?? (
-    !feedbackHidden && !checking && !reconnectionDraft && progress.lastResult?.mapSignature === mapSignature
+    !feedbackHidden && !checking && !error && !reconnectionDraft && !kitDrafts.length && progress.lastResult?.mapSignature === mapSignature
       ? progress.lastResult.result
       : null
   );
 
+  const onKitDraftsChange = useCallback((drafts: readonly PracticeReconnectionConnector[]) => {
+    const key = JSON.stringify(drafts.map(({ id, sourceConceptId, targetConceptId }) =>
+      [id, sourceConceptId, targetConceptId]));
+    if (key !== latestKitDraftKey.current) {
+      latestKitDraftKey.current = key;
+      requestId.current += 1;
+      checkingRequest.current = null;
+      setCheckingVisit(null);
+      setLinkFeedback(null);
+      setError(null);
+    }
+    setKitDrafts(drafts);
+  }, []);
+
+  // Preserve the original record and its legacy achievements. When a saved map
+  // changes, invalidate its judgment atomically with that same saved change.
+  function updateKitMap(change: (current: KitPracticeProgress) => KitPracticeProgress) {
+    if (valueRef.current.completedTasks.includes("kit.submit")) return false;
+    return update((current) => {
+      const next = change(current);
+      return kitPracticeMapSignature(next) === kitPracticeMapSignature(current)
+        ? next : { ...next, lastResult: null };
+    });
+  }
+
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }, positionWasAutomaticallyAdjusted = false) {
     if (reconnectionDraft || storageBlocked) return;
-    requestId.current += 1;
-    setCheckingVisit(null);
+    invalidateResult();
     setSelectedLinkId(null);
     setSelectedConceptId(null);
     setReconnectionNotice(null);
@@ -873,16 +913,9 @@ function KitPracticeCanvas({
     targetConceptId: string,
     position?: { x: number; y: number },
   ) {
-    const saved = update((current) => {
-      const completed = new Set(current.completedTasks);
-      if (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId) {
-        if (current.hasFullPlacementMismatch) completed.add("kit.correct");
-      }
+    const saved = updateKitMap((current) => {
       return {
         ...current,
-        correctedAfterMismatch: current.correctedAfterMismatch ||
-          (current.hasFullPlacementMismatch && (link.sourceConceptId !== sourceConceptId || link.targetConceptId !== targetConceptId)),
-        completedTasks: [...completed] as KitPracticeProgress["completedTasks"],
         placedLinks: current.placedLinks.map((placement) => placement.link.id === link.id
           ? { ...placement, link: {
             ...placement.link,
@@ -925,6 +958,7 @@ function KitPracticeCanvas({
     // Visited panels stay mounted. Discard callbacks from an earlier visit.
     return () => {
       requestId.current += 1;
+      checkingRequest.current = null;
     };
   }, [active, visit]);
 
@@ -937,9 +971,21 @@ function KitPracticeCanvas({
         : null;
 
   async function checkKit() {
-    if (!active || checking || storageBlocked || reconnectionDraft?.saving) return;
+    if (!active || checkingRequest.current !== null || checking || storageBlocked ||
+        status === "write-error" || submitted || reconnectionDraft?.saving ||
+        (sessionId && getPracticeOwnerDigest() !== practiceOwnerDigest)) return;
     const currentRequest = ++requestId.current;
+    checkingRequest.current = currentRequest;
     const judgedStructure = structure;
+    const judgedSignature = mapSignature;
+    const judgedKitDrafts = latestKitDraftKey.current;
+    const preview = Boolean(reconnectionDraft || judgedKitDrafts !== "[]");
+    const isCurrent = () => requestId.current === currentRequest &&
+      (!sessionId || getPracticeOwnerDigest() === practiceOwnerDigest) &&
+      kitPracticeStructure(valueRef.current) === judgedStructure &&
+      kitPracticeMapSignature(valueRef.current) === judgedSignature &&
+      latestKitDraftKey.current === judgedKitDrafts &&
+      (preview || !canvasTools.current?.hasUnsavedInteraction?.());
     setFeedbackHidden(false);
     setCheckingVisit(visit);
     setError(null);
@@ -966,36 +1012,28 @@ function KitPracticeCanvas({
       if (!response.ok) throw new Error("判定を完了できませんでした。もう一度お試しください。");
       const next = readKitPracticeResult(payload);
       if (!next) throw new Error("判定結果を読み取れませんでした。もう一度お試しください。");
-      if (requestId.current !== currentRequest || !active || kitPracticeStructure(valueRef.current) !== judgedStructure) return;
+      if (!isCurrent()) return;
       const details = readKitLinkResults(payload, body.links.map(({ id }) => id));
       const feedback = { structure: judgedStructure, results: details ?? null, draft: draftKey, result: next };
-      if (reconnectionDraft || kitDrafts.length > 0) {
+      if (preview) {
         setLinkFeedback(feedback);
         return;
       }
-      let isCompleted = false;
       const saved = update((current) => {
-        const isFullMismatch = allPartsPlaced && !next.matched &&
-          next.concepts.matched === 3 && next.relations.matched === 1;
-        const successfulRejudge = next.matched && current.hasFullPlacementMismatch && current.correctedAfterMismatch;
         const completed = new Set(current.completedTasks);
-        if (allPartsPlaced) completed.add("kit.judge");
-        if (successfulRejudge) completed.add("kit.rejudge");
-        const nextProgress: KitPracticeProgress = {
+        // Legacy mismatch records keep their historical kit.judge marker.
+        // The new task is achieved only for a current complete match.
+        if (allPartsPlaced && next.matched) completed.add("kit.judge");
+        return {
           ...current,
-          hasFullPlacementMismatch: current.hasFullPlacementMismatch || isFullMismatch,
-          successfulRejudge: current.successfulRejudge || successfulRejudge,
-          completedTasks: [...completed] as KitPracticeProgress["completedTasks"],
+          completedTasks: [...completed],
           lastResult: { result: next, mapSignature: kitPracticeMapSignature(current) },
         };
-        isCompleted = isPracticeStepComplete("KB", nextProgress);
-        return nextProgress;
       });
       if (!saved) return;
       setLinkFeedback({ ...feedback, result: null });
-      if (isCompleted) onComplete("KB");
     } catch (requestError) {
-      if (requestId.current !== currentRequest || !active) return;
+      if (!isCurrent()) return;
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -1003,6 +1041,7 @@ function KitPracticeCanvas({
       );
     } finally {
       if (requestId.current === currentRequest) {
+        checkingRequest.current = null;
         setCheckingVisit(null);
       }
     }
@@ -1010,6 +1049,7 @@ function KitPracticeCanvas({
 
   function invalidateResult() {
     requestId.current += 1;
+    checkingRequest.current = null;
     setCheckingVisit(null);
     setLinkFeedback(null);
     setError(null);
@@ -1025,20 +1065,42 @@ function KitPracticeCanvas({
     setReconnectionNotice("接続編集を取消し、保存済みの接続へ戻しました。");
   }
 
-  const correctionHint = result?.matched && !hasFullPlacementMismatch
-    ? "「必要とする」の両端を一度逆に接続して判定し、正しい向きに戻して再判定してください。"
-    : null;
+  const submitted = completedTasks.includes("kit.submit");
+  const previousCompletion = !submitted && isPracticeStepComplete("KB", progress);
+  const submitDialog = useRef<HTMLDialogElement>(null);
+  const currentMatch = submitted || (!checking && !error && !reconnectionDraft &&
+    (status === "ready" || status === "disabled") &&
+    kitDrafts.length === 0 && canSubmitKitPractice(progress));
+  const ready = active && !submitted && currentMatch && (status === "ready" || status === "disabled") &&
+    !selectedConcept && !selectedLink;
+  function finalizePractice() {
+    if (!submitDialog.current?.open || !ready || checkingRequest.current !== null ||
+        latestKitDraftKey.current !== "[]" || progress !== valueRef.current ||
+        canvasTools.current?.hasUnsavedInteraction?.() || !canSubmitKitPractice(valueRef.current)) return;
+    const saved = update({ ...progress, completedTasks: [...completedTasks, "kit.submit"] });
+    focusSubmitRetry.current = !saved;
+    submitDialog.current.close();
+  }
+
+  useLayoutEffect(() => {
+    if (focusSubmitRetry.current && status === "write-error") {
+      focusSubmitRetry.current = false;
+      submitRetryRef.current?.focus();
+    }
+  }, [status]);
 
   return (
     <>
       <div className="map-editor-page is-experiment is-kb is-learner tutorial-map-editor">
-        <LearnerMapActions>
+        <LearnerMapActions withViewControls>
+          <BoardTools />
+          <LearnerMapViewActions zoomTargetRef={setZoomTarget} />
           {reconnectionDraft
             ? <span className="tutorial-save-status" role="status">接続編集中・未保存</span>
             : <PracticeSaveStatus saved={saved} />}
           <section className="kit-feedback-actions" aria-label="キットの一致確認">
             <KitBuildFeedbackCheckButton
-              disabled={checking || storageBlocked || Boolean(reconnectionDraft?.saving)}
+              disabled={submitted || checking || storageBlocked || status === "write-error" || Boolean(reconnectionDraft?.saving)}
               loading={checking}
               label="一時提出"
               loadingLabel="一時提出"
@@ -1046,13 +1108,28 @@ function KitPracticeCanvas({
               onClick={() => void checkKit()}
             />
           </section>
+          <button type="button" className="map-editor-submit-button" disabled={!ready}
+            onClick={() => submitDialog.current?.showModal()}>{submitted ? "提出済み" : "最終提出"}</button>
         </LearnerMapActions>
+        <dialog className="board-submit-confirm" ref={submitDialog} aria-labelledby="practice-submit-title">
+          <h2 id="practice-submit-title">最終提出しますか？</h2>
+          <p>このマップでKB練習を完了します。本編には提出されません。</p>
+          <form method="dialog">
+            <button className="session-secondary-button">キャンセル</button>
+            <button type="button" className="session-primary-button" disabled={!ready} onClick={finalizePractice}>最終提出</button>
+          </form>
+        </dialog>
+        {submitted && <p role="status">KB練習が完了しました。「練習の進行」から次へ進めます。</p>}
+        {previousCompletion && <p role="status">以前の課題で練習を完了しています。再提出は不要です。</p>}
         <PracticeTaskProgress tasks={photosynthesisPracticeTasks.map((task) => ({
           ...task,
-          achieved: achievements.has(task.key),
-          completed: completedTasks.includes(task.key),
+          // A past check may describe a different graph or an incomplete match.
+          achieved: task.key === "kit.judge" ? currentMatch || previousCompletion
+            : task.key === "kit.place" ? allPartsPlaced || (previousCompletion && achievements.has(task.key)) : submitted,
+          completed: task.key === "kit.place" ? allPartsPlaced
+            : task.key === "kit.judge" ? currentMatch : submitted,
         }))} />
-        {storageMessage && <p role="alert">{storageMessage}{status === "unavailable" && <button type="button" onClick={retry}>保存を再確認</button>}</p>}
+        {storageMessage && <p role="alert">{storageMessage}{(status === "unavailable" || status === "write-error") && <button type="button" ref={submitRetryRef} onClick={retry}>保存を再確認</button>}</p>}
         {checking && <p role="status">確認中…</p>}
         {error && <p role="alert">{error}</p>}
         {reconnectionNotice && <p role="status">{reconnectionNotice}</p>}
@@ -1074,7 +1151,7 @@ function KitPracticeCanvas({
               mapType="KB"
               practiceLinkResults={linkResults}
               kitMismatchLabel="誤接続"
-              kitFeedback={(result || visibleFeedback) && (
+              kitFeedback={!storageMessage && !error && !submitted && (result || visibleFeedback) && (
                 <section className="tutorial-kit-feedback" aria-label="キットのフィードバック">
                   {result && (
                     <div className="kit-feedback-dialog-content" role="status" aria-live="polite" aria-atomic="true">
@@ -1082,7 +1159,7 @@ function KitPracticeCanvas({
                       {visibleFeedback && (reconnectionDraft || kitDrafts.length > 0) && (
                         <p>接続編集中の確認です。練習の達成状況には反映されません。</p>
                       )}
-                      {correctionHint && <p>{correctionHint}</p>}
+
                     </div>
                   )}
                   <KitLinkFeedbackLegend mismatchLabel="誤接続" />
@@ -1093,9 +1170,10 @@ function KitPracticeCanvas({
                   }}>フィードバックを消す</button>
                 </section>
               )}
-              onPracticeKitDraftsChange={setKitDrafts}
+              onPracticeKitDraftsChange={onKitDraftsChange}
               fitRef={canvasTools}
               showZoomControls
+              zoomControlsTarget={zoomTarget}
               concepts={concepts}
               links={links}
               learnerPalette
@@ -1112,7 +1190,7 @@ function KitPracticeCanvas({
                   (placement) => placement.kitLinkItemId === item.kitLinkItemId,
                 ),
               }))}
-              readOnly={storageBlocked}
+              readOnly={storageBlocked || submitted}
               canEditConceptStructure={false}
               canEditLinkLabel={false}
               positionSaving={false}
@@ -1120,14 +1198,14 @@ function KitPracticeCanvas({
               onLabelSave={async () => undefined}
               onConceptDelete={async (conceptId) => {
                 invalidateResult();
-                update((current) => ({
+                updateKitMap((current) => ({
                   ...current,
                   placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
                   placedLinks: current.placedLinks.filter(({ link }) => link.sourceConceptId !== conceptId && link.targetConceptId !== conceptId),
                 }));
               }}
               onLinkLabelSave={async (link, label) => {
-                update((current) => ({
+                updateKitMap((current) => ({
                   ...current,
                   placedLinks: current.placedLinks.map((placement) => placement.link.id === link.id
                     ? { ...placement, link: { ...placement.link, label } }
@@ -1137,7 +1215,7 @@ function KitPracticeCanvas({
               }}
               onLinkReconnect={savePracticeReconnection}
               onLinkDelete={async (linkId) => {
-                update((current) => ({ ...current, placedLinks: current.placedLinks.filter(({ link }) => link.id !== linkId) }));
+                updateKitMap((current) => ({ ...current, placedLinks: current.placedLinks.filter(({ link }) => link.id !== linkId) }));
                 invalidateResult();
               }}
               onKitConceptDrop={async (itemId, position) => {
@@ -1150,7 +1228,7 @@ function KitPracticeCanvas({
                     (placement) => placement.kitConceptItemId === itemId,
                   )
                 ) return;
-                const saved = update((current) => {
+                const saved = updateKitMap((current) => {
                   const nextConcepts: KitConceptPlacement[] = [...current.placedConcepts, {
                     kitConceptItemId: itemId,
                     concept: {
@@ -1180,7 +1258,7 @@ function KitPracticeCanvas({
                   )
                 ) return;
                 const linkId = id();
-                const saved = update((current) => {
+                const saved = updateKitMap((current) => {
                   const nextLinks: KitLinkPlacement[] = [...current.placedLinks, {
                     kitLinkItemId: itemId,
                     link: {
@@ -1202,7 +1280,7 @@ function KitPracticeCanvas({
               onDragStart={() => undefined}
               onPositionSave={async (conceptId, position) => {
                 const original = valueRef.current.placedConcepts.find(({ concept }) => concept.id === conceptId)?.concept;
-                const saved = update((current) => ({
+                const saved = updateKitMap((current) => ({
                   ...current,
                   placedConcepts: current.placedConcepts.map((placement) => placement.concept.id === conceptId
                     ? { ...placement, concept: { ...placement.concept, ...position } }
@@ -1211,7 +1289,7 @@ function KitPracticeCanvas({
                 if (saved) return position;
                 return original ? { positionX: original.positionX, positionY: original.positionY } : position;
               }}
-              onLinkPositionSave={async (id, { x, y }) => update((current) => ({
+              onLinkPositionSave={async (id, { x, y }) => updateKitMap((current) => ({
                 ...current,
                 placedLinks: current.placedLinks.map((placement) => placement.link.id === id
                   ? { ...placement, link: { ...placement.link, labelPositionX: x, labelPositionY: y } }
@@ -1253,7 +1331,7 @@ function KitPracticeCanvas({
                     setReturnError("この概念に接続しているリンクを先にパレットに戻してください。");
                     return;
                   }
-                  if (update((current) => ({
+                  if (updateKitMap((current) => ({
                     ...current,
                     placedConcepts: current.placedConcepts.filter(({ concept }) => concept.id !== conceptId),
                     lastResult: null,
@@ -1278,7 +1356,7 @@ function KitPracticeCanvas({
                 targetLabel={concepts.find(c => c.id === selectedLink.targetConceptId)?.label ?? "概念が見つかりません"}
                 onEditConnection={() => canvasTools.current?.editConnection?.(selectedLink)}
                 onReturn={() => {
-                  if (update((current) => ({
+                  if (updateKitMap((current) => ({
                     ...current,
                     placedLinks: current.placedLinks.filter(({ link }) => link.id !== selectedLink.id),
                     lastResult: null,

@@ -218,13 +218,14 @@ try {
     await page.goto(origin);
     await signIn(page, "normal");
     await page.getByRole("button", { name: /練習を開く/ }).click();
-    await page.getByRole("heading", { name: "操作の練習", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Scratch-Buildの練習", exact: true }).waitFor();
     await page.keyboard.press("Control+Alt+k");
     const { input, confirm } = form(page);
     await input.fill("switch-code");
     await input.press("Enter");
     await page.locator(".learner-commands [role=alert]").getByText("練習を終了してから操作してください。").waitFor();
     await input.press("Escape");
+    await page.locator("details.board-steps:not([open]) > summary").click();
     await page.getByRole("button", { name: "案内へ戻る（練習未完了）" }).click();
     await switchCode(page, false);
     assert.equal(await confirm.count(), 0);

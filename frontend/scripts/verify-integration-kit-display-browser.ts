@@ -6,7 +6,8 @@ import { chromium, type Browser, type BrowserContext, type Request } from "playw
 import { expect } from "playwright/test";
 import { preview } from "vite";
 import { dragKitPart } from "./kit-drawer-drop-check";
-import { dropConceptAfterResize, verifyIntegrationPanelResize } from "./integration-panel-resize-check";
+
+import { dropReachableIntegrationCanvas, dropConceptAfterResize, verifyIntegrationPanelResize, integrationLayout, setIntegrationMaterialsOpen, verifyIntegrationBoardPanelLayout } from "./integration-panel-resize-check";
 import type { IntegrationDisplaySettings } from "../src/integration-display-settings";
 
 const output = process.env.INTEGRATION_KIT_DISPLAY_OUTPUT;
@@ -25,7 +26,8 @@ const cases = [
   legacy,
 ] as const satisfies ReadonlyArray<IntegrationDisplaySettings | typeof legacy>;
 
-function dataset(index: number, settings: IntegrationDisplaySettings | typeof legacy, skipped = false, failKb = false) {
+function dataset(index: number, settings: IntegrationDisplaySettings | typeof legacy, skipped = false, failKb = false,
+  protocol = "SBKB_INTEGRATION_V1") {
   const sessionId = mockId(index * 100 + 1);
   const mapId = mockId(index * 100 + 2);
   const stage = {
@@ -40,7 +42,7 @@ function dataset(index: number, settings: IntegrationDisplaySettings | typeof le
   const kitConcepts = [{ kitConceptItemId: mockId(index * 100 + 6), label: "人工のキット概念", imported: false }];
   const kitLinks = [{ kitLinkItemId: mockId(index * 100 + 7), label: "人工の関係語", used: false }];
   const session = {
-    ...settings, id: sessionId, status: "IN_PROGRESS", startedAt: now, protocolKey: "SBKB_INTEGRATION_V1",
+    ...settings, id: sessionId, status: "IN_PROGRESS", startedAt: now, protocolKey: protocol,
     groupActivitySeconds: null, integrationDeadlineMode: "manual_only",
   };
   return {
@@ -51,7 +53,7 @@ function dataset(index: number, settings: IntegrationDisplaySettings | typeof le
       id: mapId, type: "INTEGRATION", status: "DRAFT", title: null, submittedAt: null, createdAt: now,
       basedOnMapId: null, kitDefinitionId: mockId(9009), kitDefinitionName: "人工教材キット",
       sessionStageId: stage.id, sessionId, sessionStageStatus: "IN_PROGRESS",
-      sessionProtocolKey: "SBKB_INTEGRATION_V1", concepts, links, kitConcepts, kitLinks, availableKitDefinitions: [],
+      sessionProtocolKey: protocol, concepts, links, kitConcepts, kitLinks, availableKitDefinitions: [],
     },
   };
 }
@@ -72,12 +74,16 @@ try {
     { settings: cases[2], width: 390, skipped: true, failKb: false },
     { settings: cases[0], width: 1366, skipped: false, failKb: true },
   ]);
-  for (const { settings, width, skipped, failKb } of matrix) {
+  const scenarios = [
+    ...matrix.map((item) => ({ ...item, protocol: "SBKB_INTEGRATION_V1" })),
+    { settings: legacy, width: 1366, skipped: false, failKb: false, protocol: "STAGE1_5" },
+  ];
+  for (const { settings, width, skipped, failKb, protocol } of scenarios) {
     index++;
     if (baseline && index !== 4) continue;
     if (resize && width !== 1366) continue;
     if (browserZoom && index !== 4) continue;
-    const fixture = dataset(index, settings, skipped, failKb);
+    const fixture = dataset(index, settings, skipped, failKb, protocol);
     const contextOptions = {
       viewport: { width, height: 900 },
       ...(resize && index === 4 && process.env.INTEGRATION_RESIZE_VIDEO === "1"
@@ -139,7 +145,17 @@ try {
           mapWrites.push(request.method() + " " + new URL(request.url()).pathname);
         }
       });
+      let layout = integrationLayout({ learner: true, protocol: active.map.sessionProtocolKey,
+        status: active.map.status, deadlineRestore: false, submittedGraphUnverified: false });
       const openMaterials = async () => {
+        if (layout === "board") {
+          const board = page.locator(".learner-board");
+          await expect(board).toHaveAttribute("data-kind", "INTEGRATION");
+          if (await board.getAttribute("data-panel") !== "materials")
+            await setIntegrationMaterialsOpen(page, materials, layout, true);
+          await expect(materials).toBeVisible();
+          return;
+        }
         const open = materials.getByRole("button", { name: "資料を開く", exact: true });
         if (await open.isVisible()) await open.click();
       };
@@ -166,6 +182,10 @@ try {
           kitBuildSkipped: active.skipped, currentIntegrationMapExists: true, currentMapSubmitted: false,
           currentMapAutoSubmittedAt: null,
         } });
+        if (active.map.sessionProtocolKey === "STAGE1_5" &&
+          (path.endsWith("/integration-prior-reference") || path.endsWith("/integration-kb-reference"))) {
+          return route.fulfill({ status: 404, json: {} });
+        }
         if (path.endsWith("/integration-prior-reference")) {
           active.sb++;
           return route.fulfill({ status: 500, json: {} });
@@ -248,6 +268,23 @@ try {
       await go();
       await expect(editor).toBeVisible();
       await openMaterials();
+      if (protocol === "STAGE1_5") {
+        // The old editable protocol retains the actual width separator and its keyboard/pointer checks.
+        assert.equal(layout, "legacy");
+        await expect(materials.getByRole("button", { name: "参照マップ", exact: true })).toBeVisible();
+        await expect(materials.getByText("参照できる提出済みScratch-Buildマップがありません。", { exact: true })).toBeVisible();
+        await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
+        await expect(palette).toBeVisible();
+        const before = JSON.stringify(fixture.map);
+        const measurements = await verifyIntegrationPanelResize(page, materials, output, "legacy-" + index, async () => {
+          await expect(materials.getByText("参照できる提出済みScratch-Buildマップがありません。", { exact: true })).toBeVisible();
+          await expect(materials.getByText("参照できる提出済みKit-Buildマップがありません。", { exact: true })).toBeVisible();
+        }, layout, "参照マップ");
+        assert.equal(JSON.stringify(fixture.map), before);
+        assert.deepEqual(mapWrites, []);
+        results.push({ index, width, protocol, resizeMeasurements: measurements });
+        continue;
+      }
       if (kitOnly) {
         await assertKitOnly();
       } else {
@@ -270,8 +307,10 @@ try {
       }
       if (browserZoom) {
         const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
-        await handle.press("ArrowRight");
-        await expect(handle).toHaveAttribute("aria-valuenow", "42");
+        if (layout === "legacy") {
+          await handle.press("ArrowRight");
+          await expect(handle).toHaveAttribute("aria-valuenow", "42");
+        } else await verifyIntegrationBoardPanelLayout(page, materials);
         const initialWidth = (await materials.boundingBox())!.width;
         const worker = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
         const measurements = [];
@@ -291,13 +330,18 @@ try {
           const geometry = await page.evaluate(() => ({
             width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
           }));
-          if (geometry.width <= 720) await expect(handle).toBeHidden();
+          if (layout === "board") {
+            await expect(materials.locator(".integration-materials-resize-handle")).toBeHidden();
+            await expect(page.locator(".learner-board")).toHaveAttribute("data-panel", "materials");
+          } else if (geometry.width <= 720) await expect(handle).toBeHidden();
           else await expect(handle).toHaveAttribute("aria-valuenow", "42");
           assert.equal(geometry.overflow, 0);
           measurements.push({ factor, ...geometry });
           await page.screenshot({ path: join(output, "zoom-" + factor + ".png"), fullPage: true });
         }
-        await expect.poll(async () => (await materials.boundingBox())!.width).toBe(initialWidth);
+        if (layout === "legacy")
+          await expect.poll(async () => (await materials.boundingBox())!.width).toBe(initialWidth);
+        else await verifyIntegrationBoardPanelLayout(page, materials, [width]);
         assert.equal(mapWrites.length, 0);
         results.push({ browserZoom: measurements });
         continue;
@@ -313,7 +357,7 @@ try {
           await expect(reference).toBeVisible();
           await expect(reference.getByText(expectedReferenceText, { exact: true })).toBeVisible();
           await expectKbReads(fixture, skipped ? 0 : 2);
-        });
+        }, layout);
         await expect(saved).toBeVisible();
         await expect(editor.getByRole("button", { name: "元に戻す", exact: true })).toBeDisabled();
         assert.equal(JSON.stringify(fixture.map), state, "resizing must not change the server-side map fixture");
@@ -324,10 +368,15 @@ try {
 
       await expect(materials.locator(".integration-materials-size")).toHaveCount(0);
       const paletteLimit = await palette.evaluate((element) => ({
-        limit: parseFloat(getComputedStyle(element).maxHeight), viewport: innerHeight,
+        limit: getComputedStyle(element).maxHeight, height: element.getBoundingClientRect().height, viewport: innerHeight,
       }));
-      assert.ok(Math.abs(paletteLimit.limit - (Math.min(paletteLimit.viewport * 0.46, 390) + 52)) <= 1,
-        "the kit list receives the space released by the size control");
+      if (layout === "board") {
+        assert.equal(paletteLimit.limit, "none");
+        assert.ok(paletteLimit.height >= 280, "the board retains a usable kit panel");
+      } else {
+        assert.ok(Math.abs(parseFloat(paletteLimit.limit) - (Math.min(paletteLimit.viewport * 0.46, 390) + 52)) <= 1,
+          "the kit list receives the space released by the size control");
+      }
       const search = palette.getByRole("searchbox", { name: "キット一覧を検索" });
       await search.fill("人工のキット概念");
       await expect(palette.locator(".kit-palette-part.is-link")).toHaveCount(0);
@@ -335,7 +384,9 @@ try {
       await expect(palette.locator(".kit-palette-part.is-link")).toHaveCount(1);
       const size = materials.getByRole("slider", { name: "資料の表示サイズ" });
       await expect(size).toHaveCount(0);
-      if (width > 720) {
+      if (layout === "board") {
+        await verifyIntegrationBoardPanelLayout(page, materials, [width]);
+      } else if (width > 720) {
         const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
         await expect(handle).toBeVisible();
         await handle.press("ArrowRight");
@@ -357,20 +408,24 @@ try {
         await part.scrollIntoViewIfNeeded();
         const frame = (await viewport.boundingBox())!;
         if (resize) {
-          const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
-          await handle.press("ArrowLeft");
-          await handle.press("ArrowLeft");
+          if (layout === "legacy") {
+            const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
+            await handle.press("ArrowLeft");
+            await handle.press("ArrowLeft");
+          } else await verifyIntegrationBoardPanelLayout(page, materials, [width]);
           const zoom = editor.getByRole("group", { name: "マップの表示倍率" });
           await zoom.getByRole("button", { name: "マップを縮小" }).click();
           await zoom.getByRole("button", { name: "マップを縮小" }).click();
           await expect(zoom.locator('[aria-label="現在の倍率"]')).toHaveText("80%");
-          const expected = await dropConceptAfterResize(page, viewport, part);
+          const expected = await dropConceptAfterResize(page, viewport, part, layout);
           await expect(part).toBeDisabled();
           // A busy part is disabled before its import has completed.
           await expect(part).toHaveAttribute("data-part-state", "使用済み");
           const imported = fixture.map.concepts.find(concept => concept.id === mockId(8007));
           assert.ok(imported, "the imported concept must exist in the server-side fixture");
           assert.deepEqual({ positionX: imported.positionX, positionY: imported.positionY }, expected);
+        } else if (layout === "board") {
+          await dropReachableIntegrationCanvas(page, part);
         } else {
           await dragKitPart(page, part, { x: frame.x + frame.width - 95, y: frame.y + 118 });
         }
@@ -378,7 +433,8 @@ try {
         const linkPart = palette.locator(".kit-palette-part.is-link");
         await linkPart.scrollIntoViewIfNeeded();
         const linkFrame = (await viewport.boundingBox())!;
-        await dragKitPart(page, linkPart, { x: linkFrame.x + linkFrame.width - 95, y: linkFrame.y + 180 });
+        if (layout === "board") await dropReachableIntegrationCanvas(page, linkPart);
+        else await dragKitPart(page, linkPart, { x: linkFrame.x + linkFrame.width - 95, y: linkFrame.y + 180 });
         const draft = viewport.locator(".link-connector.is-temporary");
         const draftPosition = await draft.evaluate(el => ({
           labelPositionX: parseFloat((el as HTMLElement).style.left),
@@ -403,7 +459,9 @@ try {
       await expect(editor).toBeVisible();
       await openMaterials();
       if (resize) {
-        await expect(materials.getByRole("separator", { name: "統合マップの資料幅を調整" })).toHaveAttribute("aria-valuenow", "41");
+        if (layout === "legacy")
+          await expect(materials.getByRole("separator", { name: "統合マップの資料幅を調整" })).toHaveAttribute("aria-valuenow", "41");
+        else await verifyIntegrationBoardPanelLayout(page, materials, [width]);
         await expect(materials.locator("input[type=range]")).toHaveCount(0);
       }
       if (kitOnly) {
@@ -442,11 +500,15 @@ try {
       if (kitOnly && width === 1920) {
         // A different participant/run is loaded in the same browser tab.
         active = dataset(101, cases[0]);
+        layout = integrationLayout({ learner: true, protocol: active.map.sessionProtocolKey,
+          status: active.map.status, deadlineRestore: false, submittedGraphUnverified: false });
         await page.evaluate((token) => sessionStorage.setItem("stage1-access-token", token), active.token);
         await go();
+        await openMaterials();
         await expect(reference.getByText("本人の人工KB", { exact: true })).toBeVisible();
         await expect(materials.locator("input[type=range]")).toHaveCount(0);
-        await expect(materials.getByRole("separator")).toHaveAttribute("aria-valuenow", "41");
+        if (layout === "board") await verifyIntegrationBoardPanelLayout(page, materials, [width]);
+        else await expect(materials.getByRole("separator")).toHaveAttribute("aria-valuenow", "41");
         await expectKbReads(active, 1);
         assert.equal(active.sb, 0);
         assert.equal(fixture.kb, 0);

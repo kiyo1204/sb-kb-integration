@@ -212,6 +212,9 @@ try {
         };
         const pointerTypes = new Set(["pointermove", "pointerup", "pointercancel"]);
         const handlers = new Map();
+        const handlerIds = new WeakMap();
+        const handlerOwners = new WeakMap();
+        let nextHandlerId = 1;
         const add = window.addEventListener.bind(window);
         const remove = window.removeEventListener.bind(window);
         window.addEventListener = function(type, listener, options) {
@@ -219,6 +222,9 @@ try {
           if (pointerTypes.has(type) && listener) {
             const set = handlers.get(type) || new Set();
             set.add(listener);
+            if (!handlerIds.has(listener)) handlerIds.set(listener, nextHandlerId++);
+            const stack = new Error().stack || '';
+            handlerOwners.set(listener, stack.includes('/src/LearnerMapControls.tsx') ? 'HistoryReason' : 'other');
             handlers.set(type, set);
           }
         };
@@ -230,7 +236,8 @@ try {
         window.__item28Lifecycle = () => {
           const targets = [...active.values()].flatMap(set => [...set]);
           return { observed: targets.length, detached: targets.filter(target => !target.isConnected).length,
-            pointerHandlers: [...handlers.values()].reduce((n,set) => n + set.size,0), loopErrors };
+            pointerHandlers: [...handlers.values()].reduce((n,set) => n + set.size,0),
+            pointerDetails: [...handlers.entries()].flatMap(([type,set]) => [...set].map(listener => ({type,id:handlerIds.get(listener),owner:handlerOwners.get(listener)}))).sort((a,b) => a.id-b.id || a.type.localeCompare(b.type)), loopErrors };
         };
       })();`,
       });
@@ -280,6 +287,7 @@ try {
               observed: number;
               detached: number;
               pointerHandlers: number;
+              pointerDetails: { type: string; id: number; owner: string }[];
               loopErrors: number;
             };
           }
@@ -428,19 +436,49 @@ try {
       quality: 84,
     });
     const leaveMap = page.getByRole("link", { name: /セッション画面へ戻る/ });
+    // HistoryReason owns two map-only listeners which must be removed on exit.
+    const beforeLeaveLifecycle = await lifecycle();
+    assert.equal(
+      beforeLeaveLifecycle.pointerHandlers,
+      beforeLifecycle.pointerHandlers,
+    );
+    const historyHandlers = beforeLeaveLifecycle.pointerDetails.filter(
+      (entry) => entry.owner === "HistoryReason",
+    );
+    assert.deepEqual(
+      historyHandlers.map((entry) => entry.type).sort(),
+      ["pointercancel", "pointerup"],
+    );
+    const retainedHandlers = beforeLeaveLifecycle.pointerDetails.filter(
+      (entry) => entry.owner !== "HistoryReason",
+    );
     await leaveMap.click();
     await page.waitForURL((url) => url.pathname.startsWith("/sessions/"));
     await expect.poll(async () => (await lifecycle()).detached).toBe(0);
     const afterLeaveLifecycle = await lifecycle();
     assert.equal(afterLeaveLifecycle.loopErrors, 0);
+    assert.deepEqual(
+      afterLeaveLifecycle.pointerDetails,
+      retainedHandlers,
+      "Only the two HistoryReason handlers are removed on map exit",
+    );
     assert.equal(
       afterLeaveLifecycle.pointerHandlers,
-      beforeLifecycle.pointerHandlers,
+      beforeLifecycle.pointerHandlers - historyHandlers.length,
+    );
+    assert.equal(
+      afterLeaveLifecycle.pointerDetails.filter((entry) => entry.owner === "HistoryReason").length,
+      0,
+    );
+    console.log(
+      "map-exit pointer handlers",
+      JSON.stringify({ beforeLeaveLifecycle, afterLeaveLifecycle }),
     );
     return {
       lifecycle: {
         before: beforeLifecycle,
         afterDrag: afterDragLifecycle,
+        beforeLeave: beforeLeaveLifecycle,
         afterLeave: afterLeaveLifecycle,
       },
       nonGetDuringDisplay: 0,

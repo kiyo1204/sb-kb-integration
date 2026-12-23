@@ -15,7 +15,11 @@ export async function readIntegrationCanvas(section: Locator) {
     const rect = frame.getBoundingClientRect();
     const canvas = surface.getBoundingClientRect();
     const materials = left.getBoundingClientRect();
+    const style = getComputedStyle(frame);
+    // The board measures the content width inside its two tool gutters.
+    const inset = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
     return {
+      inset, board: !!root.closest(".learner-board"), windowHeight: innerHeight,
       frame: rect.toJSON(),
       materials: materials.toJSON(),
       surface: [canvas.width, canvas.height],
@@ -34,8 +38,11 @@ export async function readIntegrationCanvas(section: Locator) {
 export async function checkIntegrationCanvas(section: Locator, label: string, directory?: string) {
   await expect.poll(async () => {
     const m = await readIntegrationCanvas(section);
-    return m.surface.every((size, i) => size >= m.client[i] - 1) &&
-      (m.windowWidth <= 720
+    return m.surface.every((size, i) => size >= m.client[i] - (m.board && i === 0 ? m.inset : 0) - 1) &&
+      (m.board ? m.frame.x === 0 && m.frame.y === 0 &&
+          m.inset <= 116 && m.frame.width === m.windowWidth && m.frame.height === m.windowHeight &&
+          m.materials.x >= 0 && m.materials.right <= m.windowWidth && m.materials.bottom <= m.windowHeight
+        : m.windowWidth <= 720
         ? m.frame.x === m.materials.x && m.frame.y >= m.materials.bottom - 1
         : Math.abs(m.frame.bottom - m.materials.bottom) <= 1 &&
           m.frame.x >= m.materials.right);
@@ -45,19 +52,24 @@ export async function checkIntegrationCanvas(section: Locator, label: string, di
   assert.ok(m.documentWidth <= m.windowWidth + 1, label + " page fits horizontally");
   console.log(JSON.stringify({ check: "integration-canvas", label, ...m }));
   if (directory) {
-    await section.screenshot({ path: join(directory, label + "-" + m.windowWidth + ".png") });
+    const path = join(directory, label + "-" + m.windowWidth + ".png");
+    // display: contents has no screenshot box. Capture the whole fixed board.
+    if (m.board) await section.page().screenshot({ path });
+    else await section.screenshot({ path });
   }
   return m;
 }
 
 export async function checkIntegrationCanvasBoundaries(
   page: Page, section: Locator, label: string, widths = [720, 721, 760, 761, 1920],
+  checkState?: () => Promise<void>,
 ) {
   const original = page.viewportSize()!;
   try {
     for (const width of widths) {
       await page.setViewportSize({ width, height: width === 1920 ? 1080 : 844 });
       await checkIntegrationCanvas(section, label);
+      await checkState?.();
     }
   } finally {
     await page.setViewportSize(original);
@@ -65,7 +77,7 @@ export async function checkIntegrationCanvasBoundaries(
 }
 
 export async function dropNearIntegrationEdge(page: Page, source: Locator, beyondLogicalHeight?: number) {
-  const section = page.locator(sectionSelector);
+  const section = page.locator(".learner-board:visible .has-integration-sources, " + sectionSelector);
   const frame = section.locator(viewportSelector);
   const canvas = frame.locator(".concept-canvas");
   await source.scrollIntoViewIfNeeded();
@@ -77,7 +89,7 @@ export async function dropNearIntegrationEdge(page: Page, source: Locator, beyon
     const right = Math.min(outer.left + viewport.clientLeft + viewport.clientWidth, inner.right, innerWidth);
     const bottom = Math.min(outer.top + viewport.clientTop + viewport.clientHeight, inner.bottom, innerHeight);
     for (const dx of [36, 64, 90]) {
-      for (const dy of [24, 42, 60]) {
+      for (const dy of (viewport.closest(".learner-board") ? [90, 105, 120] : [24, 42, 60])) {
         const point = { x: Math.floor(right - dx), y: Math.floor(bottom - dy) };
         if (point.x >= Math.max(outer.left + 8, 0) &&
             point.y >= Math.max(outer.top + 8, 0, inner.top + (limit ?? 0) * scale) &&

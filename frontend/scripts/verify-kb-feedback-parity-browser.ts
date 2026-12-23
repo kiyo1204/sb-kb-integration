@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, isAbsolute } from "node:path";
-import { tmpdir } from "node:os";
 import { chromium, type Page, type BrowserContext } from "playwright";
 import { createServer } from "vite";
 import { expect } from "playwright/test";
@@ -11,9 +10,7 @@ assert.ok(
   "Set KB_FEEDBACK_OUTPUT to a new absolute directory",
 );
 await mkdir(out);
-const runtime = await mkdtemp(
-  join(process.env.KB_FEEDBACK_PROFILE_ROOT ?? tmpdir(), "kb30-"),
-);
+const runtime = await mkdtemp(join(process.env.KB_FEEDBACK_PROFILE_ROOT ?? out, "kb30-"));
 const ext = join(runtime, "extension");
 await mkdir(ext, { recursive: true });
 await writeFile(
@@ -46,6 +43,7 @@ const cs = ["植物", "光合成", "二酸化炭素"],
   ls = ["行う", "必要とする"];
 const ci = cs.map((_, i) => "77777777-7777-4777-8777-77777777778" + (i + 1));
 const li = ls.map((_, i) => "88888888-8888-4888-8888-88888888888" + (i + 2));
+const observedEvents: string[] = [];
 const rows: any[] = [],
   failures: any[] = [];
 const cases = [
@@ -189,6 +187,10 @@ async function routes(page: Page) {
     const u = new URL(route.request().url()),
       p = u.pathname;
     const reply = (json: any, status = 200) => route.fulfill({ json, status });
+    if (/\/api\/sessions\/[^/]+\/events$/.test(p) && route.request().method() === "POST") {
+      const event = route.request().postDataJSON() as { eventType?: string };
+      if (event.eventType) observedEvents.push(event.eventType);
+    }
     if (
       !["GET", "HEAD"].includes(route.request().method()) &&
       (/^\/api\/(concepts|links)\//.test(p) ||
@@ -404,6 +406,7 @@ async function run(
   fixture = make(state);
   deny = false;
   const writesBefore = unexpectedWrites.length;
+  const eventsBefore = observedEvents.filter(e => e === "FEEDBACK_DISPLAY").length;
   await zoomFn(1);
   await page.setViewportSize({ width, height });
   const path =
@@ -411,6 +414,16 @@ async function run(
       ? "/scripts/fixtures/kb-feedback-practice.html?state=" + state
       : "/maps/" + mid;
   await page.goto(new URL(path, url).href);
+  if (mode === "improved") {
+    // The map route is opened directly in this fixture. Supply the same
+    // synthetic ownership that the experiment learner entry point binds.
+    await page.evaluate(async ({ sessionId, clientId }) => {
+      const modulePath = "/src/auth-client.ts";
+      const auth = await import(/* @vite-ignore */ modulePath);
+      const owner = auth.registerExperimentClientOwner(sessionId);
+      auth.bindExperimentClient({ secret: "synthetic-client", generation: 1, clientId }, owner);
+    }, { sessionId: sid, clientId: id(6) });
+  }
   const root =
     mode === "practice"
       ? page.locator(".tutorial-practice-panel:not([hidden])")
@@ -480,13 +493,20 @@ async function run(
     "関係 " + expected + "/2",
   );
   assert.equal(checkRequests - countBefore, 1);
+  if (mode === "improved") {
+    await expect.poll(() => observedEvents.filter(e => e === "FEEDBACK_DISPLAY").length)
+      .toBeGreaterThan(eventsBefore);
+  } else {
+    assert.equal(observedEvents.filter(e => e === "FEEDBACK_DISPLAY").length, eventsBefore);
+  }
   assert.doesNotMatch(
     await panel.innerText(),
     /不足する関係|植物\s*→\s*光合成|光合成\s*→\s*二酸化炭素/,
   );
   await stable(page);
   const judged = await measure(page);
-  assert.equal(judged.buttonColor, "rgb(33, 75, 59)");
+  await expect(page.locator(".learner-board:visible")).toHaveCount(1);
+  assert.equal(judged.buttonColor, "rgb(34, 95, 76)");
   assert.equal(
     judged.headingColor,
     expected === 2 ? "rgb(0, 107, 53)" : "rgb(187, 22, 46)",
@@ -612,21 +632,15 @@ async function run(
         .first(),
     ).toBeVisible();
     deny = false;
+    // The current-result contract invalidates feedback on a failed check.
+    // Neither practice nor main may display the previous result as current.
+    await expect(panel).toBeHidden();
+    await expect(
+      root.locator(".link-connector-label[aria-description^='判定']"),
+    ).toHaveCount(0);
     if (mode === "practice") {
-      // Existing difference found in attempt 2; explicitly observe retained old summary and error.
-      await expect(panel.locator(".kit-feedback-counts")).toHaveText(
-        "関係 1/2",
-      );
-      await expect(
-        root.locator(".link-connector-label[aria-description^='判定']"),
-      ).toHaveCount(0);
-      if (capture)
-        await page.screenshot({
-          path: join(out, prefix + "-failed-retained-summary.png"),
-          fullPage: true,
-        });
-      console.log("OBSERVED_EXISTING_PRACTICE_SUMMARY_AFTER_FAILURE", mode);
-    } else await expect(panel).toBeHidden();
+      await expect(root.getByRole("button", { name: "最終提出", exact: true })).toBeDisabled();
+    }
     await check.click();
     await expect(panel.locator(".kit-feedback-counts")).toHaveText("関係 1/2");
     console.log("RECONNECT_CLEAR_CANCEL_RECHECK_ERROR_PASS", mode);
@@ -693,7 +707,8 @@ try {
           console.log("FAIL", mode, state, String(e).slice(0, 300));
         }
       for (const [w, h, b, m] of specs.filter(
-        (x) => !(x[0] === 1366 && x[2] === 1 && x[3] === 100),
+        (x) => !(x[0] === 1366 && x[2] === 1 && x[3] === 100) &&
+          (process.env.KB_FEEDBACK_FOCUS !== "1" || [390, 768].includes(x[0]) || x[2] === 2 || x[3] === 50 || x[3] === 150),
       ))
         try {
           await run(page, mode, "mixed", 1, w, h, b, m, browserZoom, true);

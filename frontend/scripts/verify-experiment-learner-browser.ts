@@ -1,3 +1,4 @@
+import { integrationLayout, setIntegrationMaterialsOpen, verifyIntegrationBoardPanelLayout } from "./integration-panel-resize-check";
 // TEST ONLY. Actual API and fresh browser Session supplied by parent verification.
 import assert from "node:assert/strict";
 import { checkFeedbackHeading } from "./map-readability-check";
@@ -116,6 +117,28 @@ async function reauthenticateIntegration(page: import("playwright").Page) {
   await page.getByRole("button", { name: "続ける", exact: true }).click();
   await page.waitForURL(url => url.pathname === path);
   await page.getByRole("heading", { name: "統合マップ", exact: true }).waitFor();
+}
+
+// The editor initializes its toolbar from the loaded map on a fresh navigation.
+async function openFreshIntegrationMaterials(page: import("playwright").Page) {
+  await page.waitForURL("**/maps/*");
+  await page.locator(".map-editor-page.is-integration").waitFor();
+  const state = await page.evaluate(async () => {
+    const modulePath = "/src/auth-client.ts";
+    const { apiFetch } = await import(/* @vite-ignore */ modulePath) as {
+      apiFetch: (path: string) => Promise<Response>;
+    };
+    const id = location.pathname.split("/").at(-1);
+    const response = await apiFetch("/api/maps/" + id);
+    if (!response.ok) throw new Error("Integration map read failed");
+    return response.json() as Promise<{ type: string; status: string; sessionProtocolKey: string | null }>;
+  });
+  assert.equal(state.type, "INTEGRATION");
+  const layout = integrationLayout({ learner: true, protocol: state.sessionProtocolKey,
+    status: state.status, deadlineRestore: false, submittedGraphUnverified: false });
+  const materials = page.getByRole("region", { name: "統合に使う資料", exact: true });
+  if (layout === "board") await setIntegrationMaterialsOpen(page, materials, layout, true);
+  return layout;
 }
 
 async function verifyManualIntegrationAfterDeadline(page: import("playwright").Page) {
@@ -1333,6 +1356,7 @@ learnerFlow: try {
     await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
     assert.equal(await skipInput.count(), 0);
     await page.getByRole("button", { name: "開始する", exact: true }).click();
+    await openFreshIntegrationMaterials(page);
     const materials = page.getByRole("region", { name: "統合に使う資料" });
     assert.equal(await materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ }).count(), 0);
     assert.equal(await materials.locator(".map-study-preview").count(), 0);
@@ -1345,6 +1369,7 @@ learnerFlow: try {
     assert.equal(sbReferenceRequests, 0);
     await verifyManualIntegrationAfterDeadline(page);
     await reauthenticateIntegration(page);
+    await openFreshIntegrationMaterials(page);
     await materials.getByText("Kit-Buildをスキップしたため、参照マップはありません。", { exact: true }).waitFor();
     assert.equal(sbReferenceRequests, 0);
     await page.getByRole("button", { name: "キット一覧", exact: true }).click();
@@ -1735,7 +1760,7 @@ learnerFlow: try {
   };
   const zoomKBTo80 = async () => {
     assert.equal(page.viewportSize()?.width, 1366);
-    const controls = kbCanvas.getByRole("group", { name: "マップの表示倍率" });
+    const controls = page.getByRole("group", { name: "マップの表示倍率", exact: true });
     const percentage = controls.locator('[aria-label="現在の倍率"]');
     while (parseInt(await percentage.innerText(), 10) > 80)
       await controls.getByRole("button", { name: "マップを縮小" }).click();
@@ -2025,22 +2050,27 @@ learnerFlow: try {
   const materialsSize = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
   assert.equal(await materials.getByRole("heading", { name: "統合に使う資料", exact: true }).count(), 0,
     "the materials region keeps its accessible name without a visible heading");
-  await expect(materialsSize).toHaveAttribute("aria-valuenow", "41");
+  const integrationView = await openFreshIntegrationMaterials(page);
+  if (integrationView === "board")
+    await expect(materials.locator(".integration-materials-resize-handle")).toBeHidden();
+  else await expect(materialsSize).toHaveAttribute("aria-valuenow", "41");
   await kbReference.locator(".concept-canvas.is-read-only .concept-node").first().waitFor();
   assert.equal(await materials.locator(".map-study-preview").count(), 1);
   assert.equal(await materials.getByRole("button", { name: /Scratch-Build|^SB|^参照マップ$/ }).count(), 0);
   assert.equal(sbReferenceRequests, 0);
   await assertReferenceMapFits(kbReference, "production Kit-Build reference at 100%");
-  const integrationLayout = page.locator(".has-integration-sources");
-  await checkIntegrationCanvas(integrationLayout, "real-reference-standard");
-  await materialsSize.press("End");
-  await checkIntegrationCanvas(integrationLayout, "real-reference-max");
+  const integrationSection = page.locator(".has-integration-sources");
+  await checkIntegrationCanvas(integrationSection, "real-reference-standard");
+  if (integrationView === "board") await verifyIntegrationBoardPanelLayout(page, materials);
+  else await materialsSize.press("End");
+  await checkIntegrationCanvas(integrationSection, "real-reference-max");
   const controls = kbReference.locator(".map-study-controls");
   await controls.getByRole("button", { name: "全体表示", exact: true }).click();
   await controls.getByText("100%", { exact: true }).waitFor();
   await assertReferenceMapFits(kbReference, "production KB reference after material resize and fit");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "資料を開く" }).click();
+  if (integrationView === "legacy") await setIntegrationMaterialsOpen(page, materials, integrationView, true);
+  else await expect(page.locator(".learner-board")).toHaveAttribute("data-panel", "materials");
   await assertReferenceMapFits(kbReference, "stacked production Kit-Build reference at 100%");
   await page.setViewportSize({ width: 1366, height: 1200 });
   const referenceZoom = kbReference.locator(".map-study-controls");
@@ -2065,6 +2095,7 @@ learnerFlow: try {
   assert.equal(sbReferenceRequests, 0);
   await page.locator(".kit-palette").waitFor();
   await reauthenticateIntegration(page);
+  await openFreshIntegrationMaterials(page);
   await kbReference.locator(".concept-canvas.is-read-only .concept-node").first().waitFor();
   assert.deepEqual(await kbReference.locator(".concept-node").evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute("data-concept-id")).sort(),
@@ -2135,10 +2166,10 @@ learnerFlow: try {
     const response = page.waitForResponse((r) => new URL(r.url()).pathname === importPath && r.request().method() === "POST");
     let point: { x: number; y: number } | undefined;
     if (atEdge) {
-      const before = await readIntegrationCanvas(integrationLayout);
-      const smaller = integrationLayout.getByRole("button", { name: "マップを縮小" });
+      const before = await readIntegrationCanvas(integrationSection);
+      const smaller = page.getByRole("group", { name: "マップの表示倍率", exact: true }).getByRole("button", { name: "マップを縮小", exact: true });
       for (let i = 0; i < 5; i++) await smaller.click();
-      const layout = await checkIntegrationCanvas(integrationLayout, "real-kit-50");
+      const layout = await checkIntegrationCanvas(integrationSection, "real-kit-50");
       assert.equal(layout.zoom, 0.5);
       point = await dropNearIntegrationEdge(page, conceptPart, before.logical[1]);
     } else {
@@ -2154,7 +2185,7 @@ learnerFlow: try {
     assert.equal(placed.kitConceptItemId, kitConcept.kitConceptItemId);
     await conceptNode(placed.id).waitFor();
     if (atEdge) {
-      const larger = integrationLayout.getByRole("button", { name: "マップを拡大" });
+      const larger = page.getByRole("group", { name: "マップの表示倍率", exact: true }).getByRole("button", { name: "マップを拡大", exact: true });
       for (let i = 0; i < 5; i++) await larger.click();
     }
     return placed.id;

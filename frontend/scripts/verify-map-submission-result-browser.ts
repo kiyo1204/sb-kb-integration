@@ -308,6 +308,12 @@ async function dragRight(page: Page, target: Locator) {
 
 async function prepareMerge(page: Page) {
   const form = page.locator(".integration-concept-merge-form");
+  const boardMergePanel = page.locator('.learner-board [data-opens="merge"]');
+  if (await boardMergePanel.count()) {
+    if ((await boardMergePanel.getAttribute("aria-expanded")) !== "true")
+      await boardMergePanel.click();
+    await form.waitFor({ state: "visible" });
+  }
   await form.locator("select").nth(0).selectOption(conceptId);
   await form.locator("select").nth(1).selectOption(thirdId);
   await form.locator("input").fill(mergeLabel);
@@ -3193,7 +3199,11 @@ try {
               assert.ok(await tools.last().isEnabled());
             }
           }
-          if (hasDeadline) await status.filter({ hasText: "編集中" }).waitFor();
+          if (hasDeadline) {
+            await status.filter({ hasText: "編集中" }).waitFor();
+            assert.equal(await status.innerText(), "編集中");
+            assert.doesNotMatch(await page.locator(".learner-board").innerText(), /残り時間|残り\s*\d/);
+          }
           const heldPath =
             "/api/maps/" +
             mapId +

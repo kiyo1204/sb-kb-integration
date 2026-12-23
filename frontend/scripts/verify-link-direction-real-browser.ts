@@ -28,7 +28,7 @@ try {
   page.setDefaultTimeout(15000);
   const editor = page.locator(".map-editor-canvas-column > .concept-canvas-section");
   const editorCanvas = editor.locator(":scope > .concept-canvas-viewport > .concept-canvas:not(.is-read-only)");
-  const editorZoom = editor.locator(":scope > .concept-canvas-view-controls");
+  const editorZoom = page.getByRole("group", { name: "マップの表示倍率", exact: true });
   await page.addInitScript(
     (t) => sessionStorage.setItem("stage1-access-token", t),
     code,

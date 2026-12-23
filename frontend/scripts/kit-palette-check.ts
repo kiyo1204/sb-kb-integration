@@ -36,7 +36,7 @@ export async function checkKitPalette(palette: Locator, checkBoundaries = false)
     } finally {
       root.style.width = original;
     }
-    return { kb, samples, practice: Boolean(root.closest(".tutorial-map-editor")) };
+    return { kb, samples, practice: Boolean(root.closest(".tutorial-practice-panel")) };
   }, checkBoundaries);
   for (const sample of layout.samples) {
     assert.equal(sample.columns, layout.kb && sample.width >= 880);
@@ -110,12 +110,27 @@ async function checkSearchResize(palette: Locator, kb: boolean, practice: boolea
   const height = () => palette.evaluate((root) => root.getBoundingClientRect().height);
   const natural = await height();
   const sizes = kb ? [879, 880, 881] : [329, 330, 331];
-  const setWidth = (width: string) => palette.evaluate((root, value) => { root.style.width = value; }, width);
+  // Exercise forced container widths inside the floating panel without clipping
+  // the focus ring against its narrower, independently sized scrollport.
+  const panelSelector = ".learner-board :is(.canvas-palette-slot, .integration-materials)";
+  const panelWidth = await palette.evaluate((root, selector) =>
+    root.closest<HTMLElement>(selector)?.style.width ?? "", panelSelector);
+  const setWidth = (width: string) => palette.evaluate((root, options) => {
+    const panel = root.closest<HTMLElement>(options.panelSelector);
+    if (panel) {
+      const inset = panel.getBoundingClientRect().width - panel.clientWidth;
+      const style = getComputedStyle(panel);
+      panel.style.width = options.width === options.initialWidth ? options.panelWidth
+        : (parseFloat(options.width) + inset + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)) + "px";
+    }
+    root.style.width = options.width;
+  }, { width, initialWidth, panelSelector, panelWidth });
   const initialWidth = await palette.evaluate((root) => root.style.width);
   const viewport = (width: number) => page.setViewportSize({ ...original, width });
   const materials = page.locator(".integration-materials:visible");
   const handle = materials.getByRole("separator", { name: "統合マップの資料幅を調整" });
-  const savedWidth = kb ? 0 : Number(await handle.getAttribute("aria-valuenow"));
+  const overlay = !!await palette.evaluate(root => root.closest(".learner-board") !== null);
+  const savedWidth = kb || overlay ? 0 : Number(await handle.getAttribute("aria-valuenow"));
   try {
     const baseline = new Map<number, number>();
     for (const width of [720, 390, 340, 320, original.width]) {
@@ -151,7 +166,18 @@ async function checkSearchResize(palette: Locator, kb: boolean, practice: boolea
     await setWidth(initialWidth);
     if (!kb) {
       await expect(materials.getByRole("slider", { name: "資料の表示サイズ" })).toHaveCount(0);
-      for (const key of ["Home", "End"]) {
+      if (overlay) {
+        await expect(handle).toHaveCount(0);
+        const toggle = page.locator(".learner-board:visible [data-opens=materials]");
+        for (const key of ["Enter", "Space"]) {
+          await toggle.press(key);
+          await expect(search).toBeHidden();
+          await toggle.press(key);
+          await expect(search).toBeVisible();
+          await expect(search).toHaveValue(query);
+          await expect(toggle).toBeFocused();
+        }
+      } else for (const key of ["Home", "End"]) {
         await handle.press(key);
         await expect(search).toHaveValue(query);
         await expect(handle).toBeFocused();
@@ -160,8 +186,10 @@ async function checkSearchResize(palette: Locator, kb: boolean, practice: boolea
       await expect(search).toHaveCount(0);
       await materials.getByRole("button", { name: "キット一覧", exact: true }).click();
       await expect(search).toHaveValue(query);
-      await handle.press("Home");
-      for (let step = 25; step < savedWidth; step++) await handle.press("ArrowRight");
+      if (!overlay) {
+        await handle.press("Home");
+        for (let step = 25; step < savedWidth; step++) await handle.press("ArrowRight");
+      }
       await search.focus();
       await checkFocusedPart(palette, query);
     }

@@ -1,6 +1,7 @@
+import { BoardTools } from "./MapBoard";
 import { useCommandGuard } from "./learner-commands";
 import { practiceReconnectionPosition } from "./link-label-placement";
-import { LearnerMapActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
+import { LearnerMapActions, LearnerMapViewActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
 import type { IntegrationDisplaySettings } from "./integration-display-settings";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -99,6 +100,7 @@ export default function IntegrationPractice({
   onComplete: (step: "INTEGRATION") => void;
   retainedTasks: readonly string[];
 }) {
+  const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null);
   const [initialSb] = useState(sbProgress);
   const { value: progress, valueRef, update, status, storageBlocked, retry, initiallyStored, saved } = usePracticeProgress(
     sessionId,
@@ -318,13 +320,14 @@ export default function IntegrationPractice({
   return (
     <>
       <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
-        <LearnerMapActions>
-          <div className="map-editor-tools" aria-label="マップ操作">
+        <LearnerMapActions withViewControls>
+          <BoardTools><div className="map-editor-tools" aria-label="マップ操作">
             <button type="button" disabled={readOnly || editingLink}
               onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
             <button type="button" disabled={readOnly || editingLink}
               onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
-          </div>
+          </div></BoardTools>
+          <LearnerMapViewActions zoomTargetRef={setZoomTarget} />
           <PracticeSaveStatus saved={saved} />
           <button
             type="button"
@@ -386,6 +389,7 @@ export default function IntegrationPractice({
               mapType="INTEGRATION"
               integrationDisplaySettings={integrationDisplaySettings}
               showZoomControls
+              zoomControlsTarget={zoomTarget}
               concepts={canvasConcepts}
               displayLabelsByConceptId={displayLabelsByConceptId}
               links={links}

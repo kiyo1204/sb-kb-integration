@@ -40,9 +40,9 @@ function savedLink(link: Link) {
   const { id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY } = link;
   return { id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY };
 }
-async function clickDialog(page: Page, control: Locator, accept: boolean, message: RegExp) {
+async function clickDialog(page: Page, control: Locator, accept: boolean, message: RegExp, keyboard = false) {
   const dialog = page.waitForEvent("dialog");
-  const click = control.click();
+  const click = keyboard ? control.press("Enter") : control.click();
   const observed = await dialog;
   try { assert.match(observed.message(), message); }
   finally { await (accept ? observed.accept() : observed.dismiss()); }
@@ -52,14 +52,57 @@ async function dragFrom(page: Page, handle: Locator, concept: Locator, escape = 
   await handle.scrollIntoViewIfNeeded();
   const a = await handle.boundingBox();
   assert.ok(a);
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  const start = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
+  const hit = await handle.evaluate((el, point) => {
+    const top = document.elementFromPoint(point.x, point.y);
+    return { exposed: el.contains(top), hit: top?.getAttribute("class") };
+  }, start);
+  const warning = page.locator(".map-editor-unconnected-link-warning");
+  const warningBox = await warning.count() ? await warning.boundingBox() : null;
+  const overlapWidth = warningBox
+    ? Math.max(0, Math.min(a.x + a.width, warningBox.x + warningBox.width) - Math.max(a.x, warningBox.x))
+    : 0;
+  const overlapHeight = warningBox
+    ? Math.max(0, Math.min(a.y + a.height, warningBox.y + warningBox.height) - Math.max(a.y, warningBox.y))
+    : 0;
+  const overlap = overlapWidth * overlapHeight;
+  console.log(JSON.stringify({ phase: "drag-start", viewport:page.viewportSize(), escape, start, handleBox:a, warningBox, overlap, ...hit }));
+  assert.ok(hit.exposed, "The actual connection handle must receive the pointer");
+  if(warningBox){
+    await expect(warning).toBeVisible();
+    await expect(warning).toHaveText("未接続のリンクがあります。両端を接続してから提出してください。");
+    assert.equal(overlap, 0, "The incomplete-link warning must not cover the active handle");
+    const obstruction = await warning.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const controls = Array.from(document.querySelectorAll(".learner-board button"))
+        .filter(button => !button.closest(".concept-canvas") && button.getClientRects().length);
+      return {
+        withinViewport: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+        overlappingControls: controls.filter(button => {
+          const b = button.getBoundingClientRect();
+          return b.width > 0 && b.height > 0 && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+        }).map(button => button.getAttribute("aria-label") ?? button.textContent)
+      };
+    });
+    console.log(JSON.stringify({ phase: "warning-visibility", obstruction }));
+    assert.ok(obstruction.withinViewport, "Warning remains fully in the viewport");
+    assert.deepEqual(obstruction.overlappingControls, [], "Warning must not cover floating controls");
+  }
+  await page.mouse.move(start.x,start.y);
   await page.mouse.down();
   try {
     await concept.scrollIntoViewIfNeeded();
     const b = await concept.boundingBox();
     assert.ok(b);
     // The node corner avoids any coincident relation label.
-    await page.mouse.move(b.x + Math.min(16, b.width / 2), b.y + Math.min(16, b.height / 2), { steps: 6 });
+    const target = {
+      x: b.x + Math.min(16, b.width / 2),
+      y: b.y + Math.min(16, b.height / 2),
+    };
+    const exposed = await concept.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), target);
+    console.log(JSON.stringify({ phase: "drag-end", viewport: page.viewportSize(), target, exposed }));
+    assert.ok(exposed, "The actual destination concept must receive the pointer");
+    await page.mouse.move(target.x, target.y, { steps: 6 });
     if (escape) await page.keyboard.press("Escape");
   } finally { await page.mouse.up(); }
 }
@@ -70,8 +113,8 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
   const row: Record<string, unknown> = { scenario, width, mode, shots: {} };
   results.push(row);
   const shots = row.shots as Record<string, string>;
-  const recordVideo = !process.env.GITHUB_ACTIONS && !deletedSource && width === 1366
-    ? { dir: resolve(output!, "videos", mode), size: { width: 1366, height: 768 } }
+  const recordVideo = !process.env.GITHUB_ACTIONS && !deletedSource && (width === 390 || width === 1366)
+    ? { dir: resolve(output!, "videos", mode), size: { width, height: width === 390 ? 844 : 768 } }
     : undefined;
   const ctx = await browser.newContext({
     viewport: { width, height: width === 390 ? 844 : width <= 1366 ? 768 : width === 1440 ? 900 : 1080 },
@@ -195,10 +238,18 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     await dragFrom(page, draft.locator(".link-connector-handle.is-" + end), node(n), escape);
   }
   async function fit() { await page.getByRole("button", { name: "全体表示", exact: true }).click(); }
+  async function closePracticeTasks() {
+    const tasks = page.locator('.learner-board [data-opens="tasks"]');
+    if (await tasks.count() && (await tasks.getAttribute("aria-expanded")) === "true") {
+      await tasks.click();
+      await expect(tasks).toHaveAttribute("aria-expanded", "false");
+    }
+  }
   async function load() {
     await page.goto(base + (practice ? "" : "maps/" + mid));
     if (practice) await page.getByRole("button", { name: /練習を開く/ }).click();
     await expect(label).toBeVisible();
+    if (practice) await closePracticeTasks();
   }
   try {
     await load();
@@ -244,7 +295,20 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     assert.ok(selectedBounds && selectedBounds.x >= newView.x && selectedBounds.x + selectedBounds.width <= newView.x + newView.width, "selected relation remains in view");
     const box = await drawer.boundingBox();
     assert.ok(box);
-    if (width > 760) assert.ok(box.x >= newView.x + newView.width - 1, "drawer is at right");
+    const fullBoard = (await page.locator(".learner-board").count()) === 1;
+    if (fullBoard) {
+      assert.deepEqual(newView, oldView, "floating drawer must preserve the entire canvas viewport");
+      assert.equal(await drawer.evaluate(el => getComputedStyle(el).position), "fixed");
+      assert.ok(box.x >= newView.x && box.y >= newView.y &&
+        box.x + box.width <= newView.x + newView.width &&
+        box.y + box.height <= newView.y + newView.height,
+        "floating drawer stays completely inside the viewport");
+      assert.equal(await drawer.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const right = parseFloat(getComputedStyle(el).right);
+        return Number.isFinite(right) && rect.right === window.innerWidth - right;
+      }), true, "floating drawer aligns to its right inset");
+    } else if (width > 760) assert.ok(box.x >= newView.x + newView.width - 1, "drawer is at right");
     else assert.ok(box.y >= newView.y + newView.height, "drawer is below on narrow screens");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, "no page horizontal overflow");
     await shot("selected");
@@ -267,14 +331,14 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     await page.mouse.click(hit.x, hit.y);
     await expect(drawer).toBeVisible();
     await field.fill("未保存入力");
-    for (const [control, pattern] of [
-      [button("接続を解除"), /未保存のリンク名/],
-      [button("編集欄を閉じる"), /未保存のリンク名/],
-      [page.locator('[data-connector-id="' + other + '"] .link-connector-label'), /未保存のリンク名/],
-      [node(7), /未保存のリンク名/],
-      [button("リンクを削除"), /必要とする.*削除/],
+    for (const [control, pattern, mapControl] of [
+      [button("接続を解除"), /未保存のリンク名/, false],
+      [button("編集欄を閉じる"), /未保存のリンク名/, false],
+      [page.locator('[data-connector-id="' + other + '"] .link-connector-label'), /未保存のリンク名/, true],
+      [node(7), /未保存のリンク名/, true],
+      [button("リンクを削除"), /必要とする.*削除/, false],
     ] as const) {
-      await clickDialog(page, control, false, pattern);
+      await clickDialog(page, control, false, pattern, fullBoard && mapControl);
       await expect(field).toHaveValue("未保存入力");
       await expect(drawer).toBeVisible();
       assert.deepEqual(await stored(), original);
@@ -303,7 +367,7 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     if (practice) await page.reload().then(async () => {
       // Reload also verifies the original persistent graph; remove the diagnostic injection.
       await page.getByRole("button", { name: /練習を開く/ }).click();
-      await expect(label).toBeVisible(); await fit(); await open(); await field.fill("変更後の関係語");
+      await expect(label).toBeVisible(); await closePracticeTasks(); await fit(); await open(); await field.fill("変更後の関係語");
     });
     else rejectLabel = false;
     if (!practice) {
@@ -379,7 +443,7 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     assert.equal(graphWrites().length - reconnectWrites, practice ? 0 : 1);
     await page.reload();
     if (practice) await page.getByRole("button", { name: /練習を開く/ }).click();
-    await expect(label).toBeVisible(); await fit();
+    await expect(label).toBeVisible(); if (practice) await closePracticeTasks(); await fit();
     assert.deepEqual(await stored(), updated);
     await open();
     await shot("delete-confirm", true);

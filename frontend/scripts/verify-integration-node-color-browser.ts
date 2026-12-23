@@ -119,8 +119,23 @@ try {
             assert.ok(contrast >= 4.5, "Concept label contrast " + contrast);
           }
         }
+        // Wait for the map before choosing the layout. The route may still be loading.
         await verifyColors();
+        const board = page.locator(".learner-board:visible");
+        const boardMode = await board.count() > 0;
+        const openPanel = async (panel: "materials" | "merge") => {
+          if (!boardMode) return;
+          const toggle = board.locator('[data-opens="' + panel + '"]');
+          if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+          await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        };
+        const closePanel = async () => {
+          if (!boardMode) return;
+          const toggle = board.locator("[data-opens][aria-expanded=true]");
+          if (await toggle.count()) await toggle.click();
+        };
         if (interactionOnly) {
+          await openPanel("merge");
           const merge = page.getByRole("region", { name: "概念をマージ" });
           const graphForCancellation = () => page.locator(".has-integration-sources > .concept-canvas-viewport .concept-node")
             .evaluateAll(nodes => nodes.map(node => [node.getAttribute("data-concept-id"), (node as HTMLElement).style.left, (node as HTMLElement).style.top]));
@@ -190,7 +205,7 @@ try {
               y: (node as HTMLElement).style.top,
             })));
           const before = await graph();
-          const beforeWidth = (await materials.boundingBox())!.width;
+          const beforeWidth = boardMode ? 0 : (await materials.boundingBox())!.width;
           const writes: string[] = [];
           const trackWrite = (request: import("playwright").Request) => {
             if (request.method() !== "GET" && /^\/api\/(maps|concepts|links)\//.test(new URL(request.url()).pathname)) {
@@ -198,11 +213,30 @@ try {
             }
           };
           page.on("request", trackWrite);
-          await resizeHandle.press("End");
-          await expect.poll(async () => (await materials.boundingBox())!.width).toBeGreaterThan(beforeWidth);
-          await verifyColors();
-          await resizeHandle.press("Home");
-          await expect.poll(async () => (await materials.boundingBox())!.width).toBeLessThan(beforeWidth);
+          // The real API matrix already compares persisted graph, history and
+          // research events. Exercise the moved primary zoom before resizing.
+          const primaryZoom = page.getByRole("group", { name: "マップの表示倍率", exact: true });
+          await expect(page.locator(".learner-map-zoom-host > .concept-canvas-view-controls")).toHaveCount(1);
+          await expect(primaryZoom.getByLabel("現在の倍率")).toHaveText("100%");
+          await primaryZoom.getByRole("button", { name: "マップを縮小", exact: true }).click();
+          await expect(primaryZoom.getByLabel("現在の倍率")).toHaveText("90%");
+          await primaryZoom.getByRole("button", { name: "マップを拡大", exact: true }).click();
+          await expect(primaryZoom.getByLabel("現在の倍率")).toHaveText("100%");
+          assert.deepEqual(await graph(), before);
+          assert.deepEqual(writes, []);
+          if (boardMode) {
+            await expect(resizeHandle).toHaveCount(0);
+            await openPanel("materials");
+            await expect(materials).toBeVisible();
+            await verifyColors();
+            await closePanel();
+          } else {
+            await resizeHandle.press("End");
+            await expect.poll(async () => (await materials.boundingBox())!.width).toBeGreaterThan(beforeWidth);
+            await verifyColors();
+            await resizeHandle.press("Home");
+            await expect.poll(async () => (await materials.boundingBox())!.width).toBeLessThan(beforeWidth);
+          }
           assert.deepEqual(await graph(), before);
           assert.deepEqual(writes, []);
           page.off("request", trackWrite);
@@ -210,6 +244,9 @@ try {
         if (!fixture.submitted) {
           const selected = node(fixture.colored[0]!);
           await selected.focus();
+          // Use keyboard navigation to test the visible keyboard focus indicator.
+          await page.keyboard.press("Tab");
+          await page.keyboard.press("Shift+Tab");
           await expect(selected).toBeFocused();
           await expect(selected).not.toHaveCSS("outline-style", "none");
           await page.keyboard.press("Enter");
@@ -222,6 +259,7 @@ try {
           await page.reload();
           await verifyColors();
 
+          await openPanel("merge");
           const merge = page.getByRole("region", { name: "概念をマージ" });
           await merge.getByLabel("概念A").selectOption(fixture.colored[0]!);
           await merge.getByLabel("概念B").selectOption(fixture.plain[1]!);
@@ -232,7 +270,8 @@ try {
           await verifyColors();
 
 
-          await resizeHandle.press("End");
+          if (boardMode) await closePanel();
+          else await resizeHandle.press("End");
           const id = fixture.colored[1]!;
           const dragged = node(id);
           const position = await dragged.evaluate((element) => (element as HTMLElement).style.left);
@@ -266,13 +305,16 @@ try {
           await dialog.accept();
           await requested;
           const accessCode = page.locator("#home-access-code");
+          await expect(page).toHaveURL(new URL("/", site.resolvedUrls!.local[0]).href);
           await accessCode.fill(fixture.code);
           await accessCode.press("Enter");
-          await page.getByRole("button", { name: "続ける", exact: true }).click();
-          await page.waitForURL((url) => url.pathname === fixture.path);
+          // Switching clears the old map URL. Reopen only after sign-in completes.
+          await expect(accessCode).toHaveCount(0);
+          await page.goto(new URL(fixture.path, site.resolvedUrls!.local[0]).href);
           await verifyColors();
         }
         if (!fixture.submitted) {
+          await openPanel("materials");
           const materials = page.getByRole("region", { name: "統合に使う資料" });
           const kb = materials.getByRole("button", { name: "KBマップを参照", exact: true });
           const kit = materials.getByRole("button", { name: "キット一覧", exact: true });
@@ -300,11 +342,18 @@ try {
             }
           }
           await page.setViewportSize({ width: 390, height: 844 });
+          if (boardMode) {
+            await expect(materials).toBeVisible();
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+            await closePanel();
+            await openPanel("materials");
+          } else {
           const show = materials.getByRole("button", { name: "資料を開く", exact: true });
           await show.click();
           await expect(materials.getByRole("button", { name: "資料を閉じる", exact: true })).toBeVisible();
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
           await materials.getByRole("button", { name: "資料を閉じる", exact: true }).click();
+          }
           await page.setViewportSize({ width: 1440, height: 1000 });
         }
         assert.equal(requests.sb, 0);

@@ -246,10 +246,12 @@ async function test(channel: string, width: number) {
           : stage === "KB"
             ? "Kit-Build"
             : "統合マップ";
-      if (stage !== "SB")
+      if (stage !== "SB") {
+        await page.locator("details.board-steps:not([open]) > summary").click();
         await page
           .getByRole("button", { name: title + "の練習", exact: true })
           .click();
+      }
       await page
         .getByRole("heading", { name: title + "の練習", exact: true })
         .waitFor();
@@ -276,6 +278,7 @@ async function test(channel: string, width: number) {
         .locator(".session-practice-recheck")
         .waitFor({ state: "hidden" });
       await capture("07-" + stage + "-return");
+      await page.locator("details.board-steps:not([open]) > summary").click();
       await page
         .getByRole("button", { name: "案内へ戻る（練習未完了）" })
         .click();

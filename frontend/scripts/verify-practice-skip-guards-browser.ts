@@ -95,7 +95,10 @@ async function setPractice(records: Array<[string, unknown]>, step: "Scratch-Bui
   }, { records, keys: records.map(([step]) => key(step)), sid });
   await page.reload();
   await page.getByRole("button", { name: "練習を開く" }).click();
-  if (step !== "Scratch-Build") await page.getByRole("button", { name: step + "の練習", exact: true }).click();
+  if (step !== "Scratch-Build") {
+    await page.locator("details.board-steps:not([open]) > summary").click();
+    await page.getByRole("button", { name: step + "の練習", exact: true }).click();
+  }
   await panel.getByRole("heading", { name: step + "の練習", exact: true }).waitFor();
 }
 const editBlocked = "保存中・編集中の練習内容を確認してください。";
@@ -180,6 +183,7 @@ try {
   integration.completed.push("kit.import");
   assert.ok(isValidIntegrationPracticeProgress(integration));
   await setPractice([["PRIOR", sbDone], ["KB", kbDone], ["INTEGRATION", integration]], "統合マップ");
+  await panel.locator("[data-opens=merge]").click();
   const merge = panel.getByRole("region", { name: "概念をマージ" });
   await merge.getByLabel(/^概念A/).selectOption(integration.concepts[0].id);
   await merge.getByLabel(/^概念B/).selectOption("practice-synthetic-kit-concept");

@@ -1,3 +1,5 @@
+import { BoardMark, MapBoard, BoardTools, PanSurface } from "./MapBoard";
+import { useMapBoard } from "./map-board-state";
 import { usesKbOriginColor, usesMergedConceptColor } from "./integration-node-color";
 import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
 import { materialsWidthPercent } from "./integration-materials-size";
@@ -8,7 +10,8 @@ import {
   type IntegrationDisplaySettingsFields,
   type IntegrationNodeColorMode,
 } from "./integration-display-settings";
-import { LearnerMapActions } from "./LearnerMapControls";
+import { HistoryReason, LearnerMapActions, LearnerMapViewActions } from "./LearnerMapControls";
+import { createPortal } from "react-dom";
 import { KitLinkEditorFields, KitPartActions, LinkReconnectionStatus } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
@@ -167,6 +170,13 @@ type LinkEdge = {
 
 type NodeSize = { width: number; height: number };
 type Point = { x: number; y: number };
+type CanvasPointerFrame = { left: number; top: number; scaleX: number; scaleY: number };
+type DragPointerSample<T> = { clientX: number; clientY: number; position: T; frame: CanvasPointerFrame | null };
+
+function sameCanvasPointerFrame(a: CanvasPointerFrame | null, b: CanvasPointerFrame | null): boolean {
+  return a === b || (!!a && !!b && a.left === b.left && a.top === b.top &&
+    a.scaleX === b.scaleX && a.scaleY === b.scaleY);
+}
 type EdgeGeometry = { path: string; labelX: number; labelY: number };
 
 function mapLinksToEdges(
@@ -627,6 +637,7 @@ type CanvasTools = {
   fit: () => void;
   editConnection?: (link: MapLink) => void;
   hasUnsavedInteraction?: () => boolean;
+  hasPendingKitLinkDrafts?: () => boolean;
 };
 
 function stageDisplayName(type: string) {
@@ -4151,6 +4162,8 @@ function MapEditorShell({
     inlineKitFeedback?.draftKey === draftKey
       ? inlineKitFeedback : undefined;
   const visibleKitLinkResults = visibleKitFeedback?.links;
+  const protectIntegrationKitDrafts = map.type === "INTEGRATION" && isLearner && map.sessionProtocolKey === "SBKB_INTEGRATION_V1";
+  const hasPendingIntegrationKitLink = protectIntegrationKitDrafts && kitDrafts.length > 0;
   const hasIncompleteSbLink = map.type === "PRIOR" && isLearner &&
     (linkCreation !== null || (validReconnection !== null &&
       (!validReconnection.sourceConceptId || !validReconnection.targetConceptId)));
@@ -4580,7 +4593,8 @@ function MapEditorShell({
 
   async function handleSubmitMap() {
     if (interactionLocked || reconnectionRef.current || (experimentLayout &&
-        (isSaving || !canSubmit || drawer.kind !== "closed" || linkCreation))) return;
+        (isSaving || !canSubmit || drawer.kind !== "closed" || linkCreation ||
+          (protectIntegrationKitDrafts && (hasPendingIntegrationKitLink || canvasFitRef.current?.hasPendingKitLinkDrafts?.()))))) return;
     const context = captureObservationContext(map.sessionId ?? "");
     await onSubmit();
     // A newly approved client may already be editing this same map.
@@ -4590,6 +4604,14 @@ function MapEditorShell({
   }
 
   const canvasFitRef=useRef<CanvasTools>(null);
+  const [zoomTarget, setZoomTarget] = useState<HTMLDivElement | null>(null);
+  // The same synchronized editor retains its toolbar through submission and
+  // the deadline remount. A directly opened submitted map keeps inline zoom.
+  const [toolbarZoom] = useState(() => isLearner &&
+    map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
+    (map.status === "DRAFT" || Boolean(deadlineLayout?.restore)));
+  const showToolbarZoom = toolbarZoom && !submittedGraphUnverified;
+
   useMapCommands({
     mapId: map.id,
     skip: !readOnly && !submitting ? onRehearsalSkip : undefined,
@@ -4741,13 +4763,98 @@ function MapEditorShell({
     </p>
   );
 
+  // Reserve the history row from the first render of an editable experiment.
+  // A delayed history response must not change the pointer-to-canvas mapping.
+  const historyActions = isLearner && (undoRedoState || showToolbarZoom) ? (
+    <div className="map-editor-history-actions" aria-label="編集履歴">
+      <button
+        type="button"
+        disabled={
+          interactionLocked ||
+          isSaving ||
+          submitting ||
+          drawer.kind !== "closed" ||
+          (linkCreation !== null || validReconnection !== null) ||
+          !undoRedoState?.canUndo
+        }
+        title={undoRedoState?.undoOperation
+          ? historyOperationLabels[undoRedoState.undoOperation.operationType] ?? "直前の操作を元に戻す"
+          : undefined}
+        onClick={() => void onUndoRedo?.("UNDO")}
+      >
+        元に戻す
+      </button>
+      <button
+        type="button"
+        disabled={
+          interactionLocked ||
+          isSaving ||
+          submitting ||
+          drawer.kind !== "closed" ||
+          (linkCreation !== null || validReconnection !== null) ||
+          !undoRedoState?.canRedo
+        }
+        title={undoRedoState?.redoOperation
+          ? historyOperationLabels[undoRedoState.redoOperation.operationType] ?? "元に戻した操作をやり直す"
+          : undefined}
+        onClick={() => void onUndoRedo?.("REDO")}
+      >
+        やり直す
+      </button>
+      {showToolbarZoom ? (
+        <HistoryReason text={uiText(undoRedoFeedback ?? undoRedoState?.reason ?? "")} />
+      ) : (undoRedoFeedback || undoRedoState?.reason) && (
+        <span role="status">{uiText(undoRedoFeedback ?? undoRedoState?.reason ?? "")}</span>
+      )}
+    </div>
+  ) : null;
+
+  const saveNotice = (
+    <p
+      className={`map-editor-save-status${hasSaveError ? " is-error" : isSaving ? " is-saving" : ""}`}
+      role="status"
+      aria-live="polite"
+    >
+      {clientStale ? "利用画面が無効です"
+        : saveStatus === "unverified" ? "反映未確認"
+        : savingGraph ? "保存中…"
+        : validReconnection ? "接続編集中・未保存" : experimentLayout && drawer.kind !== "closed"
+        ? "入力編集中：保存または閉じて確認"
+        : hasSaveError
+        ? "保存エラー"
+        : isSaving
+          ? "保存中…"
+          : submissionConfirmed
+            ? "提出済み"
+            : submitting ? "提出中…"
+            : positionFeedback?.type === "unchanged" ? "移動は未反映" : "保存済み"}
+    </p>
+  );
+  const incompleteLinkWarning = hasIncompleteSbLink || hasPendingIntegrationKitLink ? (
+    <p
+      className="map-editor-submit-feedback is-error map-editor-unconnected-link-warning"
+      role="status"
+      aria-live="polite"
+    >
+      {hasPendingIntegrationKitLink
+        ? "未確定のキットリンクがあります。接続を保存するか、取り消してから提出してください。"
+        : "未接続のリンクがあります。両端を接続してから提出してください。"}
+    </p>
+  ) : null;
+
   return (
+    <MapBoard enabled={toolbarZoom} kind={map.type}>
     <main
       className={`map-editor-page${map.sessionProtocolKey==="SBKB_INTEGRATION_V1" ? " is-experiment" : ""} is-${map.type.toLowerCase()}${isLearner ? " is-learner" : ""}${integrationDeadlineLabel ? " has-integration-deadline" : ""}`}
     >
       <header className="map-editor-header">
         <div className="map-editor-title">
+          {toolbarZoom && <a className="board-home" aria-label={map.sessionId ? "セッション画面へ戻る" : "トップへ戻る"}
+            href={map.sessionId ? `/sessions/${encodeURIComponent(map.sessionId)}` : "/"}>
+            <BoardMark />
+          </a>}
           <h1>{mapTitle}</h1>
+          {toolbarZoom && saveNotice}
           {map.type === "PRIOR" && map.sessionProtocolKey === "STAGE1_5" && (
             <p>
               初期概念は移動・リンク作成ができます。名前変更・削除はできません。
@@ -4755,8 +4862,11 @@ function MapEditorShell({
           )}
           {!isLearner && <span>{map.type === "GOAL" ? "ゴールマップ" : mapTitle}</span>}
         </div>
-        <LearnerMapActions>
-          {experimentLayout && creationTools}
+        <LearnerMapActions withViewControls={showToolbarZoom}>
+          {experimentLayout && <BoardTools>{creationTools}</BoardTools>}
+          {showToolbarZoom && (
+            <LearnerMapViewActions history={historyActions} zoomTargetRef={setZoomTarget} />
+          )}
           {experimentLayout && !isLearner && (
             <button
               type="button"
@@ -4784,14 +4894,15 @@ function MapEditorShell({
               {integrationDeadlineLabel}
             </p>
           )}
-          {!reserveIntegrationDeadlineLayout && isLearner && map.sessionId && (
+          {!toolbarZoom && !reserveIntegrationDeadlineLayout && isLearner && map.sessionId && (
             experimentLayout ? (
               <div className="map-editor-delivery-status">
                 <LearnerDeliveryStatus sessionId={map.sessionId} />
               </div>
             ) : <LearnerDeliveryStatus sessionId={map.sessionId} />
           )}
-          {!reserveIntegrationDeadlineLayout && observationWarning}
+          {!toolbarZoom && !reserveIntegrationDeadlineLayout && observationWarning}
+          {!toolbarZoom && <>
           <a
             className="map-editor-back-link"
             href={
@@ -4802,77 +4913,10 @@ function MapEditorShell({
           >
             ← {map.sessionId ? "セッション画面へ戻る" : map.type === "GOAL" ? "ゴールマップ一覧へ戻る" : "トップへ戻る"}
           </a>
-          <p
-            className={`map-editor-save-status${hasSaveError ? " is-error" : isSaving ? " is-saving" : ""}`}
-            role="status"
-            aria-live="polite"
-          >
-            {clientStale ? "利用画面が無効です"
-              : saveStatus === "unverified" ? "反映未確認"
-              : savingGraph ? "保存中…"
-              : validReconnection ? "接続編集中・未保存" : experimentLayout && drawer.kind !== "closed"
-              ? "入力編集中：保存または閉じて確認"
-              : hasSaveError
-              ? "保存エラー"
-              : isSaving
-                ? "保存中…"
-                : submissionConfirmed
-                  ? "提出済み"
-                  : submitting ? "提出中…"
-                  : positionFeedback?.type === "unchanged" ? "移動は未反映" : "保存済み"}
-          </p>
-          {isLearner && undoRedoState && (
-            <div className="map-editor-history-actions" aria-label="編集履歴">
-              <button
-                type="button"
-                disabled={
-                  interactionLocked ||
-                  isSaving ||
-                  submitting ||
-                  drawer.kind !== "closed" ||
-                  (linkCreation !== null || validReconnection !== null) ||
-                  !undoRedoState.canUndo
-                }
-                title={undoRedoState.undoOperation
-                  ? historyOperationLabels[undoRedoState.undoOperation.operationType] ?? "直前の操作を元に戻す"
-                  : undefined}
-                onClick={() => void onUndoRedo?.("UNDO")}
-              >
-                元に戻す
-              </button>
-              <button
-                type="button"
-                disabled={
-                  interactionLocked ||
-                  isSaving ||
-                  submitting ||
-                  drawer.kind !== "closed" ||
-                  (linkCreation !== null || validReconnection !== null) ||
-                  !undoRedoState.canRedo
-                }
-                title={undoRedoState.redoOperation
-                  ? historyOperationLabels[undoRedoState.redoOperation.operationType] ?? "元に戻した操作をやり直す"
-                  : undefined}
-                onClick={() => void onUndoRedo?.("REDO")}
-              >
-                やり直す
-              </button>
-              {(undoRedoFeedback || undoRedoState.reason) && (
-                <span role="status">
-                  {uiText(undoRedoFeedback ?? undoRedoState.reason ?? "")}
-                </span>
-              )}
-            </div>
-          )}
-          {hasIncompleteSbLink && (
-            <p
-              className="map-editor-submit-feedback is-error map-editor-unconnected-link-warning"
-              role="status"
-              aria-live="polite"
-            >
-              未接続のリンクがあります。両端を接続してから提出してください。
-            </p>
-          )}
+          {saveNotice}
+          </>}
+          {!showToolbarZoom && historyActions}
+          {!toolbarZoom && incompleteLinkWarning}
           {map.status === "DRAFT" &&
             !(
               map.type === "INTEGRATION" &&
@@ -4888,7 +4932,7 @@ function MapEditorShell({
                 drawerSaving ||
                 !canSubmit ||
                 (experimentLayout && drawer.kind !== "closed") ||
-                (linkCreation !== null || validReconnection !== null)
+                (linkCreation !== null || validReconnection !== null || hasPendingIntegrationKitLink)
               }
               onClick={() => void handleSubmitMap()}
             >
@@ -4916,7 +4960,9 @@ function MapEditorShell({
         </LearnerMapActions>
       </header>
 
-      {reserveIntegrationDeadlineLayout && (
+      {toolbarZoom && incompleteLinkWarning}
+
+      {(toolbarZoom || reserveIntegrationDeadlineLayout) && (
         <div className="map-editor-deadline-notices">
           <div className="map-editor-deadline-delivery">
             {map.sessionId && <LearnerDeliveryStatus sessionId={map.sessionId} />}
@@ -4976,7 +5022,7 @@ function MapEditorShell({
       >
         <div className="map-editor-canvas-column">
           {((isLearner && !readOnly && !deadlineReached && !(experimentLayout && (map.type === "PRIOR" || map.type === "KB"))) || reserveIntegrationDeadlineLayout) && (
-            <p className="map-editor-operation-hint">
+            <p className={reserveIntegrationDeadlineLayout && (readOnly || deadlineReached) ? "map-editor-operation-hint board-deadline" : "map-editor-operation-hint"}>
               {reserveIntegrationDeadlineLayout && (readOnly || deadlineReached)
                 ? submissionConfirmed
                   ? "提出済みの統合マップです。内容は読み取り専用です。"
@@ -5043,7 +5089,8 @@ function MapEditorShell({
                 skipped: integrationKbSkipped,
               }
               : undefined}
-            showZoomControls={isLearner || map.type === "GOAL"}
+            showZoomControls={(isLearner || map.type === "GOAL") && !submittedGraphUnverified}
+            zoomControlsTarget={showToolbarZoom ? zoomTarget : undefined}
             allowMergeRelease={
               map.type === "INTEGRATION" &&
               ["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(
@@ -5078,7 +5125,7 @@ function MapEditorShell({
             onLinkPositionSave={onLinkPositionSave}
             practiceLinkResults={visibleKitLinkResults}
             kitMismatchLabel="誤接続"
-            onPracticeKitDraftsChange={map.type === "KB" ? setKitDrafts : undefined}
+            onPracticeKitDraftsChange={map.type === "KB" || protectIntegrationKitDrafts ? setKitDrafts : undefined}
             learnerConnectionGestures={reconnectionAllowed}
             selectedMapConceptId={activeConcept?.id}
             selectedSbLinkId={sbLinkEditor ? activeLink?.id : undefined}
@@ -5416,6 +5463,7 @@ function MapEditorShell({
         )}
       </section>
     </main>
+    </MapBoard>
   );
 }
 
@@ -5597,6 +5645,7 @@ export function ConceptCanvas({
   preserveAdaptiveLabelSizes = false,
   snapshotZoom,
   showZoomControls = false,
+  zoomControlsTarget,
   showMapContents = false,
   reserveReadOnlyConnectionArea = false,
   canEditConceptStructure,
@@ -5664,6 +5713,8 @@ export function ConceptCanvas({
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
   showZoomControls?: boolean;
+  /** Undefined keeps the standalone canvas controls; null waits for the toolbar host. */
+  zoomControlsTarget?: HTMLElement | null;
   showMapContents?: boolean;
   reserveReadOnlyConnectionArea?: boolean;
   highlightedConceptIds?: ReadonlySet<string>;
@@ -5735,11 +5786,14 @@ export function ConceptCanvas({
     !kitOnly && Boolean(integrationKbReference && "sessionId" in integrationKbReference),
   );
   const restoredView = deadlineLayout?.restore;
-  const [materialsOpen, setMaterialsOpen] = useState(restoredView?.materialsOpen ?? false);
+  const board = useMapBoard();
+  const boardCanvas = !!board && zoomControlsTarget !== undefined;
+  const [localMaterialsOpen, setMaterialsOpen] = useState(restoredView?.materialsOpen ?? false);
   const [materialsSize, setMaterialsSize] = useState(restoredView?.materialsSize ?? 2);
   const materialsId = useId();
   const referenceButton = useRef<HTMLButtonElement>(null);
   const showLegacySb = integrationKbReference && "sessionId" in integrationKbReference && integrationKbReference.showLegacySb;
+  const materialsOpen = boardCanvas ? board?.panel === "materials" : localMaterialsOpen;
   const canShowKbReference = !kitOnly && integrationKbReference &&
     (!("sessionId" in integrationKbReference) || integrationKbReference.available);
   const kbReferenceVisible = canShowKbReference && showKbReference;
@@ -5907,6 +5961,7 @@ export function ConceptCanvas({
   const usesSnapshotFit = readOnly && snapshotZoom !== undefined;
   const arrowMarkerId = `concept-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [canvasViewportSize, setCanvasViewportSize] = useState(restoredView?.viewport ?? { width: 960, height: 0 });
+  const [compactConnectorError, setCompactConnectorError] = useState(false);
 
   useImperativeHandle(deadlineLayout?.capture, () => () => {
     const section = canvasSectionRef.current;
@@ -5968,6 +6023,7 @@ export function ConceptCanvas({
     offsetX: number;
     offsetY: number;
     originalPosition: ConceptPosition;
+    boardSample?: DragPointerSample<ConceptPosition>;
   } | null>(null);
   const activeConnectionRef = useRef<{
     kind: "temporary" | "saved";
@@ -5987,11 +6043,14 @@ export function ConceptCanvas({
     originalPosition: Point;
     originalStoredPosition?: Point;
     moved: boolean;
+    boardSample?: DragPointerSample<Point>;
   } | null>(null);
   const [draggingConnector, setDraggingConnector] = useState(false);
   const suppressConnectorClickRef = useRef(false);
   const practiceLinkClickTimerRef = useRef<number | null>(null);
   const connectorDragCleanupRef = useRef<(() => void) | null>(null);
+  const narrowTouchActionRef = useRef<{ key: string; pointerId: number; x: number; y: number } | null>(null);
+  const handledNarrowTouch = useRef<string | null>(null);
   const touchPaletteDragRef = useRef<{
     pointerId: number;
     part: KitPalettePart;
@@ -6029,6 +6088,109 @@ export function ConceptCanvas({
       ?.focus({ preventScroll: true });
   }, [editingKitLinkId]);
   const temporaryConnectors = activeReconnectionDraft ? [...creationConnectors, activeReconnectionDraft] : creationConnectors;
+  // Reveal a newly placed link or a link after explicit zoom without moving its stored position.
+  // Only the narrow full-screen board needs this correction. Manual pan and drag remain independent.
+  const revealDraftRef = useRef<{ id: string; zoom: number; width: number; height: number; retry: boolean; error: string | null } | null>(null);
+  const latestKitDraftId = kitTemporaryConnectors.at(-1)?.id;
+  const latestAnyDraftId = temporaryConnectors.at(-1)?.id;
+  const latestAnyDraftError = temporaryConnectors.at(-1)?.error ?? null;
+  useLayoutEffect(() => {
+    const viewport = canvasViewportRef.current;
+    const root = viewport?.closest(".learner-board");
+    const extreme = !!root && root.clientWidth <= 270;
+    const latestDraftId = extreme ? latestAnyDraftId : latestKitDraftId;
+    const width = extreme ? root.clientWidth : 0;
+    const height = extreme ? root.clientHeight : 0;
+    const error = extreme ? latestAnyDraftError : null;
+    // Do not adjust the view while a pointer gesture is in progress.
+    if (extreme && (draggingConceptId !== null || draggingConnector || connectionPreview)) return;
+    if (!boardCanvas || readOnly || !latestDraftId || !viewport || !root ||
+        root.clientWidth > 720) {
+      revealDraftRef.current = null;
+      return;
+    }
+    const previous = revealDraftRef.current;
+    if (previous?.id === latestDraftId && previous.zoom === canvasZoom && previous.width === width && previous.height === height && previous.error === error &&
+        !(previous.retry && (extreme ? !board?.panel : !materialsOpen))) return;
+    revealDraftRef.current = { id: latestDraftId, zoom: canvasZoom, width, height, retry: false, error };
+    const connector = connectorElementsRef.current.get(latestDraftId);
+    if (!connector) return;
+    const controls = [...connector.querySelectorAll<HTMLElement>(
+      ".link-connector-handle, .link-connector-label, .temporary-connector-cancel",
+    )];
+    if (!controls.length) return;
+    const controlBounds = controls.map((control) => control.getBoundingClientRect());
+    // A partially visible target is valid when its centre is reachable. Require
+    // a small central hit area for a newly chosen position, not the outer margins.
+    const bounds = controlBounds.map((rect) => {
+      const halfWidth = Math.min(4, rect.width / 4);
+      const halfHeight = Math.min(4, rect.height / 4);
+      return new DOMRect(rect.x + rect.width / 2 - halfWidth,
+        rect.y + rect.height / 2 - halfHeight, halfWidth * 2, halfHeight * 2);
+    });
+    const view = viewport.getBoundingClientRect();
+    const left = view.left + viewport.clientLeft + 2;
+    const top = view.top + viewport.clientTop + 2;
+    const right = left + viewport.clientWidth - 4;
+    const bottom = top + viewport.clientHeight - 4;
+    const obstacles = [...root.querySelectorAll<HTMLElement>(
+      ".map-editor-title,.tutorial-map-heading,.map-editor-header-actions,.board-tools," +
+      ".learner-map-view-actions,.tutorial-task-progress,.map-editor-drawer,.board-legend," +
+      ".map-editor-supplement-grid,.integration-materials,.canvas-palette-slot," +
+      ".tutorial-kit-feedback,.map-editor-unconnected-link-warning,.board-steps," +
+      ".canvas-connection-area:has(p),.map-editor-link-creation-status,.canvas-feedback," +
+      ".map-editor-inline-feedback,.map-editor-deadline-notices,.map-editor-submit-feedback" +
+      (root.clientWidth <= 365 ? ",.map-editor-submit-button" : ""),
+    )].filter((element) => {
+      if (viewport.contains(element)) return false;
+      const style = getComputedStyle(element);
+      return style.display !== "none" && style.visibility !== "hidden" &&
+        style.pointerEvents !== "none" && element.getClientRects().length > 0;
+    }).map((element) => element.getBoundingClientRect());
+    const fits = (dx: number, dy: number) => bounds.every((rect) =>
+      rect.left - dx >= left && rect.right - dx <= right &&
+      rect.top - dy >= top && rect.bottom - dy <= bottom &&
+      obstacles.every((obstacle) => rect.right - dx <= obstacle.left ||
+        rect.left - dx >= obstacle.right || rect.bottom - dy <= obstacle.top ||
+        rect.top - dy >= obstacle.bottom),
+    );
+    const actuallyReachable = controls.every((control, index) => {
+      const rect = controlBounds[index];
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return hit !== null && control.contains(hit);
+    });
+    if (actuallyReachable) return;
+    const minX = -viewport.scrollLeft;
+    const maxX = viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft;
+    const minY = -viewport.scrollTop;
+    const maxY = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    const axis = (min: number, max: number) => {
+      const values = new Set([min, max, 0]);
+      // Search only translations that can bring the connector into the viewport.
+      for (let value = Math.ceil(min / 8) * 8; value <= max; value += 8) values.add(value);
+      return [...values].filter((value) => value >= min && value <= max);
+    };
+    const xs = axis(Math.max(minX, Math.max(...bounds.map((r) => r.right - right))),
+      Math.min(maxX, Math.min(...bounds.map((r) => r.left - left))));
+    const ys = axis(Math.max(minY, Math.max(...bounds.map((r) => r.bottom - bottom))),
+      Math.min(maxY, Math.min(...bounds.map((r) => r.top - top))));
+    let best: { dx: number; dy: number; distance: number } | null = null;
+    for (const dx of xs) for (const dy of ys) {
+      const distance = dx * dx + dy * dy;
+      if ((!best || distance < best.distance) && fits(dx, dy) && (dx || dy)) {
+        best = { dx, dy, distance };
+      }
+    }
+    if (best) {
+      viewport.scrollBy({ left: best.dx, top: best.dy, behavior: "instant" });
+      return;
+    }
+    // At fit scale the open material panel can cover the entire available scroll range.
+    if ((materialsOpen && board?.panel === "materials") || (extreme && board?.panel === "tasks")) {
+      revealDraftRef.current.retry = true;
+      board.toggle(board.panel);
+    }
+  }, [boardCanvas, readOnly, latestKitDraftId, latestAnyDraftId, latestAnyDraftError, canvasZoom, materialsOpen, board, canvasViewportSize.width, canvasViewportSize.height, draggingConceptId, draggingConnector, connectionPreview]);
   const automaticLinkCenters = useLinkLabelPlacement({
     mapId, enabled: autoPlaceLinkLabels,
     paused: readOnly || positionSaving || draggingConceptId !== null || draggingConnector ||
@@ -6057,6 +6219,8 @@ export function ConceptCanvas({
           setCanvasViewportSize((previous) =>
             previous.width === width && previous.height === height ? previous : { width, height },
           );
+          const root = entry.target.closest(".learner-board");
+          setCompactConnectorError(!!root && root.clientWidth <= 270);
         }
       }
 
@@ -6151,14 +6315,15 @@ export function ConceptCanvas({
     const observer = new ResizeObserver(() => {
       if (!desktop.matches || section.dataset.editorLocked === "true") return;
       const frame = section.getBoundingClientRect();
-      const guidanceHeight = controls ? controls.getBoundingClientRect().top - frame.top : 0;
+      const guidanceHeight = (zoomControlsTarget !== undefined ? viewport : controls)?.getBoundingClientRect().top ?? frame.top;
+      const guidanceOffset = guidanceHeight - frame.top;
       section.style.setProperty("--integration-unlocked-height", frame.height + "px");
-      section.style.setProperty("--integration-unlocked-guidance-height", guidanceHeight + "px");
+      section.style.setProperty("--integration-unlocked-guidance-height", guidanceOffset + "px");
     });
     observer.observe(section, { box: "border-box" });
     if (viewport) observer.observe(viewport, { box: "border-box" });
     return () => observer.disconnect();
-  }, [alignIntegration]);
+  }, [alignIntegration, zoomControlsTarget]);
 
   const canvasWidth = Math.max(
     960,
@@ -6197,7 +6362,7 @@ export function ConceptCanvas({
 
   // Convert the scrollport from screen pixels without changing the fit bounds.
   // Integration keeps the same surface policy during temporary editing locks.
-  const fillViewport = alignIntegration || (mapType === "KB" && !readOnly);
+  const fillViewport = boardCanvas || alignIntegration || (mapType === "KB" && !readOnly);
   const surfaceWidth = fillViewport
     ? Math.max(canvasWidth, Math.ceil(canvasViewportSize.width / canvasZoom))
     : canvasWidth;
@@ -6339,6 +6504,18 @@ export function ConceptCanvas({
             (canvasRef.current!.offsetHeight / bounds.height),
         ),
       ),
+    };
+  }
+
+  function canvasPointerFrame(): CanvasPointerFrame | null {
+    const canvas = canvasRef.current;
+    const bounds = canvas?.getBoundingClientRect();
+    if (!canvas || !bounds?.width || !bounds.height) return null;
+    return {
+      left: bounds.left,
+      top: bounds.top,
+      scaleX: canvas.offsetWidth / bounds.width,
+      scaleY: canvas.offsetHeight / bounds.height,
     };
   }
 
@@ -6733,6 +6910,67 @@ export function ConceptCanvas({
         error: message,
       }));
     }
+  }
+
+  function cancelTemporaryConnector(connector: TemporaryConnector) {
+    if (readOnly || connector.saving) return;
+    if (connector.kind === "reconnect") {
+      onReconnectionCancel?.();
+    } else if (connector.kind === "map") {
+      setMapTemporaryConnectorState((current) => current?.id === connector.id ? null : current);
+      onMapLinkCreationCancel?.(connector.id);
+    } else {
+      setKitTemporaryConnectors((current) => current.filter((candidate) => candidate.id !== connector.id));
+      onKitLinkCreationCancel?.(connector.id);
+    }
+  }
+
+  // Some narrow-screen touch sequences deliver pointerup without a compatibility
+  // click. Use the same existing action on a genuine tap, never on a swipe.
+  function narrowTouchAction(key: string, connector?: TemporaryConnector) {
+    const activate = () => {
+      if (connector) cancelTemporaryConnector(connector);
+      else if (key === "zoom:out") adjustCanvasZoom(-0.1);
+      else if (key === "zoom:in") adjustCanvasZoom(0.1);
+      else if (key === "zoom:fit") fitCanvas();
+    };
+    return {
+      onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
+        handledNarrowTouch.current = null;
+        narrowTouchActionRef.current = null;
+        const root = event.currentTarget.closest(".learner-board");
+        if (!boardCanvas || !root || root.clientWidth > 270 || event.pointerType !== "touch" ||
+            !event.isPrimary || event.button !== 0 || event.currentTarget.disabled) return;
+        narrowTouchActionRef.current = { key, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        handledNarrowTouch.current = key;
+        if (connector) event.preventDefault();
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLButtonElement>) => {
+        const down = narrowTouchActionRef.current;
+        if (down?.pointerId === event.pointerId &&
+            Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8) narrowTouchActionRef.current = null;
+      },
+      onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => {
+        const down = narrowTouchActionRef.current;
+        if (!down || down.pointerId !== event.pointerId || down.key !== key) return;
+        narrowTouchActionRef.current = null;
+        const hit = event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+        if (event.currentTarget.disabled || !hit || !event.currentTarget.contains(hit) ||
+            Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8) return;
+        event.preventDefault();
+        activate();
+      },
+      onPointerCancel: (event: ReactPointerEvent<HTMLButtonElement>) => {
+        if (narrowTouchActionRef.current?.pointerId === event.pointerId) narrowTouchActionRef.current = null;
+      },
+      onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+        if (event.detail > 0 && handledNarrowTouch.current === key) {
+          handledNarrowTouch.current = null;
+          return;
+        }
+        activate();
+      },
+    };
   }
 
   function beginTouchPaletteDrag(
@@ -7187,6 +7425,35 @@ export function ConceptCanvas({
     };
   }
 
+  function positionForDragEvent(
+    event: ReactPointerEvent<HTMLElement>,
+    drag: NonNullable<typeof activeDragRef.current>,
+  ): ConceptPosition {
+    const sample = drag.boardSample;
+    if (sample) {
+      // A resize or a floating panel may change the frame without moving the pointer.
+      if (event.clientX === sample.clientX && event.clientY === sample.clientY)
+        return sample.position;
+      const frame = canvasPointerFrame();
+      if (frame && !sameCanvasPointerFrame(frame, sample.frame)) {
+        drag.offsetX = sample.clientX - frame.left - sample.position.positionX / frame.scaleX;
+        drag.offsetY = sample.clientY - frame.top - sample.position.positionY / frame.scaleY;
+      }
+    }
+    // In board mode, only actual pointer movement can trigger edge scrolling.
+    scrollCanvasAtPointer(event.clientX);
+    const position = positionForPointer(event, drag);
+    if (sample) {
+      drag.boardSample = {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        position,
+        frame: canvasPointerFrame(),
+      };
+    }
+    return position;
+  }
+
   function handlePointerDown(
     event: ReactPointerEvent<HTMLElement>,
     concept: Concept,
@@ -7218,6 +7485,12 @@ export function ConceptCanvas({
       offsetX: event.clientX - nodeBounds.left,
       offsetY: event.clientY - nodeBounds.top,
       originalPosition,
+      boardSample: boardCanvas ? {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        position: originalPosition,
+        frame: canvasPointerFrame(),
+      } : undefined,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDraggingConceptId(concept.id);
@@ -7246,8 +7519,9 @@ export function ConceptCanvas({
       return;
     }
 
-    scrollCanvasAtPointer(event.clientX);
-    setConceptPosition(conceptId, positionForPointer(event, drag));
+    if (drag.boardSample?.clientX === event.clientX && drag.boardSample.clientY === event.clientY)
+      return;
+    setConceptPosition(conceptId, positionForDragEvent(event, drag));
   }
 
   function handlePointerUp(
@@ -7272,8 +7546,7 @@ export function ConceptCanvas({
       return;
     }
 
-    scrollCanvasAtPointer(event.clientX);
-    const position = positionForPointer(event, drag);
+    const position = positionForDragEvent(event, drag);
     activeDragRef.current = null;
     setDraggingConceptId(null);
     setConceptPosition(conceptId, position);
@@ -7361,11 +7634,14 @@ export function ConceptCanvas({
   function fitCanvas() {
     const viewport = canvasViewportRef.current;
     if (!viewport || !viewport.clientWidth || !viewport.clientHeight) return;
+    const style = getComputedStyle(viewport);
+    const reservedX = boardCanvas ? parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) : 0;
+    const reservedY = boardCanvas ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0;
     setCanvasZoom(
       Math.min(
         1,
-        viewport.clientWidth / canvasWidth,
-        viewport.clientHeight / canvasHeight,
+        Math.max(1, viewport.clientWidth - reservedX) / canvasWidth,
+        Math.max(1, viewport.clientHeight - reservedY) / canvasHeight,
       ),
     );
     viewport.scrollTo({ left: 0, top: 0 });
@@ -7376,6 +7652,7 @@ export function ConceptCanvas({
     () => ({
       editConnection: (link: MapLink) => editConnection(link),
       fit: fitCanvas,
+      hasPendingKitLinkDrafts: () => kitTemporaryConnectors.length > 0,
       hasUnsavedInteraction: () => Boolean(
         kitTemporaryConnectors.length || activeDragRef.current || activeConnectorDragRef.current ||
         touchPaletteDragRef.current || editingConceptId
@@ -7388,6 +7665,39 @@ export function ConceptCanvas({
       Math.min(1.5, Math.max(0.5, Math.round((current + delta) * 10) / 10)),
     );
   }
+
+  const zoomControls = (
+    <div className="concept-canvas-view-controls" role="group" aria-label="マップの表示倍率">
+      <button
+        type="button"
+        className="session-secondary-button"
+        aria-label="マップを縮小"
+        disabled={canvasZoom <= 0.5}
+        {...narrowTouchAction("zoom:out")}
+      >
+        −
+      </button>
+      <span aria-live="polite" aria-label="現在の倍率">
+        {Math.round(canvasZoom * 100)}%
+      </span>
+      <button
+        type="button"
+        className="session-secondary-button"
+        aria-label="マップを拡大"
+        disabled={canvasZoom >= 1.5}
+        {...narrowTouchAction("zoom:in")}
+      >
+        ＋
+      </button>
+      <button
+        type="button"
+        className="session-secondary-button"
+        {...narrowTouchAction("zoom:fit")}
+      >
+        全体表示
+      </button>
+    </div>
+  );
 
   function updateConnectorPosition(
     kind: "temporary" | "saved",
@@ -7449,6 +7759,12 @@ export function ConceptCanvas({
       originalPosition: position,
       originalStoredPosition: kind === "saved" ? linkConnectorPositions.get(id) : undefined,
       moved: false,
+      boardSample: boardCanvas ? {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        position,
+        frame: canvasPointerFrame(),
+      } : undefined,
     };
     setDraggingConnector(true);
     const cleanup = () => {
@@ -7472,6 +7788,8 @@ export function ConceptCanvas({
   function moveConnectorWithPointer(event: PointerEvent) {
     const drag = activeConnectorDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    const sample = drag.boardSample;
+    if (sample?.clientX === event.clientX && sample.clientY === event.clientY) return;
     if (
       !drag.moved &&
       Math.hypot(
@@ -7484,10 +7802,22 @@ export function ConceptCanvas({
     drag.moved = true;
     const point = clientToCanvasPoint(event.clientX, event.clientY);
     if (!point) return;
-    updateConnectorPosition(drag.kind, drag.id, {
+    const frame = sample ? canvasPointerFrame() : null;
+    if (sample && frame && !sameCanvasPointerFrame(frame, sample.frame)) {
+      const previousPointer = clientToCanvasPoint(sample.clientX, sample.clientY);
+      if (previousPointer) {
+        drag.offsetX = previousPointer.x - sample.position.x;
+        drag.offsetY = previousPointer.y - sample.position.y;
+      }
+    }
+    const position = {
       x: Math.max(0, point.x - drag.offsetX),
       y: Math.max(0, point.y - drag.offsetY),
-    });
+    };
+    if (sample) {
+      drag.boardSample = { clientX: event.clientX, clientY: event.clientY, position, frame };
+    }
+    updateConnectorPosition(drag.kind, drag.id, position);
   }
 
   function finishConnectorDrag(event: PointerEvent) {
@@ -7498,12 +7828,12 @@ export function ConceptCanvas({
     activeConnectorDragRef.current = null;
     setDraggingConnector(false);
     if (drag.moved && drag.kind === "saved" && onLinkPositionSave) {
-      const point=clientToCanvasPoint(event.clientX,event.clientY);
-      if(point){
-        const next = {
+      const point = drag.boardSample ? null : clientToCanvasPoint(event.clientX,event.clientY);
+      const next = drag.boardSample?.position ?? (point ? {
           x: Math.max(0, point.x - drag.offsetX),
           y: Math.max(0, point.y - drag.offsetY),
-        };
+        } : null);
+      if (next) {
         const revision = getObservationRevision();
         void onLinkPositionSave(drag.id, next).catch(() => false).then((saved) => {
           if (!saved && getObservationRevision() === revision)
@@ -7616,7 +7946,7 @@ export function ConceptCanvas({
 
   const canvasSection = (
     <section
-      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}`}
+      className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}${zoomControlsTarget !== undefined ? " has-toolbar-zoom" : ""}`}
       ref={canvasSectionRef}
       data-editor-locked={alignIntegration ? readOnly : undefined}
       data-integration-kit-display-mode={integrationDisplaySettings?.integrationKitDisplayMode}
@@ -7630,7 +7960,7 @@ export function ConceptCanvas({
       <div className={integrationKbReference ? "integration-materials" : "canvas-palette-slot"}
         role={integrationKbReference ? "region" : undefined}
         aria-label={integrationKbReference ? "統合に使う資料" : undefined}>
-        {integrationKbReference && (
+        {integrationKbReference && !boardCanvas && (
           <div className="integration-materials-heading">
             <button type="button" className="session-secondary-button integration-materials-toggle"
               aria-controls={materialsId} aria-expanded={materialsOpen}
@@ -7839,40 +8169,20 @@ export function ConceptCanvas({
                 </p>
               ))
             )}
+            {compactConnectorError && temporaryConnectors.map((connector) =>
+              connector.error && (connector.kind !== "reconnect" || (mapType !== "KB" && practiceReconnectionDraft?.id === connector.id))
+                ? <p key={"error:" + connector.id} className="temporary-connector-error-notice" role="alert">{connector.error}</p>
+                : null,
+            )}
           </div>
         </div>
       )}
-      {showZoomControls && (
-        <div className="concept-canvas-view-controls" role="group" aria-label="マップの表示倍率">
-          <button
-            type="button"
-            className="session-secondary-button"
-            aria-label="マップを縮小"
-            disabled={canvasZoom <= 0.5}
-            onClick={() => adjustCanvasZoom(-0.1)}
-          >
-            −
-          </button>
-          <span aria-live="polite" aria-label="現在の倍率">
-            {Math.round(canvasZoom * 100)}%
-          </span>
-          <button
-            type="button"
-            className="session-secondary-button"
-            aria-label="マップを拡大"
-            disabled={canvasZoom >= 1.5}
-            onClick={() => adjustCanvasZoom(0.1)}
-          >
-            ＋
-          </button>
-          <button
-            type="button"
-            className="session-secondary-button"
-            onClick={fitCanvas}
-          >
-            全体表示
-          </button>
-        </div>
+      {showZoomControls && (zoomControlsTarget === undefined
+        ? zoomControls
+        : zoomControlsTarget && createPortal(zoomControls, zoomControlsTarget))}
+      {boardCanvas && <PanSurface viewport={canvasViewportRef} />}
+      {boardCanvas && mapType === "INTEGRATION" && integrationNodeColorMode === "by_origin" && (
+        <div className="board-legend" aria-label="概念の配色"><span>通常</span><span>KB由来</span><span>マージ済み</span></div>
       )}
       <div
         className="concept-canvas-viewport"
@@ -7891,7 +8201,8 @@ export function ConceptCanvas({
             left: usesSnapshotFit ? "var(--reference-fit-x, 0px)" : undefined,
             top: usesSnapshotFit ? "var(--reference-fit-y, 0px)" : undefined,
             zoom: usesSnapshotFit ? "var(--reference-fit-zoom, 1)" : canvasZoom,
-          }}
+            "--board-link-inverse-zoom": boardCanvas ? Math.max(1, 1 / canvasZoom) : 1,
+          } as React.CSSProperties}
           ref={canvasRef}
           onDragOver={handleCanvasDragOver}
           onDrop={handleCanvasDrop}
@@ -8240,6 +8551,7 @@ export function ConceptCanvas({
               className={`link-connector ${connector.kind === "reconnect" ? "is-reconnecting" : "is-temporary"}${connector.saving ? " is-saving" : ""}`}
               key={connector.id}
               data-connector-id={connector.id}
+              data-kit-draft={connector.kind === "kit" ? "true" : undefined}
               ref={(element) => {
                 if (element)
                   connectorElementsRef.current.set(connector.id, element);
@@ -8306,27 +8618,11 @@ export function ConceptCanvas({
                 className="temporary-connector-cancel"
                 aria-label={connector.kind === "reconnect" ? `${connector.label}の接続編集を取消` : `${connector.label}をキャンセル`}
                 disabled={readOnly || connector.saving}
-                onClick={() => {
-                  if (connector.kind === "reconnect") {
-                    onReconnectionCancel?.();
-                  } else if (connector.kind === "map") {
-                    setMapTemporaryConnectorState((current) =>
-                      current?.id === connector.id ? null : current,
-                    );
-                    onMapLinkCreationCancel?.(connector.id);
-                  } else {
-                    setKitTemporaryConnectors((current) =>
-                      current.filter(
-                        (candidate) => candidate.id !== connector.id,
-                      ),
-                    );
-                    onKitLinkCreationCancel?.(connector.id);
-                  }
-                }}
+                {...narrowTouchAction("cancel:" + connector.id, connector)}
               >
                 ×
               </button>
-              {connector.error && (connector.kind !== "reconnect" || (mapType !== "KB" && practiceReconnectionDraft?.id === connector.id)) && (
+              {!compactConnectorError && connector.error && (connector.kind !== "reconnect" || (mapType !== "KB" && practiceReconnectionDraft?.id === connector.id)) && (
                 <span className="temporary-connector-error" role="alert">
                   {connector.error}
                 </span>
