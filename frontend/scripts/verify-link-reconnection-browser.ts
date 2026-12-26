@@ -1,3 +1,4 @@
+import { checkLinkEndpoints } from "./check-link-endpoints";
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright";
 import { createServer } from "vite";
@@ -1043,6 +1044,7 @@ try {
     await reverseKit.click();
     await page.getByText("リンクの向きを反転しました。", { exact: true }).waitFor();
     assert.deepEqual(map.links[0], { ...beforeReverseKit, sourceConceptId: id(6), targetConceptId: id(5) });
+    await checkLinkEndpoints(page.locator(root));
     assert.equal(await kitPart.isDisabled(), true);
     await reverseKit.click();
     await page.getByText("リンクの向きを反転しました。", { exact: true }).waitFor();

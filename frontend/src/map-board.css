@@ -518,6 +518,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 /* Keep the two endpoints and cancel target usable while a board link is being edited.
    The stored graph coordinates and canvas zoom are unaffected. */
 #root .learner-board .concept-canvas .is-temporary[data-kit-draft="true"] button.link-connector-handle {
+  scale: 1;
   --board-handle-size: calc(18px * var(--board-link-inverse-zoom, 1));
   width: var(--board-handle-size);
   min-width: var(--board-handle-size);
@@ -704,6 +705,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
     padding: 4px;
   }
   #root .learner-board .concept-canvas :is(.is-temporary[data-kit-draft="true"],.is-temporary,.is-reconnecting) button.link-connector-handle {
+    scale: 1;
     --board-handle-size: calc(18px * var(--board-link-inverse-zoom, 1));
     width: var(--board-handle-size);
     min-width: var(--board-handle-size);

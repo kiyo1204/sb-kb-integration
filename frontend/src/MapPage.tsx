@@ -7949,6 +7949,25 @@ export function ConceptCanvas({
     };
   }
 
+  // Follow the same outgoing segment as the SVG. Rotate only the icon:
+  // the port and its pointer target stay on the same side of the label.
+  function targetIconStyle(
+    kind: "saved" | "temporary",
+    id: string,
+    start: Point,
+    target: Point | null,
+  ) {
+    if (connectionPreview?.kind === kind && connectionPreview.id === id &&
+        connectionPreview.endpoint === "target") {
+      start = connectionPreview.start;
+      target = connectionPreview.current;
+    }
+    if (!target) return undefined;
+    return {
+      "--endpoint-angle": `${Math.atan2(target.y - start.y, target.x - start.x)}rad`,
+    } as React.CSSProperties;
+  }
+
   function temporaryEndpoint(
     conceptId: string | null,
     connectorPosition: Point,
@@ -8606,6 +8625,7 @@ export function ConceptCanvas({
                   type="button"
                   className={`link-connector-handle is-target${connectionPreview?.kind === "saved" && connectionPreview.id === edge.id && connectionPreview.endpoint === "target" ? " is-connecting" : ""}`}
                   data-endpoint-label="矢印の先"
+                  style={targetIconStyle("saved", edge.id, center, connectorEndpointPoints(edge, center)?.target ?? null)}
                   data-kb-hint={hint === "target" ? "match" : undefined}
                   aria-label={`${edge.label}の矢印の先を再接続`}
                   disabled={readOnly || reconnectingLinkId === edge.id}
@@ -8647,7 +8667,7 @@ export function ConceptCanvas({
                     y: connector.position.y,
                   })
                 }
-              ><span aria-hidden="true">始</span></button>
+              />
               <button
                 type="button"
                 className="link-connector-label"
@@ -8677,6 +8697,11 @@ export function ConceptCanvas({
                 type="button"
                 className={`link-connector-handle is-target${connector.targetConceptId ? " is-connected" : ""}${connectionPreview?.kind === "temporary" && connectionPreview.id === connector.id && connectionPreview.endpoint === "target" ? " is-connecting" : ""}`}
                 data-endpoint-label="矢印の先"
+                style={targetIconStyle(
+                  "temporary", connector.id,
+                  { x: connector.position.x + 10, y: connector.position.y },
+                  temporaryEndpoint(connector.targetConceptId, connector.position),
+                )}
                 aria-label={`${connector.label}の終点（矢印の先）を接続${connector.targetConceptId ? "済み" : "、未接続"}`}
                 disabled={readOnly || connector.saving}
                 onPointerDown={(event) =>
@@ -8685,7 +8710,7 @@ export function ConceptCanvas({
                     y: connector.position.y,
                   })
                 }
-              ><span aria-hidden="true">終</span></button>
+              />
               <button
                 type="button"
                 className="temporary-connector-cancel"

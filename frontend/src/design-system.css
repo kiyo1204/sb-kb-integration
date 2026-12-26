@@ -1324,22 +1324,50 @@ textarea:focus {
   min-width: 18px;
   min-height: 18px;
   aspect-ratio: 1;
-  background: #64846d;
-  box-shadow: 0 0 0 1px #64846d;
-}
-
-.link-connector-handle > span {
-  display: block;
-  color: white;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  pointer-events: none;
+  --endpoint-fill: #64846d;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .link-connector-handle.is-connected {
-  background: var(--success);
-  box-shadow: 0 0 0 1px var(--success);
+  --endpoint-fill: var(--success);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Keep the inner edge near the label padding. Narrow drafts already
+   compensate for canvas zoom in map-board.css. */
+.learner-board .link-connector-handle {
+  scale: clamp(1, calc(var(--board-link-inverse-zoom, 1) * .58), 1.8);
+  transform-origin: 80% center;
+}
+
+.learner-board .link-connector-handle.is-target {
+  transform-origin: 20% center;
+}
+
+/* Paint independently of the pointer target and the connector layout. */
+.link-connector-handle::before {
+  content: "";
+  position: absolute;
+  inset: 8%;
+  pointer-events: none;
+  background: var(--endpoint-fill);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px white;
+}
+
+.link-connector-handle.is-target::before {
+  inset: 0;
+  border-radius: 0;
+  box-shadow: none;
+  rotate: var(--endpoint-angle, 0rad);
+  clip-path: polygon(0 34%, 44% 34%, 44% 4%, 100% 50%, 44% 96%, 44% 66%, 0 66%);
+}
+
+.link-connector-handle:disabled {
+  cursor: default;
 }
 
 .link-connector-handle.is-connecting {
@@ -2125,14 +2153,12 @@ span.kit-practice-feedback.is-mismatch::before {
 
 .is-map-editor-canvas .link-connector:not(.is-temporary):not(.is-reconnecting) .link-connector-handle,
 .is-map-editor-canvas .link-connector-handle.is-connected {
-  background: var(--map-connected);
-  box-shadow: 0 0 0 1px var(--map-connected);
+  --endpoint-fill: var(--map-connected);
 }
 
 .is-map-editor-canvas .link-connector.is-temporary .link-connector-handle:not(.is-connected),
 .is-map-editor-canvas .link-connector.is-reconnecting .link-connector-handle:not(.is-connected) {
-  background: var(--map-draft);
-  box-shadow: 0 0 0 1px var(--map-draft);
+  --endpoint-fill: var(--map-draft);
 }
 
 .is-map-editor-canvas .link-connector-handle.is-connecting,
