@@ -44,6 +44,8 @@ type Target = {
   catalogVersionId: string;
   kitId: string;
   goalMapId: string;
+  state?: "PREPARING" | "ENDED";
+  counts?: Record<string, number>;
 };
 type Preview = {
   target: Target;
@@ -193,7 +195,7 @@ export function createRunDeletionStore(query: Query, generation: string) {
     confirm(selection: Selection, auth: Authorization, decision: Decision) {
       const proof = decisionFor(selection.id, decision);
       if (selection.generation !== epoch) throw new Error("run_delete_stale");
-      return call<Attempt>(
+      return call<Attempt & { purgedSessions?: string[] }>(
         "SELECT run_deletion.confirm($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
         selection.id,
         selection.receiptId,

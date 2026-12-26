@@ -7,6 +7,25 @@
 .run-create-grid .material-main {
   min-height: 0;
 }
+.run-creation-options {
+  display: contents;
+}
+@media (min-width: 1000px) {
+  .run-creation-options:has(#run-lesson-video) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+  .run-create-grid form:has(#run-lesson-video) > .run-submit {
+    margin-top: 12px;
+  }
+}
+@media (min-width: 761px) {
+  .run-create-grid .run-creation-options > label:not(.material-seed) {
+    margin-block-start: 16px;
+    min-width: 0;
+  }
+}
 .run-integration-display-settings {
   margin-top: 24px;
 }

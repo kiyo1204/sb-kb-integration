@@ -639,12 +639,10 @@ export default function R05Page({ versionId }: { versionId: string }) {
             {active && run?.phase === "LESSON" && (
               <section className="session-card r05-lesson-section">
                 <h2>授業・動画</h2>
-                <video
-                  controls
-                  src={view.material.body.videoRef}
-                  style={{ maxWidth: "100%" }}
-                />
-                <p>動画の参照先を固定しても、参照先の内容が変わる可能性があります。</p>
+                {view.material.body.videoRef ? <>
+                  <video controls src={view.material.body.videoRef} style={{ maxWidth: "100%" }} />
+                  <p>動画の参照先を固定しても、参照先の内容が変わる可能性があります。</p>
+                </> : <p>動画参照が未設定です。システム内で視聴する実施には動画を設定してください。</p>}
                 <label>
                   <input
                     type="checkbox"

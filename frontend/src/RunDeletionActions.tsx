@@ -36,9 +36,14 @@ type Run = {
   catalogVersionId: string;
   state: string;
   registeredSessions: number;
+  endedAt?: string | null;
+  visibilityRevision?: number;
 };
 type PreviewTarget = Pick<Run, "id" | "name" | "runKind" | "createdAt" |
-  "materialTitle" | "materialVersion" | "catalogVersionId">;
+  "materialTitle" | "materialVersion" | "catalogVersionId"> & {
+  state?: "PREPARING" | "ENDED";
+  counts?: Record<string, number>;
+};
 type Reason = Extract<RunDeletionIntent, { scope: "DELETE" }>["reason"];
 type Capability = Awaited<ReturnType<typeof authorizeRunDeletion>>;
 type View = "delete" | "recovery";
@@ -70,16 +75,20 @@ function recoveryHref(returnHref: string, target?: string) {
     + returnHref.slice(listPath.length);
 }
 
-function matchesPreview(proof: PreviewTarget, run: Run) {
-  return proof.id === run.id && proof.name === run.name && proof.runKind === run.runKind &&
+function matchesPreview(proof: PreviewTarget, run: Run, usedRuns: boolean) {
+  const matchesTarget = proof.id === run.id && proof.name === run.name && proof.runKind === run.runKind &&
     Date.parse(proof.createdAt) === Date.parse(run.createdAt) &&
     proof.catalogVersionId === run.catalogVersionId && proof.materialTitle === run.materialTitle &&
-    proof.materialVersion === run.materialVersion && run.state === "PREPARING" &&
-    run.registeredSessions === 0;
+    proof.materialVersion === run.materialVersion;
+  if (!matchesTarget) return false;
+  if (!usedRuns) return run.state === "PREPARING" && run.registeredSessions === 0;
+  return proof.state === run.state && (run.state === "PREPARING" || run.state === "ENDED") &&
+    !!proof.counts && Number.isSafeInteger(proof.counts.sessions) &&
+    Object.values(proof.counts).every((count) => Number.isSafeInteger(count) && count >= 0);
 }
 
 function useDeletionAvailability(enabled: boolean) {
-  const [availability, setAvailability] = useState<{ deletion: boolean } | null>(null);
+  const [availability, setAvailability] = useState<{ deletion: boolean; usedRuns?: boolean } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -130,11 +139,12 @@ function date(value: string) {
 }
 
 export default function RunDeletionActions({
-  runId, run, eligible, returnHref, onConfirmed, recoveryOnly = false,
+  runId, run, eligible, returnHref, onConfirmed, hasRegistrationHistory = false, recoveryOnly = false,
 }: {
   runId: string;
   run?: Run;
   eligible: boolean;
+  hasRegistrationHistory?: boolean;
   returnHref: string;
   onConfirmed?: () => void;
   recoveryOnly?: boolean;
@@ -162,7 +172,9 @@ export default function RunDeletionActions({
   }, [target]);
 
   if (!availability) return null;
-  const canStart = !recoveryOnly && availability.deletion && eligible && run?.id === target &&
+  const usedEligible = availability.usedRuns === true && run?.visibilityRevision === 0 &&
+    (run.state === "PREPARING" || run.state === "ENDED");
+  const canStart = !recoveryOnly && availability.deletion && (eligible || usedEligible) && run?.id === target &&
     hold === null && !serverPending;
   return (
     <section className="material-panel run-deletion" aria-labelledby="run-deletion-heading">
@@ -182,8 +194,27 @@ export default function RunDeletionActions({
         <div className="run-deletion-actions"><button type="submit">対象を指定</button></div>
       </form>}
       {(hold || serverPending) && <p role="status">{unknownResult}</p>}
-      {eligible && hold === undefined && <p>ブラウザーで受付を保持できないため、完全削除を開始できません。</p>}
-      {run && !eligible && <p>完全削除は、登録・開始・終了・非表示・復元の履歴がない準備中の実施に限ります。</p>}
+      {(eligible || usedEligible) && hold === undefined && <p>ブラウザーで受付を保持できないため、完全削除を開始できません。</p>}
+      {run && (
+        <details>
+          <summary>削除対象と影響を確認</summary>
+          <dl>
+            <dt>対象の実施</dt><dd>{run.name}（{run.id}）</dd>
+            <dt>状態</dt><dd>{run.endedAt || run.state === "ENDED"
+              ? "終了済み" : run.state === "RUNNING" ? "開始済み" : run.state === "PREPARING" ? "準備中" : "確認が必要"}</dd>
+            <dt>参加者登録</dt><dd>登録中 {run.registeredSessions} 件。{hasRegistrationHistory || run.registeredSessions > 0
+              ? "登録・取消履歴あり" : "登録・取消履歴なし"}</dd>
+            <dt>研究記録</dt><dd>{usedEligible
+              ? "対象実施に固有の参加者データや研究記録を完全に削除します。本人確認後に対象件数を確認できます。"
+              : availability.usedRuns && run.state === "RUNNING"
+              ? "実施を終了して参加者の更新を停止した後、完全削除を確認できます。"
+              : eligible
+              ? "この操作の対象は、使用履歴のない実施です。サーバーで条件を再確認します。"
+              : "登録・開始・終了・非表示・復元の履歴がある実施や、条件を確認できない実施は完全削除できません。"}</dd>
+            <dt>教材・他の実施</dt><dd>固定した教材版、キット、ゴールマップ、他の実施は削除対象外です。</dd>
+          </dl>
+        </details>
+      )}
       {!availability.deletion && <p>完全削除は現在停止しています。</p>}
       <div className="run-deletion-actions">
         {canStart && <button ref={deleteEntry} type="button" onClick={() => setDialog("delete")}>完全削除の確認</button>}
@@ -192,7 +223,7 @@ export default function RunDeletionActions({
       {dialog && (
         <DeletionDialog
           initialView={dialog} target={target} run={run} returnHref={returnHref}
-          canStart={canStart} hold={hold} onHoldChanged={reread} onPending={setServerPending}
+          canStart={canStart} usedRuns={availability.usedRuns === true} hold={hold} onHoldChanged={reread} onPending={setServerPending}
           onConfirmed={onConfirmed} onClose={() => {
             if (dialog === "delete" && deleteEntry.current) deleteEntry.current.focus();
             else recoveryEntry.current?.focus();
@@ -206,7 +237,7 @@ export default function RunDeletionActions({
 }
 
 function DeletionDialog({
-  initialView, target, run, returnHref, canStart, hold, onHoldChanged,
+  initialView, target, run, returnHref, canStart, usedRuns, hold, onHoldChanged,
   onPending, onConfirmed, onClose,
 }: {
   initialView: View;
@@ -214,6 +245,7 @@ function DeletionDialog({
   run?: Run;
   returnHref: string;
   canStart: boolean;
+  usedRuns: boolean;
   hold: ReturnType<typeof deletionHold>;
   onHoldChanged: () => void;
   onPending: (pending: boolean) => void;
@@ -300,7 +332,7 @@ function DeletionDialog({
       });
       if (!mounted.current) return;
       const preview = await grant.perform<{ target: PreviewTarget; confirmation: string }>("preview");
-      if (!preview.target || !matchesPreview(preview.target, run) ||
+      if (!preview.target || !matchesPreview(preview.target, run, usedRuns) ||
           typeof preview.confirmation !== "string") {
         setError("実施の情報が更新されました。詳細を確認し直してください。");
         return;
@@ -318,7 +350,7 @@ function DeletionDialog({
   }
 
   function confirm() {
-    if (!ready || !prepared || !run || !matchesPreview(prepared.target, run)) return;
+    if (!ready || !prepared || !run || !matchesPreview(prepared.target, run, usedRuns)) return;
     const { grant, confirmation, operationId } = prepared;
     setPrepared(null);
     void act(async () => {
@@ -519,7 +551,17 @@ function DeletionDialog({
       ) : (
         <div className="run-deletion-fields">
           <p>完全削除は取り消せません。理由を選び、表示された実施名を入力してください。</p>
-          <p>固定教材版、共有教材、他の実施や研究データは保持されます。</p>
+          {usedRuns
+            ? <p>対象実施に固有の研究データも完全削除されます。固定教材版、共有教材、他の実施のデータは保持されます。</p>
+            : <p>固定教材版、共有教材、他の実施や研究データは保持されます。</p>}
+          {prepared?.target.counts && <dl className="run-deletion-facts" aria-label="削除対象件数">
+            <dt>参加者セッション</dt><dd>{prepared.target.counts.sessions ?? 0}件</dd>
+            <dt>マップ・提出済みを含む</dt><dd>{prepared.target.counts.maps ?? 0}件</dd>
+            <dt>概念・リンク</dt><dd>{(prepared.target.counts.concepts ?? 0) + (prepared.target.counts.links ?? 0)}件</dd>
+            <dt>操作履歴・研究イベント</dt><dd>{(prepared.target.counts.map_operation_logs ?? 0) + (prepared.target.counts.research_events ?? 0)}件</dd>
+            <dt>アンケート・評価回答</dt><dd>{(prepared.target.counts.survey_answers ?? 0) + (prepared.target.counts.assessment_answers ?? 0)}件</dd>
+            <dt>削除対象の合計行数</dt><dd>{Object.values(prepared.target.counts).reduce((total, count) => total + count, 0) + 2}件</dd>
+          </dl>}
           <label>削除理由<select value={reason} disabled={busy} onChange={(event) => {
             setReason(event.target.value as Reason | "");
             setPrepared(null);
@@ -531,7 +573,7 @@ function DeletionDialog({
           {inputIssuer}
           <div className="run-deletion-actions">
             <button type="button" disabled={!ready || busy} onClick={authorize}>パスキーで本人確認</button>
-            <button type="button" disabled={!prepared || !run || !matchesPreview(prepared.target, run) || !ready || busy} className="researcher-danger-button" onClick={confirm}>
+            <button type="button" disabled={!prepared || !run || !matchesPreview(prepared.target, run, usedRuns) || !ready || busy} className="researcher-danger-button" onClick={confirm}>
               完全に削除する
             </button>
           </div>

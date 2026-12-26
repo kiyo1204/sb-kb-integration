@@ -44,7 +44,10 @@ const publicErrors: Record<string, number> = {
   run_delete_auth_rate_limited: 429,
 };
 
-export async function registerRunDeletionPasskeyRoutes(app: Express) {
+export async function registerRunDeletionPasskeyRoutes(
+  app: Express,
+  invalidateExports: (sessionIds: string[]) => Promise<void>,
+) {
   const settings = runDeletionPasskeySettings(process.env);
   if (!settings) return;
 
@@ -130,7 +133,15 @@ export async function registerRunDeletionPasskeyRoutes(app: Express) {
     "/logout": service.logout,
     "/preview": (data: unknown) => service.perform("preview", data),
     "/reserve": (data: unknown) => service.perform("reserve", data),
-    "/confirm": (data: unknown) => service.perform("confirm", data),
+    "/confirm": async (data: unknown) => {
+      const outcome = await service.perform("confirm", data);
+      if (outcome && typeof outcome === "object" && "purgedSessions" in outcome) {
+        const { purgedSessions, ...receipt } = outcome;
+        if (Array.isArray(purgedSessions) && purgedSessions.length) await invalidateExports(purgedSessions);
+        return receipt;
+      }
+      return outcome;
+    },
     "/lookup": (data: unknown) => service.perform("lookup", data),
     "/terminate": (data: unknown) => service.perform("terminate", data),
     "/history": (data: unknown) => service.perform("history", data),

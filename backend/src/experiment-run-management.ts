@@ -80,7 +80,7 @@ export async function writeRunAudit(
 }
 // Time is read via the immutable pinned-version FK, never via the latest catalog
 // version or editable settings. No competing copy of its duration is maintained.
-const select = `SELECT r.id,x.name,x.run_kind AS "runKind",x.integration_deadline_mode AS "integrationDeadlineMode",x.kb_link_feedback_mode AS "kbLinkFeedbackMode",
+const select = `SELECT r.id,x.name,COALESCE((to_jsonb(x)->>'lesson_video_enabled')::boolean,true) AS "lessonVideoEnabled",x.run_kind AS "runKind",x.integration_deadline_mode AS "integrationDeadlineMode",x.kb_link_feedback_mode AS "kbLinkFeedbackMode",
        x.integration_kit_display_mode AS "integrationKitDisplayMode", x.integration_node_color_mode AS "integrationNodeColorMode",
        x.catalog_version_id AS "catalogVersionId",r.material_version_id AS "materialVersionId",c.series_id AS "seriesId",c.version_number AS "materialVersion",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",r.planned_participants AS "plannedParticipants",(SELECT count(*)::int FROM experiment_run_sessions p WHERE p.run_id=r.id AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id)) AS "registeredSessions",r.state,r.ended_at AS "endedAt",r.created_at AS "createdAt",
        (rv.hidden_at IS NOT NULL) AS hidden,rv.hidden_at AS "hiddenAt",COALESCE(rv.revision,0) AS "visibilityRevision",
@@ -161,11 +161,15 @@ export async function listRunMaterials(pool: Pool, actor: Actor) {
   researcher(actor);
   const rows = (
     await pool.query(
-      `SELECT c.id,c.series_id AS "seriesId",c.version_number AS version,v.title,v.id AS "materialVersionId",v.integration_seconds AS "integrationSeconds" FROM material_catalog_versions c JOIN experiment_material_versions v ON v.id=c.foundation_version_id WHERE c.state='PUBLISHED' ORDER BY c.completed_at DESC,c.id`,
+      `SELECT c.id,c.series_id AS "seriesId",c.version_number AS version,v.title,v.id AS "materialVersionId",v.integration_seconds AS "integrationSeconds",
+              (v.video_ref<>'') AS "hasLessonVideo" FROM material_catalog_versions c JOIN experiment_material_versions v ON v.id=c.foundation_version_id WHERE c.state='PUBLISHED' ORDER BY c.completed_at DESC,c.id`,
     )
   ).rows;
   return (await loadResearchTextSafety(pool)).redact({
     versions: rows,
+    canOmitLessonVideo: (await pool.query<{ present: boolean }>(
+      "SELECT to_regprocedure('public.experiment_check_missing_video()') IS NOT NULL AS present",
+    )).rows[0]?.present === true,
     integrationDisplaySettingsAvailable: integrationDisplaySettingsWritesEnabled(),
   });
 }
@@ -197,9 +201,10 @@ export async function createManagedRun(
     Object.keys(input).some((field) =>
       ![
         "name", "catalogVersionId", "plannedParticipants", "runKind",
-        "integrationKitDisplayMode", "integrationNodeColorMode",
+        "integrationKitDisplayMode", "integrationNodeColorMode", "lessonVideoEnabled",
       ].includes(field),
     ) ||
+    ("lessonVideoEnabled" in input && typeof input.lessonVideoEnabled !== "boolean") ||
     ("runKind" in input && input.runKind !== "normal" && input.runKind !== "rehearsal") ||
     typeof input.name !== "string" ||
     !input.name.trim() ||
@@ -216,8 +221,10 @@ export async function createManagedRun(
       plannedParticipants: input.plannedParticipants as number,
     },
     runKind = input.runKind ?? "normal",
+    lessonVideoEnabled = input.lessonVideoEnabled !== false,
     hash = digest({
       ...normal,
+      ...(lessonVideoEnabled ? {} : { lessonVideoEnabled }),
       ...(runKind === "normal" ? {} : { runKind }),
       ...(hasDisplaySettings ? { integrationKitDisplayMode, integrationNodeColorMode } : {}),
     });
@@ -255,22 +262,27 @@ export async function createManagedRun(
       throw new RunManagementError("run_sensitive_text", 422);
     const material = (
       await c.query(
-        "SELECT foundation_version_id FROM material_catalog_versions WHERE id=$1 AND state='PUBLISHED' FOR SHARE",
+        `SELECT c.foundation_version_id,v.video_ref FROM material_catalog_versions c
+         JOIN experiment_material_versions v ON v.id=c.foundation_version_id
+         WHERE c.id=$1 AND c.state='PUBLISHED' FOR SHARE OF c`,
         [normal.catalogVersionId],
       )
     ).rows[0];
-    if (!material)
+    if (!material || (lessonVideoEnabled && !material.video_ref))
       throw new RunManagementError("run_material_unavailable", 422);
     const id = await createExperimentRunInTransaction(c, actor, {
       requestKey,
       materialVersionId: material.foundation_version_id,
       plannedParticipants: normal.plannedParticipants,
     });
+    if (!lessonVideoEnabled && !(await c.query<{ present: boolean }>(
+      "SELECT to_regprocedure('public.experiment_check_missing_video()') IS NOT NULL AS present",
+    )).rows[0]?.present) throw new RunManagementError("run_invalid_request", 400);
     await c.query(
       `INSERT INTO experiment_run_catalog(
         run_id,catalog_version_id,name,request_hash,run_kind,integration_deadline_mode,
-        integration_kit_display_mode,integration_node_color_mode
-      ) VALUES($1,$2,$3,$4,$5,'manual_only',$6,$7)`,
+        integration_kit_display_mode,integration_node_color_mode${lessonVideoEnabled ? "" : ",lesson_video_enabled"}
+      ) VALUES($1,$2,$3,$4,$5,'manual_only',$6,$7${lessonVideoEnabled ? "" : ",false"})`,
       [id, normal.catalogVersionId, normal.name, hash, runKind,
         integrationKitDisplayMode ?? null, integrationNodeColorMode ?? null],
     );

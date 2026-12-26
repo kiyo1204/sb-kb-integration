@@ -103,6 +103,22 @@ export function registerEventExportRoutes(
           message:
             "一時出力がありません。有効期限を確認して作り直してください。",
         });
+    // Refuse stale bundles even if filesystem cleanup after a committed purge failed.
+    if (job.renderedSessionIds.size) {
+      try {
+        const { rows: [state] } = await pool.query<{ available: boolean }>(
+          "SELECT NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) wanted(id) WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE id=wanted.id)) AS available",
+          [[...job.renderedSessionIds]],
+        );
+        if (!state?.available) {
+          await service.delete(req.params.exportId).catch(() => undefined);
+          return res.status(404).json({ error: "export_expired_or_missing" });
+        }
+        if (service.get(req.params.exportId) !== job) return res.status(404).json({ error: "export_expired_or_missing" });
+      } catch {
+        return res.status(503).json({ error: "event_export_unavailable" });
+      }
+    }
     job.readers++;
     return res
       .set("Cache-Control", "no-store")

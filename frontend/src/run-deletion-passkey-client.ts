@@ -108,7 +108,7 @@ export async function runDeletionAvailability(signal: AbortSignal) {
   if (!response.ok) return null;
   const value = await response.json();
   return typeof value?.deletion === "boolean"
-    ? { deletion: value.deletion as boolean }
+    ? { deletion: value.deletion as boolean, usedRuns: value.usedRuns === true }
     : null;
 }
 

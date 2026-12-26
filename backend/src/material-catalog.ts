@@ -206,7 +206,6 @@ export async function materialIssues(
   const issues: MaterialIssue[] = [];
   const required: Array<[MaterialField, string]> = [
     ["title", "教材名"],
-    ["videoRef", "動画参照"],
     ["sbInstructions", "SB課題説明"],
     ["kbInstructions", "KB課題説明"],
     ["integrationInstructions", "統合課題説明"],

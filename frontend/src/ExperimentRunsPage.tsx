@@ -27,6 +27,7 @@ type Completed = {
   title: string;
   materialVersionId: string;
   integrationSeconds: number | null;
+  hasLessonVideo?: boolean;
 };
 type Run = {
   runKind: RunKind;
@@ -92,6 +93,8 @@ function CreateRun() {
     [name, setName] = useState(""),
     [versionId, setVersionId] = useState(""),
     [planned, setPlanned] = useState("");
+  const [canOmitLessonVideo, setCanOmitLessonVideo] = useState(false);
+  const [lessonVideoEnabled, setLessonVideoEnabled] = useState(true);
   const [runKind, setRunKind] = useState<RunKind>("normal");
   const [displaySettingsAvailable, setDisplaySettingsAvailable] = useState(false);
   const [displaySettings, setDisplaySettings] = useState(defaultIntegrationDisplaySettings);
@@ -102,10 +105,11 @@ function CreateRun() {
     submitting = useRef(false);
   useEffect(() => {
     let mounted = true;
-    request<{ versions: Completed[]; integrationDisplaySettingsAvailable?: boolean }>("/material-versions")
+    request<{ versions: Completed[]; integrationDisplaySettingsAvailable?: boolean; canOmitLessonVideo?: boolean }>("/material-versions")
       .then((d) => {
         if (mounted) {
           setMaterials(d.versions);
+          setCanOmitLessonVideo(d.canOmitLessonVideo === true);
           setDisplaySettingsAvailable(d.integrationDisplaySettingsAvailable === true);
         }
       })
@@ -124,7 +128,7 @@ function CreateRun() {
     displaySettings.integrationNodeColorMode !== defaultIntegrationDisplaySettings.integrationNodeColorMode
   );
   useEffect(() => {
-    if (!name && !versionId && !planned && !displaySettingsChanged) return;
+    if (!name && !versionId && !planned && !displaySettingsChanged && lessonVideoEnabled) return;
     const warn = (e: BeforeUnloadEvent) => {
       if (!submitted.current) {
         e.preventDefault();
@@ -133,7 +137,7 @@ function CreateRun() {
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [name, versionId, planned, displaySettingsChanged]);
+  }, [name, versionId, planned, displaySettingsChanged, lessonVideoEnabled]);
   const count = Number(planned),
     validCount =
       planned !== "" &&
@@ -141,9 +145,10 @@ function CreateRun() {
       count >= 0 &&
       count <= 2147483647;
   const selected = materials?.find((m) => m.id === versionId);
+  const missingLessonVideo = lessonVideoEnabled && selected?.hasLessonVideo === false;
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (submitting.current || !selected || !name.trim() || !validCount) return;
+    if (submitting.current || !selected || !name.trim() || !validCount || missingLessonVideo) return;
     submitting.current = true;
     setBusy(true);
     setError(null);
@@ -152,6 +157,7 @@ function CreateRun() {
         catalogVersionId: versionId,
         plannedParticipants: count,
         runKind,
+        ...(lessonVideoEnabled ? {} : { lessonVideoEnabled }),
         ...(displaySettingsAvailable ? displaySettings : {}),
       },
       signature = JSON.stringify(body);
@@ -256,19 +262,39 @@ function CreateRun() {
                   非負の整数を入力してください。保存形式は32ビット整数（0〜2,147,483,647）です。参加者登録の上限ではありません。
                 </p>
               )}
-              <label htmlFor="run-kind">
-                <span id="run-kind-label">実施区分（作成時に固定）</span>
-                <select
-                  id="run-kind"
-                  aria-labelledby="run-kind-label"
-                  value={runKind}
-                  disabled={busy}
-                  onChange={(e) => setRunKind(e.target.value === "rehearsal" ? "rehearsal" : "normal")}
-                >
-                  <option value="normal">通常実施</option>
-                  <option value="rehearsal">リハーサル実施</option>
-                </select>
-              </label>
+              <div className="run-creation-options">
+                <label htmlFor="run-kind">
+                  <span id="run-kind-label">実施区分（作成時に固定）</span>
+                  <select
+                    id="run-kind"
+                    aria-labelledby="run-kind-label"
+                    value={runKind}
+                    disabled={busy}
+                    onChange={(e) => setRunKind(e.target.value === "rehearsal" ? "rehearsal" : "normal")}
+                  >
+                    <option value="normal">通常実施</option>
+                    <option value="rehearsal">リハーサル実施</option>
+                  </select>
+                </label>
+                {canOmitLessonVideo && (
+                  <label htmlFor="run-lesson-video">
+                    動画視聴（作成時に固定）
+                    <select id="run-lesson-video" value={lessonVideoEnabled ? "on" : "off"}
+                      disabled={busy}
+                      onChange={(e) => setLessonVideoEnabled(e.target.value === "on")}
+                      aria-describedby={!lessonVideoEnabled ? "run-lesson-video-help" : undefined}>
+                      <option value="on">オン（参加者が画面で視聴）</option>
+                      <option value="off">オフ（教室での一斉上映など）</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+              {!lessonVideoEnabled && (
+                <p id="run-lesson-video-help" className="material-muted">
+                  視聴確認を省き、参加者はScratch-Buildの開始を待ちます。
+                </p>
+              )}
+              {missingLessonVideo && <p role="alert">この教材には動画参照がありません。オフを選ぶか、別の教材を選んでください。</p>}
               {displaySettingsAvailable && (
                 <section className="run-integration-display-settings" aria-labelledby="run-integration-display-title">
                   <h3 id="run-integration-display-title">統合マップの設定</h3>
@@ -308,7 +334,7 @@ function CreateRun() {
               )}
               <button
                 className="session-primary-button run-submit"
-                disabled={busy || !selected || !name.trim() || !validCount}
+                disabled={busy || !selected || !name.trim() || !validCount || missingLessonVideo}
                 type="submit"
               >
                 {busy ? "保存中…" : "準備中の実施を作成"}

@@ -156,6 +156,11 @@ try {
   assert.equal(draft.body.kitId, null);
   const partial = { ...draft.body, title: "TEST ONLY draft" };
   await save(id, partial);
+  const withoutVideo = (await call(prefix + `/${id}/check`, "POST")).payload;
+  assert.equal(withoutVideo.ready, false);
+  assert.ok(!withoutVideo.issues.some((x: { field: string }) => x.field === "videoRef"));
+  // VD-01 permits a blank reference. A malformed nonempty value is still rejected.
+  await save(id, { ...partial, videoRef: "test-only-relative.mp4" });
   const checked = (await call(prefix + `/${id}/check`, "POST")).payload;
   assert.equal(checked.ready, false);
   for (const field of [
@@ -207,6 +212,10 @@ try {
       (x: { field: string }) => x.field === "seedConceptItemIds",
     ),
   );
+  await save(id, { ...full, videoRef: "" });
+  const readyWithoutVideo = (await call(prefix + `/${id}/check`, "POST")).payload;
+  assert.equal(readyWithoutVideo.ready, true);
+  assert.deepEqual(readyWithoutVideo.issues, []);
   await save(id, full);
   draft = await read(id);
   const results = await Promise.all(

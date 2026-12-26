@@ -633,6 +633,7 @@ export default function ExperimentParticipantsPage({
           </>
         )}
         <RunDeletionActions key={runId} runId={runId} run={r}
+          hasRegistrationHistory={participants.length > 0 || withdrawals.length > 0}
           eligible={deletionCandidate} returnHref={returnHref}
           onConfirmed={() => { setDeleted(true); setError(null); setNotice(null); setIssued(null); }} />
         <p className="material-footer">

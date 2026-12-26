@@ -17,7 +17,7 @@ const messages: Record<string, string> = {
   not_found: "実施が見つかりません。",
   run_invalid_request:
     "実施名、完成教材版、予定人数、実施区分と統合マップの設定を確認してください。予定人数は非負の整数で、保存形式は32bit整数です。登録人数の上限には使いません。",
-  run_material_unavailable: "完成登録された教材版を選び直してください。",
+  run_material_unavailable: "完成登録された教材版を選び直してください。システム内で動画を視聴する場合は動画参照が必要です。",
   run_visibility_ineligible: "参加者の登録履歴や開始・終了記録があるか、準備中ではありません。一覧を更新してください。",
   run_visibility_conflict: "別の画面で表示状態が変わりました。一覧を更新してください。",
   run_sensitive_text:
