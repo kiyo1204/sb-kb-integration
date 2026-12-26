@@ -45,6 +45,9 @@ jobs:
           npm run typecheck --prefix frontend
           npm run lint --prefix frontend
           npm run build --prefix frontend
+      - name: KB endpoint and reverse hint rules (item 48)
+        working-directory: backend
+        run: node --import tsx src/scripts/verify-kb-link-hints.ts
       - name: Prepare isolated research suite target
         working-directory: backend
         run: node --import tsx src/scripts/research-suite-mock-target.ts prepare
@@ -208,6 +211,27 @@ jobs:
         run: |
           export LEARNER_COMMANDS_OUTPUT="$RUNNER_TEMP/learner-commands-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           node --import tsx scripts/verify-learner-commands-browser.ts
+      - name: Practice merge release (nesting and explicit link assignment)
+        working-directory: frontend
+        run: node --import tsx scripts/verify-practice-merge-release.ts
+      - name: Merge name and drawer transitions (synthetic API)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/sbkb-merge-XXXXXX")"
+          export MERGE_TEST_OUTPUT="$directory/results"
+          export MERGE_LAYOUT_CHECK_NAMES=1
+          unset MERGE_LAYOUT_BASELINE
+          node --import tsx scripts/verify-merge-panel-browser.ts
+      - name: Map element deletion confirmation (synthetic API, nine viewport and zoom cases)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d /tmp/sbkb-del-XXXXXX)"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
+          export MAP_DELETION_OUTPUT="$directory/results"
+          unset MAP_DELETION_BASELINE MAP_DELETION_FRONTEND MAP_DELETION_RECORD
+          node --import tsx scripts/verify-map-deletion-confirmation-browser.ts
+          node -e 'const rows=require(process.env.MAP_DELETION_OUTPUT+"/results.json"); if(rows.filter(row=>Number.isFinite(row.measuredZoom)).length!==9 || !rows.some(row=>row.deletes===3 && row.rejected===1 && row.successful===2 && row.submitRequestsDuringDeletion===0 && row.noEditAfterSubmission===true)) process.exit(1);'
 
   submission-result-regressions:
     runs-on: ubuntu-latest
@@ -385,6 +409,13 @@ jobs:
           export SB_LINK_EDITOR_OUTPUT="$directory/results"
           unset SB_LINK_EDITOR_BASELINE_ROOT
           node --import tsx scripts/verify-sb-link-editor-browser.ts
+      - name: Temporary link direction and reversal (synthetic API)
+        working-directory: frontend
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/sbkb-direction-XXXXXX")"
+          export LINK_DIRECTION_SCREENSHOTS="$directory/results"
+          unset LINK_DIRECTION_BASELINE LINK_DIRECTION_VIEWPORT_WIDTH
+          node --import tsx scripts/verify-link-direction-browser.ts
 
   practice-skip-regressions:
     runs-on: ubuntu-latest
@@ -495,7 +526,9 @@ jobs:
           export KB_FEEDBACK_OUTPUT="$directory/results"
           export KB_FEEDBACK_PROFILE_ROOT="$profile"
           printf 'KB_FEEDBACK_OUTPUT=%s\n' "$KB_FEEDBACK_OUTPUT" >> "$GITHUB_ENV"
+          unset KB_FEEDBACK_FOCUS KB_FEEDBACK_DESKTOP_CHANNELS
           npm run test:kb-feedback-parity-browser --prefix frontend
+          node -e 'const r=require(process.env.KB_FEEDBACK_OUTPUT+"/metrics.json"); if(r.rows.length!==56 || r.failures.length!==0) process.exit(1);'
       - name: Upload synthetic KB feedback measurements
         if: ${{ always() && env.KB_FEEDBACK_OUTPUT != '' }}
         uses: actions/upload-artifact@v4
@@ -554,7 +587,9 @@ jobs:
           export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
           export KB_PRACTICE_OUTPUT="$directory/results"
           export KB_PRACTICE_PORT=0
+          unset BOARD_PRACTICE_API
           node --import tsx scripts/verify-kb-practice-final-browser.ts
+          node -e 'const r=require(process.env.KB_PRACTICE_OUTPUT+"/results.json"); if(r.realTutorialApi!==false || r.results.length!==15 || r.results.some(row=>row.result!=="PASS")) process.exit(1);'
       - name: Narrow notices and cancellation
         working-directory: frontend
         run: |
@@ -609,6 +644,7 @@ jobs:
           export BOARD_COORDINATE_OUTPUT="$directory/results"
           export BOARD_COORDINATE_PRESET=core
           node --import tsx scripts/board-coordinate-diagnostic.ts
+          node -e 'const rows=require(process.env.BOARD_COORDINATE_OUTPUT+"/results.json"); if(rows.length!==54 || rows.some(row=>row.errors.length!==0)) process.exit(1);'
       - name: Board coordinates matrix
         working-directory: frontend
         run: |
@@ -618,6 +654,7 @@ jobs:
           export BOARD_COORDINATE_OUTPUT="$directory/results"
           export BOARD_COORDINATE_PRESET=matrix
           node --import tsx scripts/board-coordinate-diagnostic.ts
+          node -e 'const rows=require(process.env.BOARD_COORDINATE_OUTPUT+"/results.json"); if(rows.length!==42 || rows.some(row=>row.errors.length!==0)) process.exit(1);'
       - name: Board coordinates conflicts
         working-directory: frontend
         run: |
@@ -627,6 +664,7 @@ jobs:
           export BOARD_COORDINATE_OUTPUT="$directory/results"
           export BOARD_COORDINATE_PRESET=conflicts
           node --import tsx scripts/board-coordinate-diagnostic.ts
+          node -e 'const rows=require(process.env.BOARD_COORDINATE_OUTPUT+"/results.json"); if(rows.length!==10 || rows.some(row=>row.errors.length!==0)) process.exit(1);'
       - name: History notification and panel closing (12 cases)
         working-directory: frontend
         run: |
