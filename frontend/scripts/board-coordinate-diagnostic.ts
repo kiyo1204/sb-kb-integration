@@ -238,6 +238,19 @@ if (preset === "conflicts") {
     condition: "available",
   });
 }
+// Local recovery or sharding. CI continues to run each preset in full.
+const matrixRange = process.env.BOARD_COORDINATE_MATRIX_RANGE;
+const range = process.env.BOARD_COORDINATE_RANGE ?? matrixRange;
+if (range) {
+  assert.ok(!process.env.GITHUB_ACTIONS && (!matrixRange || preset === "matrix"));
+  const match = /^(\d+):(\d+)$/.exec(range);
+  assert.ok(match, "Expected a zero-based start:end coordinate range");
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  assert.ok(start < end && end <= tests.length, "Coordinate range must contain cases");
+  console.log(`Coordinate ${preset} cases ${start + 1}–${end} of ${tests.length}`);
+  tests.splice(0, tests.length, ...tests.slice(start, end));
+}
 const reasons: Record<Condition, string | null> = {
   partial: "操作履歴の再生結果と現在のMapが一致しません。",
   unavailable: "編集開始前の初期スナップショットがありません。",
@@ -296,21 +309,6 @@ const rows: Row[] = [];
 let browser:
   Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
 try {
-  await mkdir(join(output, "extension"));
-  await writeFile(
-    join(output, "extension", "manifest.json"),
-    JSON.stringify({
-      manifest_version: 3,
-      name: "41B3 local browser zoom",
-      version: "1",
-      permissions: ["tabs"],
-      background: { service_worker: "zoom.js" },
-    }),
-  );
-  await writeFile(
-    join(output, "extension", "zoom.js"),
-    "chrome.runtime.onInstalled.addListener(()=>{});",
-  );
   await server.listen();
   browser = await chromium.launchPersistentContext(join(output, "profile"), {
     channel: process.env.BROWSER_CHANNEL ?? "chromium",
@@ -320,15 +318,10 @@ try {
       preset === "video"
         ? { dir: join(output, "video"), size: { width: 1366, height: 900 } }
         : undefined,
-    args: [
-      "--disable-extensions-except=" + join(output, "extension"),
-      "--load-extension=" + join(output, "extension"),
-      "--disable-background-networking",
-    ],
+    args: ["--disable-background-networking"],
   });
-  const worker =
-    browser.serviceWorkers()[0] ??
-    (await browser.waitForEvent("serviceworker"));
+  const settings = browser.pages()[0] ?? await browser.newPage();
+  await settings.goto(process.env.BROWSER_CHANNEL === "msedge" ? "edge://settings/appearance" : "chrome://settings/appearance");
   selectFixture("focused");
   for (const [index, test] of tests.entries()) {
     const page: Page = await browser.newPage();
@@ -455,24 +448,12 @@ try {
       await request;
       const board = page.locator(".learner-board:visible");
       await expect(board).toHaveCount(1);
-      await page.bringToFront();
-      const zoom = await worker.evaluate(async (factor) => {
-        const tabs = (
-          globalThis as unknown as {
-            chrome: {
-              tabs: {
-                query: (q: { active: boolean }) => Promise<{ id: number }[]>;
-                setZoom: (id: number, v: number) => Promise<void>;
-                getZoom: (id: number) => Promise<number>;
-              };
-            };
-          }
-        ).chrome.tabs;
-        const [tab] = await tabs.query({ active: true });
-        await tabs.setZoom(tab.id, factor);
-        return tabs.getZoom(tab.id);
+      await settings.evaluate((factor) => {
+        (globalThis as unknown as {
+          chrome: { settingsPrivate: { setDefaultZoom(value: number): void } };
+        }).chrome.settingsPrivate.setDefaultZoom(factor);
       }, test.browserZoom);
-      assert.equal(zoom, test.browserZoom);
+      await page.bringToFront();
       await page.waitForFunction(
         (f) => Math.abs(devicePixelRatio - f) < 0.03,
         test.browserZoom,
@@ -593,24 +574,36 @@ try {
           await zoomTo(canvas, 1);
         }
         const before = await geometry(canvas);
-        row.before = before;
-        await board.getByRole("button", { name: "移動", exact: true }).click();
-        const pan = board.locator(".board-pan");
+        // The open task and materials cards intentionally receive input above the canvas.
+        // Close them through the visible controls before measuring a 60 × 40 CSS px gesture.
+        for (const panel of ["tasks", "materials"] as const) {
+          const toggle = board.locator(`[data-opens=${panel}][aria-expanded=true]`);
+          if (await toggle.count()) {
+            await toggle.click();
+            await expect(toggle).toHaveCount(0);
+          }
+        }
+        row.before = await geometry(canvas);
+        assert.deepEqual(row.before.canvas, before.canvas, "Panel toggle shifted the canvas");
+        const pan = port.and(board.locator("[data-background-pan]"));
+        await port.evaluate((e) => e.scrollTo(0, 0));
         await expect(pan).toBeVisible();
         const box = await pan.boundingBox();
         assert.ok(box);
         const point = await pan.evaluate((el) => {
           const r = el.getBoundingClientRect();
-          for (const fx of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8])
-            for (const fy of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
-              const x = Math.round(r.x + r.width * fx),
-                y = Math.round(r.y + r.height * fy);
-              if (document.elementFromPoint(x, y) === el) return { x, y };
+          const isBackground = (x: number, y: number) => {
+            const hit = document.elementFromPoint(x, y);
+            return hit === el || (hit && el.contains(hit) && hit.matches(".concept-canvas, .concept-edges"));
+          };
+          for (let y = Math.ceil(r.top) + 48; y < r.bottom - 4; y += 8) {
+            for (let x = Math.ceil(r.left) + 68; x < r.right - 4; x += 8) {
+              if (isBackground(x, y) && isBackground(x - 15, y - 10)) return { x, y };
             }
+          }
           return null;
         });
-        assert.ok(point, "Pan surface is reachable");
-        await port.evaluate((e) => e.scrollTo(0, 0));
+        assert.ok(point, "An empty canvas can start the real drag");
         await pan.evaluate((el) => {
           const probe = {
             down: null as number[] | null,
@@ -666,54 +659,35 @@ try {
           return expected;
         }, dragDelta);
         assert.deepEqual(row.pan, row.panExpected);
-        await page.mouse.move(point.x, point.y);
-        assert.ok(
-          await pan.evaluate(
-            (el, p) => document.elementFromPoint(p.x, p.y) === el,
-            point,
-          ),
-          "Wheel targeted at exposed pan surface",
-        );
+        const wheelPoint = await pan.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          for (let y = r.top + 12; y < r.bottom - 12; y += 16)
+            for (let x = r.left + 12; x < r.right - 12; x += 16) {
+              const hit = document.elementFromPoint(x, y);
+              if (hit === el || (hit && el.contains(hit) && hit.matches(".concept-canvas, .concept-edges"))) return { x, y };
+            }
+          return null;
+        });
+        assert.ok(wheelPoint, "Wheel targeted at exposed canvas");
+        await page.mouse.move(wheelPoint.x, wheelPoint.y);
         await page.mouse.wheel(17, 23);
-        await expect
-          .poll(() =>
-            pan.evaluate(
-              (el) =>
-                (
-                  el as HTMLElement & {
-                    coordinateProbe: { wheel: number[] | null };
-                  }
-                ).coordinateProbe.wheel,
-            ),
-          )
-          .not.toBeNull();
+        await expect.poll(() => pan.evaluate(el =>
+          (el as HTMLElement & { coordinateProbe: { wheel: number[] | null } }).coordinateProbe.wheel
+        )).not.toBeNull();
+        const delta = await pan.evaluate(el =>
+          (el as HTMLElement & { coordinateProbe: { wheel: number[] | null } }).coordinateProbe.wheel
+        );
+        assert.ok(delta && delta[2] === 0, "Wheel exposes actual CSS-pixel delta");
         await frames(page);
-        const delta = await pan.evaluate(
-          (el) =>
-            (
-              el as HTMLElement & {
-                coordinateProbe: { wheel: number[] | null };
-              }
-            ).coordinateProbe.wheel,
-        );
-        assert.ok(
-          delta && delta[2] === 0,
-          "Wheel exposes actual CSS-pixel delta",
-        );
-        const wheel = await port.evaluate(
-          (el, { from, delta }) => {
-            const actual = [el.scrollLeft, el.scrollTop];
-            el.scrollTo(from[0], from[1]);
-            el.scrollBy(delta[0], delta[1]);
-            const expected = [el.scrollLeft, el.scrollTop];
-            el.scrollTo(actual[0], actual[1]);
-            return { actual, expected };
-          },
-          { from: row.pan, delta },
-        );
-        row.wheel = { delta, actual: wheel.actual, expected: wheel.expected };
-        assert.deepEqual(wheel.actual, wheel.expected);
-        await board.getByRole("button", { name: "選択", exact: true }).click();
+        const expected = await port.evaluate((e, { from, delta }) => {
+          const r = [e.scrollLeft, e.scrollTop];
+          e.scrollTo(from[0] + delta[0], from[1] + delta[1]);
+          const next = [e.scrollLeft, e.scrollTop];
+          e.scrollTo(r[0], r[1]);
+          return next;
+        }, { from: row.pan, delta });
+        await expect.poll(() => port.evaluate(el => [el.scrollLeft, el.scrollTop])).toEqual(expected);
+        row.wheel = { delta, actual: await port.evaluate(el => [el.scrollLeft, el.scrollTop]), expected };
         await board
           .getByRole("button", { name: "全体表示", exact: true })
           .click();

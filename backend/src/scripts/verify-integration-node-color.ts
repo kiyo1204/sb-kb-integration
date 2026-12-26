@@ -411,7 +411,43 @@ try {
     await call("/concepts/" + remerged, "DELETE", {});
     await assertOrigin(merged, true, true);
     await assertOrigin(fresh, false);
-    await call("/concepts/" + merged, "DELETE", {});
+    if (caseId === "N-A") {
+      const added = await call(path + "/links", "POST", {
+        sourceConceptId: fresh, targetConceptId: merged, label: "解除時に振り分ける人工関係語",
+      }, 201);
+      await call("/links/" + added.id + "/position", "PATCH", { labelPositionX: 705, labelPositionY: 410 });
+      const beforeAssignment = await read();
+      const preview = await call("/concepts/" + merged + "/merge-release");
+      assert.deepEqual(preview.choices.map(({ linkId, end }: { linkId: string; end: string }) => [linkId, end]), [[added.id, "target"]]);
+      const releasePath = "/concepts/" + merged;
+      await call(releasePath, "DELETE", {}, 409);
+      await call(releasePath, "DELETE", { mergeRelease: { revision: preview.revision, assignments: [] } }, 409);
+      assert.deepEqual(await read(), beforeAssignment, "an incomplete release leaves the saved graph intact");
+      await call(releasePath, "DELETE", { mergeRelease: { revision: preview.revision,
+        assignments: [{ linkId: added.id, end: "target", conceptId: imported }] } });
+      const afterAssignment = await read();
+      const checkAssigned = (graph: Graph) => {
+        const edge = (graph.links as Array<{ id: string }>).find(({ id }) => id === added.id);
+        const beforeEdge = (beforeAssignment.links as Array<{ id: string }>).find(({ id }) => id === added.id);
+        assert.ok(edge && beforeEdge);
+        // The API may update updatedAt when an endpoint changes.
+        const fields = (link: Record<string, unknown>) =>
+          Object.fromEntries(Object.entries(link).filter(([key]) => key !== "updatedAt"));
+        assert.deepEqual(fields(edge), fields({ ...beforeEdge, targetConceptId: imported }));
+      };
+      checkAssigned(afterAssignment);
+      for (const action of ["UNDO", "REDO"]) {
+        const state = await call(path + "/undo-redo");
+        await call(path + "/undo-redo", "POST", { action, expectedSequenceNumber: state.sequenceNumber, idempotencyKey: randomUUID() });
+        const graph = await read();
+        if (action === "UNDO") assert.ok(graph.concepts.some(({ id }) => id === merged));
+        else checkAssigned(graph);
+      }
+      await call("/links/" + added.id, "DELETE", {});
+      console.log("Merge release assignment API: incomplete rejection, link preservation and Undo/Redo PASS");
+    } else {
+      await call("/concepts/" + merged, "DELETE", {});
+    }
     await assertOrigin(sbCopy.id, false);
     await assertOrigin(imported, true);
     assert.ok(!(await read()).concepts.some(node => node.id === remerged || node.id === merged));

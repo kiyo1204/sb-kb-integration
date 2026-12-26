@@ -1,4 +1,7 @@
-import { BoardMark, MapBoard, BoardTools, PanSurface } from "./MapBoard";
+import { useBoardBackgroundPan } from "./use-board-background-pan";
+import { conceptDeletion, linkDeletion, useMapDeletion } from "./useMapDeletion";
+import MergeReleaseDialog, { type MergeReleasePreview, type MergeReleaseSelection } from "./MergeReleaseDialog";
+import { BoardMark, MapBoard, BoardTools } from "./MapBoard";
 import { useMapBoard } from "./map-board-state";
 import { usesKbOriginColor, usesMergedConceptColor } from "./integration-node-color";
 import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
@@ -15,8 +18,9 @@ import { createPortal } from "react-dom";
 import { KitLinkEditorFields, KitPartActions, LinkReconnectionStatus } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
-import { confirmDiscardSbLinkName, confirmSbLinkDeletion } from "./sb-link-editor-confirmation";
-import { readKitLinkResults } from "./kit-link-results";
+import { confirmDiscardSbLinkName } from "./sb-link-editor-confirmation";
+import "./kb-link-hints.css";
+import { kitLinkHintLabels, readKitLinkHints, readKitLinkResults, type KitLinkHint } from "./kit-link-results";
 import {LearnerDeliveryStatus} from "./DeliveryStatus";
 import {newClientId, requestDigest} from "./client-identity";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
@@ -73,7 +77,7 @@ type MergeConceptResponse = {
 };
 
 const mergeReleaseNotice =
-  "この概念を削除すると、直近のマージを1段階だけ解除し、直接の元概念とマージ前のリンク・位置を復元します。内側のマージは維持します。この概念に接続する後発リンクは削除されます。無関係な編集は保持されます。";
+  "マージ前の接続を確認できる場合、選択した概念の直近のマージを1段階だけ解除します。後発リンクに接続先の指定が必要な場合は、解除できません。";
 
 export type MapLink = {
   labelPositionX?: number | null;
@@ -353,12 +357,6 @@ type LinkLabelEditFeedback = {
   message: string;
 };
 
-type LinkDeleteFeedback = {
-  linkId: string;
-  type: "error" | "deleting";
-  message: string;
-};
-
 type LinkReconnectFeedback = {
   linkId: string;
   type: "error" | "saving" | "success";
@@ -554,6 +552,7 @@ type KitFeedbackDraft = { key: string; excludedLinkId?: string };
 type KitBuildFeedbackState = {
   result: KitBuildFeedbackResult;
   verifiedSignature: string | null;
+  structureRevision: number;
   requestId: number;
 };
 
@@ -848,7 +847,8 @@ export default function MapPage({
   }
   const kitFeedbackFreshness: KitFeedbackFreshness =
     kitBuildFeedback &&
-    (kitBuildFeedback.result.mapSignature !== kitFeedbackSignature ||
+    (kitBuildFeedback.structureRevision !== kitStructure.revision ||
+      kitBuildFeedback.result.mapSignature !== kitFeedbackSignature ||
       (kitBuildFeedback.verifiedSignature !== null &&
         kitBuildFeedback.result.mapSignature !==
           kitBuildFeedback.verifiedSignature))
@@ -926,6 +926,7 @@ export default function MapPage({
     setInlineKitFeedback(null);
     setKitFeedbackChecking(true);
     setKitFeedbackPanel({ status: "loading" });
+    if (!draft) setKitBuildFeedback(null);
     try {
       const query = new URLSearchParams();
       if (draft) query.set("preview", "1");
@@ -933,6 +934,9 @@ export default function MapPage({
       const suffix = draft ? "?" + query.toString() : "";
       const response = await apiFetch(
         `/api/maps/${encodeURIComponent(targetMapId)}/kit-feedback${suffix}`,
+        state.map.sessionProtocolKey === "SBKB_INTEGRATION_V1" && !draft
+          ? { headers: { "X-SBKB-Kit-Hints": "1" } }
+          : undefined,
       );
       const result: unknown = await response.json().catch(() => null);
       if(!current())return;
@@ -965,7 +969,9 @@ export default function MapPage({
         targetMapId,
       ).catch(() => null);
       if (!current()) return;
-      if (!draft) setKitBuildFeedback({ result, verifiedSignature, requestId });
+      if (!draft) setKitBuildFeedback({
+        result, verifiedSignature, structureRevision: kitStructure.revision, requestId,
+      });
       if (
         result.mapSignature === kitFeedbackSignature &&
         result.mapSignature === verifiedSignature
@@ -1536,6 +1542,7 @@ export default function MapPage({
             setKitBuildFeedback({
               result: errorBody.feedback,
               verifiedSignature,
+              structureRevision: kitStructure.revision,
               requestId: submissionFeedbackRequestId,
             });
             if (errorBody.feedback.mapSignature === verifiedSignature) {
@@ -2019,14 +2026,27 @@ export default function MapPage({
     );
   }
 
-  async function deleteConcept(conceptId: string, returnToPalette = false) {
+  async function deleteConcept(conceptId: string, returnToPalette = false, mergeRelease?: MergeReleaseSelection) {
+    if (state.status !== "success") throw new Error("マップを再読み込みして確認してください。");
+    const map = state.map;
+    const concept = map.concepts.find(({ id }) => id === conceptId);
+    if (!concept) throw new Error("対象の概念を確認できませんでした。");
+    const expectedDeletion = mergeRelease ? undefined : {
+      mapId: map.id, label: concept.label, positionX: concept.positionX, positionY: concept.positionY,
+      incidentLinks: map.links.filter(link => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map(({ id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY }) => ({
+          id, label, sourceConceptId, targetConceptId,
+          labelPositionX: labelPositionX ?? null, labelPositionY: labelPositionY ?? null,
+        })),
+    };
     const stillCurrent = captureEditorCheck();
     const response = await requestGraphChange(
       `/api/concepts/${encodeURIComponent(conceptId)}`,
       {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ returnToPalette, clientTimestamp: new Date().toISOString() }),
+        body: JSON.stringify({ returnToPalette, mergeRelease, expectedDeletion, clientTimestamp: new Date().toISOString() }),
       },
     );
 
@@ -2048,7 +2068,7 @@ export default function MapPage({
       id?: unknown;
       mergeReleased?: boolean;
     };
-    if (deleted.id !== conceptId) {
+    if (deleted.id !== conceptId || (mergeRelease && deleted.mergeReleased !== true)) {
       throw new Error(
         "削除結果を確認できませんでした。マップを再読み込みして状態を確認してください。",
       );
@@ -2634,13 +2654,25 @@ export default function MapPage({
   }
 
   async function deleteLink(linkId: string) {
+    if (state.status !== "success") throw new Error("マップを再読み込みして確認してください。");
+    const map = state.map;
+    const link = map.links.find(({ id }) => id === linkId);
+    if (!link) throw new Error("対象のリンクを確認できませんでした。");
+    const labels = new Map(map.concepts.map(({ id, label }) => [id, label]));
+    const expectedDeletion = {
+      mapId: map.id, label: link.label,
+      sourceConceptId: link.sourceConceptId, targetConceptId: link.targetConceptId,
+      sourceLabel: labels.get(link.sourceConceptId) ?? null,
+      targetLabel: labels.get(link.targetConceptId) ?? null,
+      labelPositionX: link.labelPositionX ?? null, labelPositionY: link.labelPositionY ?? null,
+    };
     const stillCurrent = captureEditorCheck();
     const response = await requestGraphChange(
       `/api/links/${encodeURIComponent(linkId)}`,
       {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientTimestamp: new Date().toISOString() }),
+      body: JSON.stringify({ expectedDeletion, clientTimestamp: new Date().toISOString() }),
       },
     );
 
@@ -3674,8 +3706,8 @@ export default function MapPage({
         onSaveConceptLabel={(conceptId, label) =>
           trackMapEditorMutation(() => saveConceptLabel(conceptId, label))
         }
-        onDeleteConcept={(conceptId) =>
-          trackMapEditorMutation(() => deleteConcept(conceptId, isKBMap))
+        onDeleteConcept={(conceptId, release) =>
+          trackMapEditorMutation(() => deleteConcept(conceptId, isKBMap, release))
         }
         onCreateLink={(sourceConceptId, targetConceptId, label) =>
           trackMapEditorMutation(() =>
@@ -3697,10 +3729,18 @@ export default function MapPage({
           const scope = mapEditorMutationsRef.current;
           const isCurrent = () =>
             editorIsCurrent(scope) && isObservationContextCurrent(context);
-          return trackMapEditorMutation(
-            () => reconnectLink(link, sourceConceptId, targetConceptId, expectedConnection, isCurrent),
-            isCurrent,
-          );
+          return trackMapEditorMutation(async () => {
+            await reconnectLink(link, sourceConceptId, targetConceptId, expectedConnection, isCurrent);
+            if (isKBMap && isCurrent() &&
+                sourceConceptId === link.targetConceptId && targetConceptId === link.sourceConceptId) {
+              // Restoring the old direction must not make a previous judgment current again.
+              kitFeedbackRequestRef.current += 1;
+              setKitFeedbackChecking(false);
+              setKitBuildFeedback(null);
+              setInlineKitFeedback(null);
+              setKitFeedbackPanel(null);
+            }
+          }, isCurrent);
         }}
         onDeleteLink={(linkId) =>
           trackMapEditorMutation(() => deleteLink(linkId))
@@ -4054,7 +4094,7 @@ function MapEditorShell({
   ) => Promise<void>;
   onCreateConcept: (label: string) => Promise<Concept>;
   onSaveConceptLabel: (conceptId: string, label: string) => Promise<void>;
-  onDeleteConcept: (conceptId: string) => Promise<void>;
+  onDeleteConcept: (conceptId: string, release?: MergeReleaseSelection) => Promise<void>;
   onCreateLink: (
     sourceConceptId: string,
     targetConceptId: string,
@@ -4096,6 +4136,8 @@ function MapEditorShell({
     type: "error" | "success";
     message: string;
   } | null>(null);
+  const [releasePreview, setReleasePreview] = useState<{ conceptId: string; plan: MergeReleasePreview } | null>(null);
+  const releaseBusy = useRef(false);
   const kitCheckButtonRef = useRef<HTMLButtonElement | null>(null);
   const [kitDrafts, setKitDrafts] = useState<readonly TemporaryConnector[]>([]);
   const [linkCreation, setLinkCreation] = useState<{
@@ -4290,7 +4332,7 @@ function MapEditorShell({
   }
 
   function cancelDrawer() {
-    if (clientStale || drawerSaving || !discardSbLinkName()) return;
+    if (clientStale || drawerSaving || !discardSbLinkName()) return false;
     if (drawerFeedback?.type !== "success") {
       const cancellation =
         drawer.kind === "add-concept"
@@ -4308,6 +4350,17 @@ function MapEditorShell({
         void onCancelOperation(cancellation[0], cancellation[1]);
     }
     closeDrawer();
+    return true;
+  }
+
+  function beforeOpenMerge() {
+    if (drawer.kind === "closed") return true;
+    const hasUnsavedInput = drawer.kind === "add-concept" ? conceptLabel !== ""
+      : drawer.kind === "add-link" ? linkLabel !== ""
+      : drawer.kind === "edit-concept" ? conceptLabel !== activeConcept?.label
+      : linkLabel !== activeLink?.label;
+    if (hasUnsavedInput && !window.confirm("未保存の入力を破棄して、マージ欄を開きますか？")) return false;
+    return cancelDrawer();
   }
 
   function openAddConcept() {
@@ -4327,25 +4380,23 @@ function MapEditorShell({
   }
 
   const canReturnKitParts = isLearner && map.type === "KB" && !readOnly;
+  const deletion = useMapDeletion([map, activeConcept, activeLink, canEditConceptStructure, canReturnKitParts],
+    interactionLocked || clientStale || drawerSaving || isSaving || !!reconnectionDraft || !!linkCreation);
+  function deletionContext() {
+    const context = captureObservationContext(map.sessionId ?? "");
+    return () => isObservationContextCurrent(context) && !isExperimentClientStale();
+  }
   const keepNameInput = saveStatus === "unverified" && map.type !== "KB" && map.status === "DRAFT";
 
-  async function returnKitConcept() {
-    if (!activeConcept || drawerSaving || interactionLocked) return;
+  function returnKitConcept() {
+    if (!activeConcept || drawerSaving || interactionLocked || !canReturnKitParts) return;
     const conceptId = activeConcept.id;
     if (map.links.some((link) => link.sourceConceptId === conceptId || link.targetConceptId === conceptId)) {
       setDrawerFeedback({ type: "error", message: "この概念に接続しているリンクを先にパレットに戻してください。" });
       return;
     }
-    setDrawerSaving(true);
-    setDrawerFeedback(null);
-    try {
-      await onDeleteConcept(conceptId);
-      setDrawer({ kind: "closed" });
-    } catch (error) {
-      setDrawerFeedback({ type: "error", message: error instanceof Error ? error.message : "概念を戻せませんでした。" });
-    } finally {
-      setDrawerSaving(false);
-    }
+    deletion.ask(conceptDeletion(activeConcept, map.links, true),
+      () => commitDrawerDeletion(() => onDeleteConcept(conceptId)), undefined, deletionContext());
   }
 
   function openConceptEditor(concept: Concept) {
@@ -4423,46 +4474,68 @@ function MapEditorShell({
     }
   }
 
-  async function handleConceptDelete() {
-    if (
-      !activeConcept ||
-      drawerSaving ||
-      interactionLocked ||
-      !canEditConceptStructure
-    ) {
-      return;
-    }
-    if (
-      !window.confirm(
-        activeConcept.isMergeResult &&
-          map.type === "INTEGRATION" &&
-          ["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(
-            map.sessionProtocolKey ?? "",
-          )
-          ? mergeReleaseNotice
-          : `「${activeConcept.label}」を削除しますか？この概念に接続するリンク${map.links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。`,
-      )
-    ) {
-      void onCancelOperation("DELETE_CONCEPT", activeConcept.id);
-      return;
-    }
+  const canReleaseMerge = map.type === "INTEGRATION" &&
+    ["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(map.sessionProtocolKey ?? "");
+  const mergeReleaseBlocked = interactionLocked || clientStale || !canEditConceptStructure || !canReleaseMerge;
 
+  async function openMergeRelease() {
+    if (!activeConcept?.isMergeResult || mergeReleaseBlocked || drawerSaving || releaseBusy.current) return;
+    if (conceptLabel !== activeConcept.label &&
+      !window.confirm("未保存の概念名を破棄して、マージ解除を確認しますか？")) return;
+    releaseBusy.current = true;
     setDrawerSaving(true);
     setDrawerFeedback(null);
     try {
-      await onDeleteConcept(activeConcept.id);
-      setDrawer({ kind: "closed" });
+      const response = await apiFetch("/api/concepts/" + encodeURIComponent(activeConcept.id) + "/merge-release", { cache: "no-store" });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(failure?.message ?? "マージ解除の内容を確認できませんでした。");
+      }
+      const plan = await response.json() as MergeReleasePreview;
+      setReleasePreview({ conceptId: activeConcept.id, plan });
     } catch (error) {
-      setDrawerFeedback({
-        type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : `概念を削除できませんでした。時間をおいて再度お試しください。`,
-      });
+      setDrawerFeedback({ type: "error", message: error instanceof Error ? error.message : "マージ解除を確認できませんでした。" });
+    } finally {
+      releaseBusy.current = false;
+      setDrawerSaving(false);
+    }
+  }
+
+  async function confirmMergeRelease(selection: MergeReleaseSelection) {
+    if (!releasePreview || activeConcept?.id !== releasePreview.conceptId ||
+      mergeReleaseBlocked || drawerSaving || releaseBusy.current) {
+      throw new Error("現在はマージを解除できません。");
+    }
+    releaseBusy.current = true;
+    setDrawerSaving(true);
+    try {
+      await onDeleteConcept(releasePreview.conceptId, selection);
+      setReleasePreview(null);
+      setDrawer({ kind: "closed" });
+      setDrawerFeedback(null);
+    } finally {
+      releaseBusy.current = false;
+      setDrawerSaving(false);
+    }
+  }
+
+  async function commitDrawerDeletion(remove: () => Promise<void>) {
+    setDrawerSaving(true);
+    setDrawerFeedback(null);
+    try {
+      await remove();
+      setDrawer({ kind: "closed" });
     } finally {
       setDrawerSaving(false);
     }
+  }
+
+  function handleConceptDelete() {
+    if (!activeConcept || activeConcept.isSeed || activeConcept.isMergeResult || !canEditConceptStructure) return;
+    const id = activeConcept.id;
+    deletion.ask({ ...conceptDeletion(activeConcept, map.links, false, conceptDisplayLabelsById), unsavedName: conceptLabel !== activeConcept.label },
+      () => commitDrawerDeletion(() => onDeleteConcept(id)),
+      () => { void onCancelOperation("DELETE_CONCEPT", id); }, deletionContext());
   }
 
   function startLinkCreation(event: FormEvent<HTMLFormElement>) {
@@ -4517,6 +4590,39 @@ function MapEditorShell({
     }
   }
 
+  const canReverseLink = isLearner && map.status === "DRAFT" &&
+    (map.type === "PRIOR" || map.type === "KB" || map.type === "INTEGRATION") && !readOnly;
+  const reverseLinkDisabled = !activeLink || !activeLink.sourceConceptId || !activeLink.targetConceptId ||
+    activeLink.sourceConceptId === activeLink.targetConceptId ||
+    isSaving || interactionLocked || clientStale || submitting || kitFeedbackChecking ||
+    saveStatus === "unverified" || reconnectionBlocked || validReconnection !== null ||
+    linkCreation !== null || kitDrafts.length > 0;
+
+  async function handleLinkReverse() {
+    if (!canReverseLink || reverseLinkDisabled || !activeLink) return;
+    const context = captureObservationContext(map.sessionId ?? "", true);
+    setDrawerFeedback(null);
+    setDrawerSaving(true);
+    try {
+      await onReconnectLink(activeLink, activeLink.targetConceptId, activeLink.sourceConceptId, {
+        sourceConceptId: activeLink.sourceConceptId,
+        targetConceptId: activeLink.targetConceptId,
+      });
+      if (isObservationContextCurrent(context)) {
+        setDrawerFeedback({ type: "success", message: "リンクの向きを反転しました。" });
+      }
+    } catch (error) {
+      if (isObservationContextCurrent(context)) {
+        setDrawerFeedback({
+          type: "error",
+          message: error instanceof Error ? error.message : "リンクの向きを反転できませんでした。",
+        });
+      }
+    } finally {
+      setDrawerSaving(false);
+    }
+  }
+
   async function handleLinkLabelSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const label = linkLabel.trim();
@@ -4564,31 +4670,14 @@ function MapEditorShell({
     }
   }
 
-  async function handleLinkDelete() {
-    if (!activeLink || drawerSaving || interactionLocked) return;
-    if (!canReturnKitParts && !(sbLinkEditor
-      ? confirmSbLinkDeletion(activeLink.label, linkLabel)
-      : window.confirm(`「${activeLink.label}」を削除しますか？`))) {
-      void onCancelOperation("DELETE_LINK", activeLink.id);
-      return;
-    }
-
-    setDrawerSaving(true);
-    setDrawerFeedback(null);
-    try {
-      await onDeleteLink(activeLink.id);
-      setDrawer({ kind: "closed" });
-    } catch (error) {
-      setDrawerFeedback({
-        type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "リンクを削除できませんでした。時間をおいて再度お試しください。",
-      });
-    } finally {
-      setDrawerSaving(false);
-    }
+  function handleLinkDelete() {
+    if (!activeLink) return;
+    const id = activeLink.id;
+    deletion.ask(linkDeletion(activeLink, map.concepts, canReturnKitParts,
+      !canReturnKitParts && linkLabel !== activeLink.label, conceptDisplayLabelsById),
+      () => commitDrawerDeletion(() => onDeleteLink(id)),
+      canReturnKitParts ? undefined : () => { void onCancelOperation("DELETE_LINK", id); },
+      deletionContext());
   }
 
   async function handleSubmitMap() {
@@ -4684,7 +4773,7 @@ function MapEditorShell({
             </div>
           );
   const feedbackResult = visibleKitFeedback && (
-    <section className={experimentKB ? "tutorial-kit-feedback learner-kb-feedback" : "kit-feedback-inline"} aria-label="Kit-Buildの判定結果">
+    <section className={experimentKB ? "tutorial-kit-feedback learner-kb-feedback kb-feedback-compact" : "kit-feedback-inline"} tabIndex={experimentKB ? 0 : undefined} aria-label="Kit-Buildの判定結果">
       <div
         role="status"
         className={experimentKB ? "kit-feedback-dialog-content" : undefined}
@@ -4842,11 +4931,31 @@ function MapEditorShell({
     </p>
   ) : null;
 
+  const submissionNotices = (
+    <>
+      {clientStale && (
+        <p className="map-editor-submit-feedback is-error" role="alert">
+          {staleEditorMessage}
+        </p>
+      )}
+      {submitFeedback && (!clientStale || submitFeedback.confirmed) && (
+        <p
+          className={`map-editor-submit-feedback is-${submitFeedback.type}`}
+          role={submitFeedback.type === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {submitFeedback.message}
+        </p>
+      )}
+    </>
+  );
+
   return (
-    <MapBoard enabled={toolbarZoom} kind={map.type}>
+    <MapBoard enabled={toolbarZoom} kind={map.type} kitOnly={integrationDisplaySettings?.integrationKitDisplayMode === "kit_only"}>
     <main
       className={`map-editor-page${map.sessionProtocolKey==="SBKB_INTEGRATION_V1" ? " is-experiment" : ""} is-${map.type.toLowerCase()}${isLearner ? " is-learner" : ""}${integrationDeadlineLabel ? " has-integration-deadline" : ""}`}
     >
+      {deletion.dialog}
       <header className="map-editor-header">
         <div className="map-editor-title">
           {toolbarZoom && <a className="board-home" aria-label={map.sessionId ? "セッション画面へ戻る" : "トップへ戻る"}
@@ -4863,7 +4972,14 @@ function MapEditorShell({
           {!isLearner && <span>{map.type === "GOAL" ? "ゴールマップ" : mapTitle}</span>}
         </div>
         <LearnerMapActions withViewControls={showToolbarZoom}>
-          {experimentLayout && <BoardTools>{creationTools}</BoardTools>}
+          {experimentLayout && (
+            <BoardTools beforeOpenMerge={beforeOpenMerge} mergeObscured={drawer.kind !== "closed"}
+              mergeDisabled={interactionLocked || clientStale || isSaving || linkCreationSaving ||
+                !!linkCreation || !!reconnectionDraft || kitDrafts.length > 0}
+            >
+              {creationTools}
+            </BoardTools>
+          )}
           {showToolbarZoom && (
             <LearnerMapViewActions history={historyActions} zoomTargetRef={setZoomTarget} />
           )}
@@ -4943,24 +5059,12 @@ function MapEditorShell({
                     : "提出"}
             </button>
           )}
-          {clientStale && (
-            <p className="map-editor-submit-feedback is-error" role="alert">
-              {staleEditorMessage}
-            </p>
-          )}
-          {submitFeedback && (!clientStale || submitFeedback.confirmed) && (
-            <p
-              className={`map-editor-submit-feedback is-${submitFeedback.type}`}
-              role={submitFeedback.type === "error" ? "alert" : "status"}
-              aria-live="polite"
-            >
-              {submitFeedback.message}
-            </p>
-          )}
+          {!toolbarZoom && submissionNotices}
         </LearnerMapActions>
       </header>
 
       {toolbarZoom && incompleteLinkWarning}
+      {toolbarZoom && submissionNotices}
 
       {(toolbarZoom || reserveIntegrationDeadlineLayout) && (
         <div className="map-editor-deadline-notices">
@@ -5042,12 +5146,9 @@ function MapEditorShell({
           {!experimentLayout && creationTools}
           {linkCreation && (
             <div className="map-editor-link-creation-status" role="status">
-              <span>
-                「{linkCreation.label}」
-                {map.type === "GOAL" && !onLinkPositionSave
-                  ? "の両端を概念へ接続してください。"
-                  : `の中央をドラッグして配置し、両端を概念へ接続してください。`}
-              </span>
+              {map.type === "GOAL" && !onLinkPositionSave && (
+                <span>「{linkCreation.label}」の両端を概念へ接続してください。</span>
+              )}
               <button
                 type="button"
                 disabled={clientStale || linkCreationSaving || additionalBusy}
@@ -5091,12 +5192,6 @@ function MapEditorShell({
               : undefined}
             showZoomControls={(isLearner || map.type === "GOAL") && !submittedGraphUnverified}
             zoomControlsTarget={showToolbarZoom ? zoomTarget : undefined}
-            allowMergeRelease={
-              map.type === "INTEGRATION" &&
-              ["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(
-                map.sessionProtocolKey ?? "",
-              )
-            }
             concepts={map.concepts}
             displayLabelsByConceptId={conceptDisplayLabelsById}
             links={map.links}
@@ -5124,6 +5219,8 @@ function MapEditorShell({
             onPositionSave={onPositionSave}
             onLinkPositionSave={onLinkPositionSave}
             practiceLinkResults={visibleKitLinkResults}
+            practiceLinkHints={experimentKB && visibleKitFeedback?.draftKey === null
+              ? readKitLinkHints(visibleKitFeedback.result, visibleKitLinkResults) : undefined}
             kitMismatchLabel="誤接続"
             onPracticeKitDraftsChange={map.type === "KB" || protectIntegrationKitDrafts ? setKitDrafts : undefined}
             learnerConnectionGestures={reconnectionAllowed}
@@ -5156,6 +5253,15 @@ function MapEditorShell({
           />
         </div>
 
+        {releasePreview && (
+          <MergeReleaseDialog
+            plan={releasePreview.plan}
+            conceptLabels={conceptDisplayLabelsById ?? new Map(map.concepts.map(({ id, label }) => [id, label]))}
+            disabled={mergeReleaseBlocked || activeConcept?.id !== releasePreview.conceptId}
+            onCancel={() => setReleasePreview(null)}
+            onConfirm={confirmMergeRelease}
+          />
+        )}
         {sbLinkEditor && activeLink ? (
           <SbLinkEditorDrawer
             inputId="map-editor-link-edit-label"
@@ -5166,6 +5272,8 @@ function MapEditorShell({
             onChange={(value) => { setLinkLabel(value); setDrawerFeedback(null); }}
             onClose={cancelDrawer}
             onDisconnect={() => canvasFitRef.current?.editConnection?.(activeLink)}
+            onReverse={canReverseLink ? () => void handleLinkReverse() : undefined}
+            reverseDisabled={reverseLinkDisabled}
             onDelete={() => void handleLinkDelete()}
             onSave={(event) => void handleLinkLabelSave(event)}
             disabled={drawerSaving || interactionLocked || !canEditLinkLabel}
@@ -5250,11 +5358,9 @@ function MapEditorShell({
                   disabled={drawerSaving || interactionLocked}
                   required
                 />
-                <p className="map-editor-drawer-hint">
-                  {map.type === "GOAL" && !onLinkPositionSave
-                    ? "リンク名を入力し、両端を概念へドラッグして接続します。"
-                    : "リンク名を入力して追加し、中央を配置してから両端を概念へドラッグします。"}
-                </p>
+                {map.type === "GOAL" && !onLinkPositionSave && (
+                  <p className="map-editor-drawer-hint">リンク名を入力し、両端を概念へドラッグして接続します。</p>
+                )}
                 <div className="map-editor-drawer-actions">
                   <button
                     type="button"
@@ -5316,25 +5422,18 @@ function MapEditorShell({
                     }
                   />
                   <div className="map-editor-drawer-actions">
-                    <button
-                      type="button"
-                      className="is-danger"
-                      disabled={
-                        drawerSaving ||
-                        interactionLocked ||
-                        (activeConcept.isMergeResult &&
-                          !(
-                            map.type === "INTEGRATION" &&
-                            ["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(
-                              map.sessionProtocolKey ?? "",
-                            )
-                          )) ||
-                        activeConcept.isSeed
-                      }
-                      onClick={() => void handleConceptDelete()}
-                    >
-                      削除
-                    </button>
+                    {activeConcept.isMergeResult && canReleaseMerge ? (
+                      <button type="button" disabled={mergeReleaseBlocked || drawerSaving}
+                        onClick={() => void openMergeRelease()}>
+                        マージを解除
+                      </button>
+                    ) : (
+                      <button type="button" className="is-danger"
+                        disabled={drawerSaving || interactionLocked || activeConcept.isSeed || activeConcept.isMergeResult}
+                        onClick={() => void handleConceptDelete()}>
+                        削除
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={
@@ -5358,7 +5457,7 @@ function MapEditorShell({
                       ["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(
                         map.sessionProtocolKey ?? "",
                       )
-                        ? mergeReleaseNotice
+                        ? "選択した概念の直近のマージを解除できます。"
                         : "マージの履歴を保持するため、この概念は削除できません。"}
                     </p>
                   )}
@@ -5375,6 +5474,8 @@ function MapEditorShell({
                   : undefined}
                 editDisabled={drawerSaving || interactionLocked ||
                   validReconnection !== null || linkCreation !== null}
+                onReverse={canReverseLink ? () => void handleLinkReverse() : undefined}
+                reverseDisabled={reverseLinkDisabled}
                 onReturn={() => void handleLinkDelete()}
                 returnDisabled={drawerSaving || interactionLocked}
               />
@@ -5391,6 +5492,8 @@ function MapEditorShell({
                 </p>
                 {reconnectionAllowed && <button type="button" disabled={drawerSaving || interactionLocked || validReconnection !== null || linkCreation !== null}
                   onClick={() => canvasFitRef.current?.editConnection?.(activeLink)}>接続を編集</button>}
+                {canReverseLink && <button type="button" disabled={reverseLinkDisabled}
+                  onClick={() => void handleLinkReverse()}>向きを反転</button>}
                 {canEditLinkLabel || keepNameInput ? (
                   <>
                     <label htmlFor="map-editor-link-edit-label">
@@ -5630,6 +5733,7 @@ export function ConceptCanvas({
   displayLabelsByConceptId,
   links,
   practiceLinkResults,
+  practiceLinkHints,
   kitFeedback,
   kitMismatchLabel = "不一致",
   kitDefinitionName,
@@ -5692,6 +5796,7 @@ export function ConceptCanvas({
   displayLabelsByConceptId?: ReadonlyMap<string, string>;
   links: MapLink[];
   practiceLinkResults?: ReadonlyMap<string, boolean>;
+  practiceLinkHints?: ReadonlyMap<string, KitLinkHint>;
   kitFeedback?: React.ReactNode;
   kitMismatchLabel?: string;
   kitDefinitionName: string | null;
@@ -5788,6 +5893,7 @@ export function ConceptCanvas({
   const restoredView = deadlineLayout?.restore;
   const board = useMapBoard();
   const boardCanvas = !!board && zoomControlsTarget !== undefined;
+  const backgroundPan = useBoardBackgroundPan(boardCanvas);
   const [localMaterialsOpen, setMaterialsOpen] = useState(restoredView?.materialsOpen ?? false);
   const [materialsSize, setMaterialsSize] = useState(restoredView?.materialsSize ?? 2);
   const materialsId = useId();
@@ -5867,12 +5973,14 @@ export function ConceptCanvas({
   );
   const [linkReconnectFeedback, setLinkReconnectFeedback] =
     useState<LinkReconnectFeedback | null>(null);
-  const [confirmingDeleteLinkId, setConfirmingDeleteLinkId] = useState<
-    string | null
-  >(null);
   const [deletingLinkId, setDeletingLinkId] = useState<string | null>(null);
-  const [linkDeleteFeedback, setLinkDeleteFeedback] =
-    useState<LinkDeleteFeedback | null>(null);
+  const canvasDeletion = useMapDeletion([mapId, concepts, links, selectedLinkId, canEditConceptStructure, canEditLinkLabel],
+    readOnly || positionSaving || labelSaving || linkLabelSaving || reconnectingLinkId !== null ||
+    deletingConceptId !== null || deletingLinkId !== null);
+  function canvasDeletionContext() {
+    const context = captureObservationContext("");
+    return () => isObservationContextCurrent(context);
+  }
   const [kitTemporaryConnectors, setKitTemporaryConnectors] = useState<
     TemporaryConnector[]
   >([]);
@@ -6090,10 +6198,9 @@ export function ConceptCanvas({
   const temporaryConnectors = activeReconnectionDraft ? [...creationConnectors, activeReconnectionDraft] : creationConnectors;
   // Reveal a newly placed link or a link after explicit zoom without moving its stored position.
   // Only the narrow full-screen board needs this correction. Manual pan and drag remain independent.
-  const revealDraftRef = useRef<{ id: string; zoom: number; width: number; height: number; retry: boolean; error: string | null } | null>(null);
+  const revealDraftRef = useRef<{ id: string; zoom: number; width: number; height: number; retry: boolean } | null>(null);
   const latestKitDraftId = kitTemporaryConnectors.at(-1)?.id;
   const latestAnyDraftId = temporaryConnectors.at(-1)?.id;
-  const latestAnyDraftError = temporaryConnectors.at(-1)?.error ?? null;
   useLayoutEffect(() => {
     const viewport = canvasViewportRef.current;
     const root = viewport?.closest(".learner-board");
@@ -6101,7 +6208,6 @@ export function ConceptCanvas({
     const latestDraftId = extreme ? latestAnyDraftId : latestKitDraftId;
     const width = extreme ? root.clientWidth : 0;
     const height = extreme ? root.clientHeight : 0;
-    const error = extreme ? latestAnyDraftError : null;
     // Do not adjust the view while a pointer gesture is in progress.
     if (extreme && (draggingConceptId !== null || draggingConnector || connectionPreview)) return;
     if (!boardCanvas || readOnly || !latestDraftId || !viewport || !root ||
@@ -6110,9 +6216,9 @@ export function ConceptCanvas({
       return;
     }
     const previous = revealDraftRef.current;
-    if (previous?.id === latestDraftId && previous.zoom === canvasZoom && previous.width === width && previous.height === height && previous.error === error &&
+    if (previous?.id === latestDraftId && previous.zoom === canvasZoom && previous.width === width && previous.height === height &&
         !(previous.retry && (extreme ? !board?.panel : !materialsOpen))) return;
-    revealDraftRef.current = { id: latestDraftId, zoom: canvasZoom, width, height, retry: false, error };
+    revealDraftRef.current = { id: latestDraftId, zoom: canvasZoom, width, height, retry: false };
     const connector = connectorElementsRef.current.get(latestDraftId);
     if (!connector) return;
     const controls = [...connector.querySelectorAll<HTMLElement>(
@@ -6190,7 +6296,7 @@ export function ConceptCanvas({
       revealDraftRef.current.retry = true;
       board.toggle(board.panel);
     }
-  }, [boardCanvas, readOnly, latestKitDraftId, latestAnyDraftId, latestAnyDraftError, canvasZoom, materialsOpen, board, canvasViewportSize.width, canvasViewportSize.height, draggingConceptId, draggingConnector, connectionPreview]);
+  }, [boardCanvas, readOnly, latestKitDraftId, latestAnyDraftId, canvasZoom, materialsOpen, board, canvasViewportSize.width, canvasViewportSize.height, draggingConceptId, draggingConnector, connectionPreview]);
   const automaticLinkCenters = useLinkLabelPlacement({
     mapId, enabled: autoPlaceLinkLabels,
     paused: readOnly || positionSaving || draggingConceptId !== null || draggingConnector ||
@@ -6630,10 +6736,7 @@ export function ConceptCanvas({
         },
       ];
     });
-    setPaletteFeedback({
-      type: "success",
-      message: `「${item.label}」の中央を配置し、両端を概念へ接続してください。`,
-    });
+    setPaletteFeedback(null);
   }
 
   function handleCanvasDragOver(event: ReactDragEvent<HTMLDivElement>) {
@@ -6819,16 +6922,6 @@ export function ConceptCanvas({
       [connection.endpoint === "source" ? "sourceConceptId" : "targetConceptId"]: conceptId,
       error: null,
     };
-    // Keep the occupied handle in place while only one end is attached.
-    // When the other end is attached, the previously occupied end is the source.
-    if (
-      learnerConnectionGestures &&
-      !connector.sourceConceptId && connector.targetConceptId &&
-      connection.endpoint === "source"
-    ) {
-      updated.sourceConceptId = connector.targetConceptId;
-      updated.targetConceptId = conceptId;
-    }
     if (updated.sourceConceptId && updated.sourceConceptId === updated.targetConceptId) {
       const rejected = { ...connector, error: "同じ概念には両端を接続できません。別の概念を選んでください。" };
       if (connector.kind === "reconnect") onReconnectionUpdate?.(rejected);
@@ -7074,8 +7167,6 @@ export function ConceptCanvas({
     setReconnectSourceConceptId(link.sourceConceptId);
     setReconnectTargetConceptId(link.targetConceptId);
     setLinkReconnectFeedback(null);
-    setConfirmingDeleteLinkId(null);
-    setLinkDeleteFeedback(null);
   }
   const selectLinkRef = useRef(selectLink);
   useLayoutEffect(() => { selectLinkRef.current = selectLink; });
@@ -7098,8 +7189,6 @@ export function ConceptCanvas({
     setReconnectSourceConceptId("");
     setReconnectTargetConceptId("");
     setLinkReconnectFeedback(null);
-    setConfirmingDeleteLinkId(null);
-    setLinkDeleteFeedback(null);
   }
 
   function cancelLinkReconnect(link: MapLink) {
@@ -7120,7 +7209,6 @@ export function ConceptCanvas({
     if (
       reconnectingLinkId !== null ||
       linkLabelSaving ||
-      confirmingDeleteLinkId !== null ||
       deletingLinkId !== null ||
       (reconnectSourceConceptId === link.sourceConceptId &&
         reconnectTargetConceptId === link.targetConceptId)
@@ -7167,26 +7255,18 @@ export function ConceptCanvas({
   }
 
   function beginLinkDeleteConfirmation(link: MapLink) {
-    if (
-      linkLabelSaving ||
-      reconnectingLinkId !== null ||
-      deletingLinkId !== null
-    ) {
-      return;
-    }
-
-    setConfirmingDeleteLinkId(link.id);
-    setLinkDeleteFeedback(null);
-  }
-
-  function cancelLinkDeleteConfirmation() {
-    if (deletingLinkId !== null) return;
-    if (confirmingDeleteLinkId) {
-      onCancelOperation?.("DELETE_LINK", confirmingDeleteLinkId);
-    }
-
-    setConfirmingDeleteLinkId(null);
-    setLinkDeleteFeedback(null);
+    canvasDeletion.ask(linkDeletion(link, concepts, mapType === "KB",
+      canEditLinkLabel && editingLinkLabel !== link.label, displayLabelsByConceptId),
+    async () => {
+      setDeletingLinkId(link.id);
+      try {
+        await onLinkDelete(link.id);
+        setSelectedLinkId(null);
+        setEditingLinkLabel("");
+      } finally {
+        setDeletingLinkId(null);
+      }
+    }, () => { onCancelOperation?.("DELETE_LINK", link.id); }, canvasDeletionContext());
   }
 
   async function handleLinkLabelSubmit(
@@ -7240,43 +7320,6 @@ export function ConceptCanvas({
       });
     } finally {
       setLinkLabelSaving(false);
-    }
-  }
-
-  async function handleLinkDelete(link: MapLink) {
-    if (
-      confirmingDeleteLinkId !== link.id ||
-      linkLabelSaving ||
-      reconnectingLinkId !== null ||
-      deletingLinkId !== null
-    ) {
-      return;
-    }
-
-    setDeletingLinkId(link.id);
-    setLinkDeleteFeedback({
-      linkId: link.id,
-      type: "deleting",
-      message: "リンクを削除中…",
-    });
-
-    try {
-      await onLinkDelete(link.id);
-      setSelectedLinkId(null);
-      setEditingLinkLabel("");
-      setConfirmingDeleteLinkId(null);
-      setLinkDeleteFeedback(null);
-    } catch (error) {
-      setLinkDeleteFeedback({
-        linkId: link.id,
-        type: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "リンクを削除できませんでした。時間をおいて再度お試しください。",
-      });
-    } finally {
-      setDeletingLinkId(null);
     }
   }
 
@@ -7342,7 +7385,20 @@ export function ConceptCanvas({
     }
 
     setDeleteFeedback(null);
-    setConfirmingDeleteConceptId(concept.id);
+    if (concept.isMergeResult && allowMergeRelease) {
+      setConfirmingDeleteConceptId(concept.id);
+      return;
+    }
+    canvasDeletion.ask(conceptDeletion(concept, links, false, displayLabelsByConceptId), async () => {
+      deletingConceptRef.current = concept.id;
+      setDeletingConceptId(concept.id);
+      try {
+        await onConceptDelete(concept.id);
+      } finally {
+        deletingConceptRef.current = null;
+        setDeletingConceptId(null);
+      }
+    }, () => { onCancelOperation?.("DELETE_CONCEPT", concept.id); }, canvasDeletionContext());
   }
 
   function cancelConceptDelete() {
@@ -7965,7 +8021,7 @@ export function ConceptCanvas({
             <button type="button" className="session-secondary-button integration-materials-toggle"
               aria-controls={materialsId} aria-expanded={materialsOpen}
               onClick={() => setMaterialsOpen((open) => !open)}>
-              {materialsOpen ? "資料を閉じる" : "資料を開く"}
+              {(kitOnly ? "キット" : "資料") + (materialsOpen ? "を閉じる" : "を開く")}
             </button>
           </div>
         )}
@@ -8154,6 +8210,7 @@ export function ConceptCanvas({
             ) : connectionPreview ? (
               <p>
                 選択したリンクの端を接続する概念へドラッグしてください。
+                {connectionPreview.endpoint === "source" ? " 始点を接続中。" : " 終点を接続中。"}
                 {connectionPreview.hoveredConceptId
                   ? ` 接続先候補：${conceptsById.get(connectionPreview.hoveredConceptId)?.label ?? "概念"}。離すと接続します。`
                   : ""}{" "}
@@ -8162,12 +8219,12 @@ export function ConceptCanvas({
             ) : (
               pendingConnectors.map((connector) => (
                 <p key={connector.id}>
-                  「{connector.label}」：
+                  「{connector.label}」の始点：
                   {connector.sourceConceptId
                     ? (conceptsById.get(connector.sourceConceptId)?.label ??
                       "接続済み")
                     : "未接続"}{" "}
-                  →{" "}
+                  {" → 終点："}
                   {connector.targetConceptId
                     ? (conceptsById.get(connector.targetConceptId)?.label ??
                       "接続済み")
@@ -8190,13 +8247,13 @@ export function ConceptCanvas({
       {showZoomControls && (zoomControlsTarget === undefined
         ? zoomControls
         : zoomControlsTarget && createPortal(zoomControls, zoomControlsTarget))}
-      {boardCanvas && <PanSurface viewport={canvasViewportRef} />}
       {boardCanvas && mapType === "INTEGRATION" && integrationNodeColorMode === "by_origin" && (
         <div className="board-legend" aria-label="概念の配色"><span>通常</span><span>KB由来</span><span>マージ済み</span></div>
       )}
       <div
         className="concept-canvas-viewport"
         ref={canvasViewportRef}
+        {...backgroundPan}
         role="region"
         aria-label={`概念キャンバス。横スクロールして右側へ移動できます。`}
         tabIndex={0}
@@ -8480,7 +8537,10 @@ export function ConceptCanvas({
             const link = links.find((candidate) => candidate.id === edge.id);
             if (!link) return null;
             const judged = practiceLinkResults?.get(edge.id);
-            const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" : "判定：" + kitMismatchLabel;
+            const hint = practiceLinkHints?.get(edge.id);
+            const hintLabel = hint && kitLinkHintLabels[hint];
+            const resultLabel = judged === undefined ? undefined : judged ? "判定：一致" :
+              "判定：" + kitMismatchLabel + (hintLabel ? "。 " + hintLabel : "");
             const center = displayedConnectorCenter(edge, geometry);
             return (
               <div
@@ -8501,6 +8561,7 @@ export function ConceptCanvas({
                   type="button"
                   className={`link-connector-handle is-source${connectionPreview?.kind === "saved" && connectionPreview.id === edge.id && connectionPreview.endpoint === "source" ? " is-connecting" : ""}`}
                   data-endpoint-label="始点"
+                  data-kb-hint={hint === "source" ? "match" : undefined}
                   aria-label={`${edge.label}の始点を再接続`}
                   disabled={readOnly || reconnectingLinkId === edge.id}
                   onPointerDown={(event) =>
@@ -8540,10 +8601,12 @@ export function ConceptCanvas({
                   )}
                   {edge.label}
                 </button>
+                {hintLabel && <span className="kb-link-hint" aria-hidden="true">{hintLabel}</span>}
                 <button
                   type="button"
                   className={`link-connector-handle is-target${connectionPreview?.kind === "saved" && connectionPreview.id === edge.id && connectionPreview.endpoint === "target" ? " is-connecting" : ""}`}
                   data-endpoint-label="矢印の先"
+                  data-kb-hint={hint === "target" ? "match" : undefined}
                   aria-label={`${edge.label}の矢印の先を再接続`}
                   disabled={readOnly || reconnectingLinkId === edge.id}
                   onPointerDown={(event) =>
@@ -8584,7 +8647,7 @@ export function ConceptCanvas({
                     y: connector.position.y,
                   })
                 }
-              />
+              ><span aria-hidden="true">始</span></button>
               <button
                 type="button"
                 className="link-connector-label"
@@ -8614,7 +8677,7 @@ export function ConceptCanvas({
                 type="button"
                 className={`link-connector-handle is-target${connector.targetConceptId ? " is-connected" : ""}${connectionPreview?.kind === "temporary" && connectionPreview.id === connector.id && connectionPreview.endpoint === "target" ? " is-connecting" : ""}`}
                 data-endpoint-label="矢印の先"
-                aria-label={`${connector.label}の矢印の先を接続${connector.targetConceptId ? "済み" : "、未接続"}`}
+                aria-label={`${connector.label}の終点（矢印の先）を接続${connector.targetConceptId ? "済み" : "、未接続"}`}
                 disabled={readOnly || connector.saving}
                 onPointerDown={(event) =>
                   beginConnection(event, "temporary", connector.id, "target", {
@@ -8622,7 +8685,7 @@ export function ConceptCanvas({
                     y: connector.position.y,
                   })
                 }
-              />
+              ><span aria-hidden="true">終</span></button>
               <button
                 type="button"
                 className="temporary-connector-cancel"
@@ -8990,7 +9053,6 @@ export function ConceptCanvas({
                   disabled={
                     linkLabelSaving ||
                     reconnectingLinkId === selectedLink.id ||
-                    confirmingDeleteLinkId === selectedLink.id ||
                     deletingLinkId === selectedLink.id
                   }
                   onChange={(event) => {
@@ -9013,7 +9075,6 @@ export function ConceptCanvas({
                   disabled={
                     linkLabelSaving ||
                     reconnectingLinkId === selectedLink.id ||
-                    confirmingDeleteLinkId === selectedLink.id ||
                     deletingLinkId === selectedLink.id
                   }
                   onChange={(event) => {
@@ -9036,7 +9097,6 @@ export function ConceptCanvas({
                 disabled={
                   linkLabelSaving ||
                   reconnectingLinkId === selectedLink.id ||
-                  confirmingDeleteLinkId === selectedLink.id ||
                   deletingLinkId === selectedLink.id ||
                   (reconnectSourceConceptId === selectedLink.sourceConceptId &&
                     reconnectTargetConceptId === selectedLink.targetConceptId)
@@ -9070,41 +9130,6 @@ export function ConceptCanvas({
               </p>
             )}
           </section>
-          {confirmingDeleteLinkId === selectedLink.id && (
-            <div
-              className="link-delete-confirmation"
-              role="group"
-              aria-label="リンク削除確認"
-            >
-              <p>このリンクを削除しますか？削除後は取り消せません。</p>
-              <div className="link-label-edit-actions">
-                <button
-                  className="link-delete-confirm-button"
-                  type="button"
-                  disabled={deletingLinkId === selectedLink.id}
-                  onClick={() => void handleLinkDelete(selectedLink)}
-                >
-                  {deletingLinkId === selectedLink.id ? "削除中…" : "削除する"}
-                </button>
-                <button
-                  type="button"
-                  disabled={deletingLinkId === selectedLink.id}
-                  onClick={cancelLinkDeleteConfirmation}
-                >
-                  キャンセル
-                </button>
-              </div>
-            </div>
-          )}
-          {linkDeleteFeedback?.linkId === selectedLink.id && (
-            <p
-              className={`link-label-edit-feedback is-${linkDeleteFeedback.type}`}
-              role={linkDeleteFeedback.type === "error" ? "alert" : "status"}
-              aria-live="polite"
-            >
-              {linkDeleteFeedback.message}
-            </p>
-          )}
         </form>
       )}
       {positionFeedback && (
@@ -9116,6 +9141,7 @@ export function ConceptCanvas({
           {positionFeedback.message}
         </p>
       )}
+      {canvasDeletion.dialog}
       <p className="canvas-caption">
         {readOnly
           ? "提出済みマップは読み取り専用です。"
@@ -9321,6 +9347,7 @@ export function IntegrationConceptMergeForm({
 }) {
   const [firstConceptId, setFirstConceptId] = useState("");
   const [secondConceptId, setSecondConceptId] = useState("");
+  const [nameSourceId, setNameSourceId] = useState("");
   const [label, setLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<
@@ -9347,27 +9374,19 @@ export function IntegrationConceptMergeForm({
     firstConcept.id !== secondConcept.id &&
     label.trim().length > 0;
 
-  function updateFirstConcept(conceptId: string) {
-    const nextFirst = concepts.find((concept) => concept.id === conceptId);
-    setFirstConceptId(conceptId);
-    onSelectionChange?.([conceptId, secondConceptId]);
-    setLabel(
-      nextFirst && secondConcept && nextFirst.label === secondConcept.label
-        ? nextFirst.label
-        : "",
-    );
-    setFeedback(undefined);
-  }
+  function updateConcept(slot: "first" | "second", conceptId: string) {
+    const previousId = slot === "first" ? firstConceptId : secondConceptId;
+    const otherId = slot === "first" ? secondConceptId : firstConceptId;
+    if (slot === "first") setFirstConceptId(conceptId);
+    else setSecondConceptId(conceptId);
+    onSelectionChange?.(slot === "first" ? [conceptId, otherId] : [otherId, conceptId]);
 
-  function updateSecondConcept(conceptId: string) {
-    const nextSecond = concepts.find((concept) => concept.id === conceptId);
-    setSecondConceptId(conceptId);
-    onSelectionChange?.([firstConceptId, conceptId]);
-    setLabel(
-      firstConcept && nextSecond && firstConcept.label === nextSecond.label
-        ? firstConcept.label
-        : "",
-    );
+    // Keep a manually edited name while its original selection remains.
+    if (!nameSourceId || nameSourceId === previousId) {
+      const nextSource = concepts.find((concept) => concept.id === (otherId || conceptId));
+      setNameSourceId(nextSource?.id ?? "");
+      setLabel(nextSource?.label ?? "");
+    }
     setFeedback(undefined);
   }
 
@@ -9384,7 +9403,7 @@ export function IntegrationConceptMergeForm({
       displayLabelsByConceptId?.get(secondConcept.id) ?? secondConcept.label;
     const confirmed = window.confirm(
       `「${firstDisplayLabel}」と「${secondDisplayLabel}」をマージし、「${finalLabel}」として表示します。
-${practice ? "練習では、マージ後に元の2つの概念へ戻すことはできません。マージしますか？" : "元の概念はマージ済み状態で保持されます。確定しますか？"}`,
+${practice ? "元の概念はマージ解除に備えて保持されます。マージしますか？" : "元の概念はマージ済み状態で保持されます。確定しますか？"}`,
     );
     if (!confirmed) {
       void onCancel();
@@ -9397,6 +9416,7 @@ ${practice ? "練習では、マージ後に元の2つの概念へ戻すこと�
       await onMerge([firstConcept.id, secondConcept.id], finalLabel);
       setFirstConceptId("");
       setSecondConceptId("");
+      setNameSourceId("");
       setLabel("");
       setFeedback({ type: "success", message: "概念をマージしました。" });
     } catch (error) {
@@ -9435,7 +9455,7 @@ ${practice ? "練習では、マージ後に元の2つの概念へ戻すこと�
             概念A
             <select
               value={firstConceptId}
-              onChange={(event) => updateFirstConcept(event.target.value)}
+              onChange={(event) => updateConcept("first", event.target.value)}
               disabled={saving || disabled}
               required
             >
@@ -9455,7 +9475,7 @@ ${practice ? "練習では、マージ後に元の2つの概念へ戻すこと�
             概念B
             <select
               value={secondConceptId}
-              onChange={(event) => updateSecondConcept(event.target.value)}
+              onChange={(event) => updateConcept("second", event.target.value)}
               disabled={saving || disabled}
               required
             >
@@ -9652,7 +9672,7 @@ function AddLinkForm({
     setFeedback({
       type: "success",
       message:
-        `リンクをキャンバスへ追加しました。中央を配置し、両端を概念へ接続してください。`,
+        `リンクをキャンバスへ追加しました。`,
     });
   }
 

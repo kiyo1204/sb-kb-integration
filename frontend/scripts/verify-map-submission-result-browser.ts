@@ -1123,10 +1123,15 @@ try {
                 await release.promise;
                 return json(route, graph.links[0]);
               }
+              if (path === "/api/concepts/" + mergedId + "/merge-release" && request.method() === "GET") {
+                return json(route, { revision: "synthetic",
+                  sources: graphFixture(now).concepts.slice(0, 2).map(({ id, label }) => ({ id, label })), choices: [] });
+              }
               if (
                 path === "/api/concepts/" + mergedId &&
                 request.method() === "DELETE"
               ) {
+                assert.deepEqual(request.postDataJSON().mergeRelease, { revision: "synthetic", assignments: [] });
                 graph = graphFixture(now);
                 held.resolve();
                 await release.promise;
@@ -2302,8 +2307,10 @@ try {
                   .press("Enter");
                 await page
                   .locator(".map-editor-drawer")
-                  .getByRole("button", { name: "削除", exact: true })
+                  .getByRole("button", { name: "マージを解除", exact: true })
                   .click();
+                await page.getByRole("dialog", { name: "マージを解除", exact: true })
+                  .getByRole("button", { name: "解除を確定", exact: true }).click();
               } else {
                 await (await prepareMerge(page)).click();
               }

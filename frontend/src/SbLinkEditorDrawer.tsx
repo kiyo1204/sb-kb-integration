@@ -1,9 +1,9 @@
-import { useId, type FormEvent } from "react";
+import { useId, type FormEvent, type ReactNode } from "react";
 
 // Presentation only. Each parent owns its existing graph, save and cancellation contract.
 export default function SbLinkEditorDrawer({
-  label, value, sourceLabel, targetLabel, onChange, onClose, onDisconnect, onDelete, onSave,
-  inputId, disabled = false, closeDisabled = false, disconnectDisabled = false, saving = false, feedback,
+  label, value, sourceLabel, targetLabel, onChange, onClose, onDisconnect, onReverse, onDelete, onSave,
+  inputId, disabled = false, closeDisabled = false, disconnectDisabled = false, reverseDisabled = false, directionHistory, saving = false, feedback,
 }: {
   label: string;
   value: string;
@@ -12,12 +12,15 @@ export default function SbLinkEditorDrawer({
   onChange: (value: string) => void;
   onClose: () => void;
   onDisconnect: () => void;
+  onReverse?: () => void;
   onDelete: () => void;
   onSave: (event: FormEvent<HTMLFormElement>) => void;
   inputId?: string;
   disabled?: boolean;
   closeDisabled?: boolean;
   disconnectDisabled?: boolean;
+  reverseDisabled?: boolean;
+  directionHistory?: ReactNode;
   saving?: boolean;
   feedback?: { type: "error" | "success"; message: string } | null;
 }) {
@@ -39,6 +42,8 @@ export default function SbLinkEditorDrawer({
         </span>
         <button type="button" className="is-secondary" disabled={disabled || disconnectDisabled} onClick={onDisconnect}>接続を解除</button>
         <p className="map-editor-drawer-hint">解除後、マップ上の丸をドラッグして両端をつなぎ直せます。</p>
+        {onReverse && <button type="button" disabled={disabled || reverseDisabled} onClick={onReverse}>向きを反転</button>}
+        {directionHistory}
         <div className="map-editor-drawer-actions">
           <button type="button" className="is-danger" disabled={disabled} onClick={onDelete}>リンクを削除</button>
           <button type="submit" disabled={disabled || !value.trim()}>{saving ? "保存中…" : "保存"}</button>

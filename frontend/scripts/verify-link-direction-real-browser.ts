@@ -91,9 +91,10 @@ try {
     new URL(r.url()).pathname === "/api/experiment-client/claim" &&
     r.request().method() === "POST";
   async function enter() {
-    const claimPromise = page.waitForResponse(isClaimResponse);
-    await page.goto(vite.resolvedUrls!.local[0] + "maps/" + mapId);
-    const claimResponse = await claimPromise;
+    const [claimResponse] = await Promise.all([
+      page.waitForResponse(isClaimResponse, { timeout: 45_000 }),
+      page.goto(vite.resolvedUrls!.local[0] + "maps/" + mapId, { timeout: 45_000 }),
+    ]);
     const claim = await claimResponse.json();
     if (approvedClientId === null) {
       assert.equal(claimResponse.status(), 409, "a second client needs explicit approval");
@@ -202,10 +203,10 @@ try {
     console.log("PASS legacy self-loop repair on the original link after reload");
 
     await legacy.locator(".link-connector-label").click();
-    page.once("dialog", dialog => dialog.accept());
     const deleted = page.waitForResponse(r => r.request().method() === "DELETE" &&
       new URL(r.url()).pathname === `/api/links/${legacyLoopId}`);
     await page.getByRole("button", { name: "リンクを削除", exact: true }).click();
+    await page.getByRole("dialog", { name: "リンクを削除しますか？", exact: true }).getByRole("button", { name: "削除する", exact: true }).click();
     assert.equal((await deleted).status(), 200);
     await legacy.waitFor({ state: "detached" });
     mutations.length = 0;
@@ -284,7 +285,9 @@ try {
   await addNodeKeepingPending();
   await page.locator(".temporary-connector-cancel").click();
   await add();
-  await drag(".is-temporary .is-source", a);
+  const firstEndpoint = legacyLoopId ? "source" : "target";
+  const secondEndpoint = legacyLoopId ? "target" : "source";
+  await drag(".is-temporary .is-" + firstEndpoint, legacyLoopId ? a : b);
   await page.mouse.up();
   await addNodeKeepingPending();
   const created = page.waitForResponse(
@@ -292,7 +295,7 @@ try {
       r.request().method() === "POST" &&
       new URL(r.url()).pathname === `/api/maps/${mapId}/links`,
   );
-  await drag(".is-temporary .is-target", b);
+  await drag(".is-temporary .is-" + secondEndpoint, legacyLoopId ? b : a);
   await page.mouse.up();
   const createdResponse = await created;
   assert.equal(createdResponse.status(), 201);
@@ -704,6 +707,52 @@ try {
       await page.locator(".is-reconnecting").waitFor({state:"detached"});
       await enter();await page.locator(saved).waitFor();assert.equal((await snapshot()).find((l:{id:string})=>l.id===link.id).source,b);
     }
+    const readLink = async () => {
+      const response = await page.request.get(base + "/api/maps/" + mapId, { headers: learnerHeaders });
+      assert.equal(response.status(), 200);
+      const current = await response.json();
+      const savedLink = current.links.find((candidate: { id: string }) => candidate.id === link.id);
+      assert.ok(savedLink);
+      return savedLink;
+    };
+    const beforeReverse = await readLink();
+    const reversed = {
+      ...beforeReverse,
+      sourceConceptId: beforeReverse.targetConceptId,
+      targetConceptId: beforeReverse.sourceConceptId,
+    };
+    const assertLink = async (expected: typeof beforeReverse) => {
+      const actual = await readLink();
+      for (const key of ["id", "mapId", "label", "labelPositionX", "labelPositionY",
+        "kitLinkItemId", "provenance", "sourceConceptId", "targetConceptId"]) {
+        assert.deepEqual(actual[key], expected[key], key);
+      }
+    };
+    const openReverse = async () => {
+      await page.locator(saved + " .link-connector-label").click();
+      return page.getByRole("button", { name: "向きを反転", exact: true });
+    };
+    const submitReverse = async (button: Awaited<ReturnType<typeof openReverse>>) => {
+      const response = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/reconnect"));
+      await button.click();
+      assert.equal((await response).status(), 200);
+      await page.getByText("リンクの向きを反転しました。", { exact: true }).waitFor();
+    };
+    await submitReverse(await openReverse());
+    await assertLink(reversed);
+    await page.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+    for (const [name, expected] of [["元に戻す", beforeReverse], ["やり直す", reversed]] as const) {
+      const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/undo-redo"));
+      await page.getByRole("button", { name, exact: true }).click();
+      assert.equal((await response).status(), 200);
+      await assertLink(expected);
+    }
+    await enter();
+    await assertLink(reversed);
+    await submitReverse(await openReverse());
+    await assertLink(beforeReverse);
+    console.log("PASS real reversal: fixed endpoints, same ID and metadata, undo, redo, reload and reverse again");
+
     console.log("PASS real API conflict: same-screen concurrent update, conditional 409, retained unsaved draft, no retry, explicit cancel refresh and fresh edit/reload");
     console.log(
       `PASS real ${originalMap.type} saved-link draft: zero writes before completion, same ID and metadata, direction/reload, Undo/Redo`,

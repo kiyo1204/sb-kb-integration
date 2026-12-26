@@ -1,8 +1,12 @@
+import { conceptDeletion, linkDeletion, useMapDeletion } from "./useMapDeletion";
+import MergeReleaseDialog, { type MergeReleasePreview, type MergeReleaseSelection } from "./MergeReleaseDialog";
+import { planPracticeMergeRelease } from "./practice-merge-release";
 import { BoardTools } from "./MapBoard";
 import { useCommandGuard } from "./learner-commands";
 import { practiceReconnectionPosition } from "./link-label-placement";
 import { LearnerMapActions, LearnerMapViewActions, PracticeSaveStatus, PracticeTaskProgress } from "./LearnerMapControls";
 import PracticeEditorDrawer from "./PracticeEditorDrawer";
+import { usePracticeLinkDirection } from "./use-practice-link-direction";
 import type { IntegrationDisplaySettings } from "./integration-display-settings";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { buildDuplicateConceptDisplayLabels } from "./concept-display-labels";
@@ -132,6 +136,10 @@ export default function IntegrationPractice({
   useCommandGuard(command => command === "skip-practice" && active && (status !== "ready" || editingLink || drawer.kind !== "closed" || canvasTools.current?.hasUnsavedInteraction?.()) ? "保存中・編集中の練習内容を確認してください。" : null);
   const activeConcept = drawer.kind === "edit-concept" ? concepts.find(({ id }) => id === drawer.conceptId) : undefined;
   const activeLink = drawer.kind === "edit-link" ? links.find(({ id }) => id === drawer.linkId) : undefined;
+  const [releasePreview, setReleasePreview] = useState<{
+    target: string; snapshot: IntegrationPracticeProgress; plan: MergeReleasePreview;
+  } | null>(null);
+  const [releaseFeedback, setReleaseFeedback] = useState("");
 
   function editMap(change: (current: IntegrationPracticeProgress & {
     links: NonNullable<IntegrationPracticeProgress["links"]>;
@@ -196,6 +204,8 @@ export default function IntegrationPractice({
     if (!saved) throw new Error("練習の変更を保存できませんでした。");
   }
 
+  const direction = usePracticeLinkDirection(activeLink, readOnly || editingLink, savePracticeReconnection);
+
   async function handleReconnectionUpdate(connector: PracticeReconnectionConnector) {
     const current = reconnectionDraft;
     if (!current || current.id !== connector.id || current.saving) return;
@@ -250,14 +260,22 @@ export default function IntegrationPractice({
     }))) setDrawer({ kind: "closed" });
   }
 
+  const deletion = useMapDeletion([sessionId, progress, activeConcept, activeLink, kitDrafts], !active || readOnly || !!linkCreation || !!reconnectionDraft || !!releasePreview);
+
   function deleteSelection() {
-    if (!activeConcept && !activeLink) return;
-    if (editMap((current) => ({
-      ...current,
-      concepts: current.concepts.filter((concept) => concept.id !== activeConcept?.id),
-      links: current.links.filter((link) => link.id !== activeLink?.id &&
-        link.sourceConceptId !== activeConcept?.id && link.targetConceptId !== activeConcept?.id),
-    }))) setDrawer({ kind: "closed" });
+    if ((!activeConcept && !activeLink) || activeConcept?.isMergeResult) return;
+    const target = activeConcept
+      ? { ...conceptDeletion(activeConcept, links, false, displayLabelsByConceptId), unsavedName: editLabel !== activeConcept.label }
+      : linkDeletion(activeLink!, concepts, false, !activeLink!.kitLinkItemId && editLabel !== activeLink!.label, displayLabelsByConceptId);
+    deletion.ask(target, () => {
+      if (!editMap((current) => ({
+        ...current,
+        concepts: current.concepts.filter((concept) => concept.id !== activeConcept?.id),
+        links: current.links.filter((link) => link.id !== activeLink?.id &&
+          link.sourceConceptId !== activeConcept?.id && link.targetConceptId !== activeConcept?.id),
+      }))) throw new Error("練習状態を保存できませんでした。");
+      setDrawer({ kind: "closed" });
+    }, undefined, () => valueRef.current === progress);
   }
 
   function restoreExerciseConcept() {
@@ -273,6 +291,30 @@ export default function IntegrationPractice({
     }
   }
 
+  function openMergeRelease() {
+    if (!activeConcept?.isMergeResult || readOnly || editingLink) return;
+    if (editLabel !== activeConcept.label &&
+      !window.confirm("未保存の概念名を破棄して、マージ解除を確認しますか？")) return;
+    setReleaseFeedback("");
+    const snapshot = valueRef.current;
+    try {
+      const { preview } = planPracticeMergeRelease(snapshot, activeConcept.id);
+      setReleasePreview({ target: activeConcept.id, snapshot, plan: preview });
+    } catch (error) {
+      setReleaseFeedback(error instanceof Error ? error.message : "マージ解除を確認できませんでした。");
+    }
+  }
+
+  async function confirmMergeRelease(selection: MergeReleaseSelection) {
+    if (!releasePreview || readOnly || editingLink || valueRef.current !== releasePreview.snapshot ||
+      activeConcept?.id !== releasePreview.target) throw new Error("マップが変わりました。解除内容を再確認してください。");
+    const { release } = planPracticeMergeRelease(valueRef.current, releasePreview.target);
+    const next = release(selection);
+    if (!editMap(() => next)) throw new Error("練習状態を保存できませんでした。");
+    setReleasePreview(null);
+    setDrawer({ kind: "closed" });
+  }
+
   async function mergeSelectedConcepts(ids: [string, string], label: string) {
     const progress = valueRef.current;
     if (busy || progress.submitted || progress.linkCreation) throw new Error("現在はマージできません。");
@@ -281,10 +323,22 @@ export default function IntegrationPractice({
     const graph = mergePracticeGraph(progress.concepts, progress.links ?? [], pair, label);
     if (!editMap((current) => ({
       ...current,
-      ...graph,
+      concepts: graph.concepts,
+      links: graph.links,
+      mergeHistory: [...(current.mergeHistory ?? []), graph.record],
       completed: [...new Set([...current.completed, "merge"] as const)],
     }))) throw new Error("練習状態を保存できませんでした。もう一度お試しください。");
     setDrawer({ kind: "closed" });
+  }
+
+  function beforeOpenMerge() {
+    if (drawer.kind === "closed") return true;
+    const hasUnsavedInput = drawer.kind === "add-concept" ? conceptLabel !== ""
+      : drawer.kind === "add-link" ? linkLabel !== ""
+      : editLabel !== (activeConcept?.label ?? activeLink?.label);
+    if (hasUnsavedInput && !window.confirm("未保存の入力を破棄して、マージ欄を開きますか？")) return false;
+    setDrawer({ kind: "closed" });
+    return true;
   }
 
   function submitPractice() {
@@ -321,7 +375,7 @@ export default function IntegrationPractice({
     <>
       <div className="map-editor-page is-experiment is-integration is-learner tutorial-map-editor">
         <LearnerMapActions withViewControls>
-          <BoardTools><div className="map-editor-tools" aria-label="マップ操作">
+          <BoardTools beforeOpenMerge={beforeOpenMerge} mergeObscured={drawer.kind !== "closed"} mergeDisabled={editingLink}><div className="map-editor-tools" aria-label="マップ操作">
             <button type="button" disabled={readOnly || editingLink}
               onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
             <button type="button" disabled={readOnly || editingLink}
@@ -377,7 +431,6 @@ export default function IntegrationPractice({
 
         {!submitted && linkCreation && (
           <div className="map-editor-link-creation-status" role="status">
-            「{linkCreation.label}」の中央をドラッグして配置し、両端を概念へ接続してください。
             <button type="button" onClick={() => editMap((current) => ({ ...current, linkCreation: null }))}>キャンセル</button>
           </div>
         )}
@@ -438,6 +491,7 @@ export default function IntegrationPractice({
               }}
               onMapConceptSelect={(concept) => {
                 if (linkCreation || reconnectionDraft) return;
+                setReleaseFeedback("");
                 setEditLabel(concept.label);
                 setDrawer({ kind: "edit-concept", conceptId: concept.id });
               }}
@@ -483,6 +537,14 @@ export default function IntegrationPractice({
               }}
             />
           </div>
+          {deletion.dialog}
+          {releasePreview && <MergeReleaseDialog
+            plan={releasePreview.plan}
+            conceptLabels={displayLabelsByConceptId}
+            disabled={readOnly || editingLink || valueRef.current !== releasePreview.snapshot}
+            onCancel={() => setReleasePreview(null)}
+            onConfirm={confirmMergeRelease}
+          />}
           {drawer.kind !== "closed" && (
             <PracticeEditorDrawer
               drawer={drawer}
@@ -499,8 +561,11 @@ export default function IntegrationPractice({
               addConcept={addConcept}
               startLinkCreation={startLinkCreation}
               editConnection={() => { if (activeLink) canvasTools.current?.editConnection?.(activeLink); }}
+              {...direction}
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
+              releaseMerge={openMergeRelease}
+              releaseFeedback={releaseFeedback}
             />
           )}
         </div>
@@ -537,6 +602,12 @@ function mergePracticeGraph(
   };
   const remapEndpoint = (id: string) => ids.includes(id) ? mergedConcept.id : id;
   return {
+    record: {
+      targetId: mergedConcept.id,
+      sources: [first, second] as [IntegrationPracticeConcept, IntegrationPracticeConcept],
+      originalLinks: links.filter((link) => ids.includes(link.sourceConceptId) || ids.includes(link.targetConceptId)),
+      originalLinkIds: links.map(({ id }) => id),
+    },
     concepts: [...concepts.filter((concept) => !ids.includes(concept.id)), mergedConcept],
     links: links.map((link) => ({
       ...link,

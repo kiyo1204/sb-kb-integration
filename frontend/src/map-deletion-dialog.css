@@ -1,0 +1,41 @@
+.map-deletion-dialog {
+  box-sizing: border-box;
+  width: min(35rem, calc(100% - 1rem));
+  max-width: calc(100% - 1rem);
+  max-height: calc(100dvh - 1rem);
+  padding: clamp(0.75rem, 4vw, 1.25rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid #94a3b8;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #172931;
+}
+
+.map-deletion-dialog::backdrop {
+  background: rgb(23 41 49 / 45%);
+}
+
+.map-deletion-dialog h2 {
+  margin-block: 0 0.75rem;
+  font-size: 1.25rem;
+}
+
+.map-deletion-dialog .map-editor-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.map-deletion-dialog .map-editor-drawer-actions > button {
+  flex: 1 0 max-content;
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.map-deletion-dialog .is-danger {
+  background: #b91c1c;
+  color: #fff;
+}

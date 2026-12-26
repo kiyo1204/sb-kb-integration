@@ -56,11 +56,19 @@ try {
     const integration = kind === "INTEGRATION";
     const mapId = integration ? integrationMapId : kbMapId;
     const stageId = integration ? integrationStageId : kbStageId;
+    if (path.startsWith("/api/concepts/") && path.endsWith("/merge-release")) {
+      const target = path.split("/").at(-2)!;
+      const sources = target.endsWith("06")
+        ? [{ id: "inner", label: "TEST-ONLY inner M" }, { id: "c", label: "TEST-ONLY C" }]
+        : [{ id: "a", label: "TEST-ONLY A" }, { id: "b", label: "TEST-ONLY B" }];
+      return route.fulfill({ json: { revision: target, sources, choices: [] } });
+    }
     if (
       path.startsWith("/api/concepts/") &&
       route.request().method() === "DELETE"
     ) {
       const target = path.split("/").at(-1)!;
+      assert.deepEqual(route.request().postDataJSON().mergeRelease, { revision: target, assignments: [] });
       deletes.push(target);
       concepts = concepts.filter((c) => c.id !== target);
       const make = (suffix: string, label: string, isMergeResult = false) => ({
@@ -252,14 +260,12 @@ try {
   for (const label of ["TEST-ONLY outer N", "TEST-ONLY inner M"]) {
     await conceptHeading(label).click();
     await page.locator("#map-editor-concept-edit-label").waitFor();
-    const deletion = page.getByRole("button", { name: "削除", exact: true });
-    assert.equal(await deletion.isEnabled(), true);
-    page.once("dialog", async (dialog) => {
-      assert.ok(dialog.message().includes("1段階だけ解除"));
-      assert.ok(dialog.message().includes("後発リンクは削除"));
-      await dialog.accept();
-    });
-    await deletion.click();
+    const release = page.getByRole("button", { name: "マージを解除", exact: true });
+    assert.equal(await release.isEnabled(), true);
+    await release.click();
+    const confirmation = page.getByRole("dialog", { name: "マージを解除", exact: true });
+    assert.match(await confirmation.innerText(), /直近のマージを解除/);
+    await confirmation.getByRole("button", { name: "解除を確定", exact: true }).click();
     await conceptHeading(
       label === "TEST-ONLY outer N" ? "TEST-ONLY inner M" : "TEST-ONLY A",
     ).waitFor();

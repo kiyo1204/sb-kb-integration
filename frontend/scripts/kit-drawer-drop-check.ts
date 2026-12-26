@@ -187,6 +187,7 @@ export async function verifyKitDrawerDrop(page: Page, scope: Locator, mode: stri
     assert.deepEqual(await readPosition(saved), draftPosition, "reload restores link position");
     await saved.locator(".link-connector-label").click();
     await drawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+    await page.getByRole("dialog", { name: "リンクをパレットに戻しますか？", exact: true }).getByRole("button", { name: "パレットに戻す", exact: true }).click();
     await saved.waitFor({ state: "detached" });
     await drawer.waitFor({ state: "detached" });
     console.log(JSON.stringify({ check: "kb-drawer-reload", mode, position, draftPosition, concepts: count + 1, links: linkCount + 1 }));
@@ -217,6 +218,7 @@ export async function verifyProductionKitDrawerDrops(page: Page) {
     }
     await concept.press("Enter");
     await drawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+    await page.getByRole("dialog", { name: "概念をパレットに戻しますか？", exact: true }).getByRole("button", { name: "パレットに戻す", exact: true }).click();
     await concept.waitFor({ state: "detached" });
     await drawer.waitFor({ state: "detached" });
   };

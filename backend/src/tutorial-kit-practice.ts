@@ -158,7 +158,7 @@ function parsePlacements(body: unknown) {
   return { conceptPlacements, linkPlacements };
 }
 
-export function evaluatePhotosynthesisKitPractice(body: unknown) {
+export function evaluatePhotosynthesisKitPractice(body: unknown, includeLinkHints = false) {
   const placements = parsePlacements(body);
   if (!placements) return null;
 
@@ -211,7 +211,7 @@ export function evaluatePhotosynthesisKitPractice(body: unknown) {
         sourceId: linksByItem.get(placement.kitLinkItemId)!.id,
       })),
     },
-  });
+  }, includeLinkHints);
   const matchedLinkIds = new Set(result.linkResults.filter(({ matched }) => matched).map(({ linkId }) => linkId));
   const matchedItems = new Set(placements.linkPlacements
     .filter(({ id }) => matchedLinkIds.has(id))
@@ -228,5 +228,6 @@ export function evaluatePhotosynthesisKitPractice(body: unknown) {
     concepts: result.concepts,
     relations: result.relations,
     linkResults: result.linkResults,
+    ...(result.linkHints ? { linkHints: result.linkHints } : {}),
   };
 }

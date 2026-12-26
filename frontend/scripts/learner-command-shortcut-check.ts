@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { isLearnerCommandShortcut } from "../src/learner-command-shortcut.ts";
 
 const base = {
-  key: "k", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false,
+  key: "k", code: "KeyK", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false,
   repeat: false, isComposing: false, keyCode: 75,
   getModifierState: (_key: string) => false,
 };
@@ -10,6 +10,8 @@ type ShortcutEvent = Parameters<typeof isLearnerCommandShortcut>[0];
 
 assert.equal(isLearnerCommandShortcut(base), true);
 assert.equal(isLearnerCommandShortcut({ ...base, key: "K" }), true, "Caps Lock");
+assert.equal(isLearnerCommandShortcut({ ...base, key: "Unidentified" }), true, "physical K fallback");
+assert.equal(isLearnerCommandShortcut({ ...base, key: "κ" }), true, "localized physical K");
 const rejected: Array<[string, Partial<ShortcutEvent>]> = [
   ["Ctrl+K", { altKey: false }],
   ["Alt+K", { ctrlKey: false }],
@@ -29,4 +31,4 @@ const rejected: Array<[string, Partial<ShortcutEvent>]> = [
 for (const [name, overrides] of rejected) {
   assert.equal(isLearnerCommandShortcut({ ...base, ...overrides }), false, name);
 }
-console.log("Learner command shortcut: 2 accepted / " + rejected.length + " rejected PASS");
+console.log("Learner command shortcut: 4 accepted / " + rejected.length + " rejected PASS");

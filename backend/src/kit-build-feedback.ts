@@ -12,6 +12,7 @@ type KitBuildFeedback = {
   message: string;
   missingPairs?: ReturnType<typeof compareKitBuild>["missingPairs"];
   linkResults?: ReturnType<typeof compareKitBuild>["linkResults"];
+  linkHints?: ReturnType<typeof compareKitBuild>["linkHints"];
 };
 
 export type KitBuildFeedbackWithSignature = KitBuildFeedback & {
@@ -23,6 +24,7 @@ export async function readKitBuildFeedback(
   mapId: string,
   includeLinkResults = false,
   excludedLinkId?: string,
+  includeLinkHints = false,
 ): Promise<KitBuildFeedback | null> {
   // Load both graphs and their assignments from one statement snapshot.
   const result = await client.query<KitBuildComparisonInput>(
@@ -92,11 +94,12 @@ export async function readKitBuildFeedback(
     conceptsMatch,
     relationsMatch,
     linkResults,
+    linkHints,
     missingPairs,
   } = compareKitBuild(excludedLinkId ? {
     ...input,
     built: { ...input.built, links: input.built.links.filter(({ id }) => id !== excludedLinkId) },
-  } : input);
+  } : input, includeLinkResults && includeLinkHints);
   const issues: string[] = [];
   if (!conceptsMatch) issues.push("概念部品の配置を見直してください。");
   if (!relationsMatch) issues.push("関係部品の接続先を見直してください。");
@@ -107,6 +110,7 @@ export async function readKitBuildFeedback(
     concepts,
     relations,
     ...(includeLinkResults && configurationComplete ? { linkResults, missingPairs } : {}),
+    ...(linkHints ? { linkHints } : {}),
     message: !configurationComplete
       ? "このKitはGoal Map全体を含んでいません。研究者に確認してください。"
       : matched
@@ -165,8 +169,9 @@ export async function readKitBuildFeedbackWithSignature(
   mapId: string,
   includeLinkResults = false,
   excludedLinkId?: string,
+  includeLinkHints = false,
 ): Promise<KitBuildFeedbackWithSignature | null> {
-  const feedback = await readKitBuildFeedback(client, mapId, includeLinkResults, excludedLinkId);
+  const feedback = await readKitBuildFeedback(client, mapId, includeLinkResults, excludedLinkId, includeLinkHints);
   if (!feedback) return null;
   const mapSignature = await readKitBuildMapSignature(client, mapId);
   return mapSignature === null ? null : { ...feedback, mapSignature };

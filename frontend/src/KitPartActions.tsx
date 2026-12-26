@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export function KitLinkEditorFields({
   label, sourceLabel, targetLabel, ...actions
 }: KitPartActionsProps & { label: string; sourceLabel: string; targetLabel: string }) {
@@ -31,6 +33,9 @@ export function LinkReconnectionStatus({
 
 type KitPartActionsProps = {
   onEditConnection?: () => void;
+  onReverse?: () => void;
+  reverseDisabled?: boolean;
+  directionHistory?: ReactNode;
   editDisabled?: boolean;
   onReturn: () => void;
   returnDisabled?: boolean;
@@ -39,6 +44,9 @@ type KitPartActionsProps = {
 export function KitPartActions({
   onEditConnection,
   editDisabled,
+  onReverse,
+  reverseDisabled,
+  directionHistory,
   onReturn,
   returnDisabled,
 }: KitPartActionsProps) {
@@ -54,6 +62,8 @@ export function KitPartActions({
           接続を編集
         </button>
       )}
+      {onReverse && <button type="button" disabled={reverseDisabled} onClick={onReverse}>向きを反転</button>}
+      {directionHistory}
       <button type="button" disabled={returnDisabled} onClick={onReturn}>
         パレットに戻す
       </button>

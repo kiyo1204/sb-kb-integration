@@ -173,8 +173,9 @@ try {
           await mergedUi.focus();
           await page.keyboard.press("Enter");
           await expect(mergedUi).toHaveCSS("background-color", "rgb(239, 246, 255)");
-          page.once("dialog", dialog => dialog.accept());
-          await page.locator(".map-editor-drawer").getByRole("button", {name:"削除",exact:true}).click();
+          await page.locator(".map-editor-drawer").getByRole("button", { name: "マージを解除", exact: true }).click();
+          await page.getByRole("dialog", { name: "マージを解除", exact: true })
+            .getByRole("button", { name: "解除を確定", exact: true }).click();
           await expect(mergedUi).toHaveCount(0);
           // Release renders the restored nodes before the history refresh unlocks the editor.
           // Do not sample the temporary read-only border as the editable reference color.

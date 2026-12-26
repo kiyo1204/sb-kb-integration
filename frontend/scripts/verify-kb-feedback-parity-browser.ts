@@ -11,22 +11,6 @@ assert.ok(
 );
 await mkdir(out);
 const runtime = await mkdtemp(join(process.env.KB_FEEDBACK_PROFILE_ROOT ?? out, "kb30-"));
-const ext = join(runtime, "extension");
-await mkdir(ext, { recursive: true });
-await writeFile(
-  join(ext, "manifest.json"),
-  JSON.stringify({
-    manifest_version: 3,
-    name: "Item 30 zoom",
-    version: "1",
-    permissions: ["tabs"],
-    background: { service_worker: "zoom.js" },
-  }),
-);
-await writeFile(
-  join(ext, "zoom.js"),
-  "chrome.runtime.onInstalled.addListener(()=>{});",
-);
 const host = await createServer({
   cacheDir: join(runtime, "vite-compare"),
   server: { host: "127.0.0.1", port: 0 },
@@ -51,14 +35,21 @@ const cases = [
   ["concepts", 0],
   ["partial", 1],
   ["wrong", 0],
+  ["source", 0],
+  ["unrelated", 0],
+  ["ambiguous", 0],
+  ["target", 0],
   ["mixed", 1],
   ["correct", 2],
 ] as const;
 let fixture: any;
+let ambiguousFixture = false;
 let checkRequests = 0;
 let previewRequests = 0;
 let eventCount = 0;
 let deny = false;
+let reversalTest = false;
+let reversalWrites = 0;
 let holdCheck: Promise<void> | null = null;
 let releaseCheck: (() => void) | null = null;
 const unexpectedWrites: string[] = [];
@@ -93,7 +84,7 @@ function make(state: string) {
                 [0, 1],
                 [2, 1],
               ]
-            : [];
+            : (state === "source" || state === "ambiguous") ? [[0, 2]] : state === "target" ? [[2, 1]] : state === "unrelated" ? [[2, 0]] : [];
   const links = pairs.map(([a, b], i) => ({
     id: id(20 + i),
     mapId: mid,
@@ -144,7 +135,7 @@ function signature() {
     ]),
   ]);
 }
-function grade(concepts: any[], links: any[], practice: boolean) {
+function grade(concepts: any[], links: any[], practice: boolean, hints = false) {
   const index = new Map(concepts.map((c: any) => [c.kitConceptItemId, c.id]));
   const results = links.map((l: any) => {
     const k = li.indexOf(l.kitLinkItemId);
@@ -165,6 +156,14 @@ function grade(concepts: any[], links: any[], practice: boolean) {
     concepts: { matched: concepts.length, total: 3 },
     relations: { matched: n, total: 2 },
     linkResults: results,
+    ...(hints && !ambiguousFixture ? { linkHints: links.flatMap((l, i) => {
+      if (results[i].matched) return [];
+      const k = li.indexOf(l.kitLinkItemId);
+      const source = index.get(ci[k]), target = index.get(ci[k + 1]);
+      const kind = l.sourceConceptId === target && l.targetConceptId === source ? "reversed"
+        : l.sourceConceptId === source ? "source" : l.targetConceptId === target ? "target" : null;
+      return kind ? [{ linkId: l.id, kind }] : [];
+    }) } : {}),
     missingPairs: ls
       .map((_, i) => ({ from: cs[i], to: cs[i + 1] }))
       .filter(
@@ -187,6 +186,21 @@ async function routes(page: Page) {
     const u = new URL(route.request().url()),
       p = u.pathname;
     const reply = (json: any, status = 200) => route.fulfill({ json, status });
+    if (reversalTest && p === `/api/links/${id(21)}/reconnect` && route.request().method() === "PATCH") {
+      const link = fixture.links.find((item: { id: string }) => item.id === id(21));
+      const body = route.request().postDataJSON();
+      assert.deepEqual(body.expectedConnection, {
+        sourceConceptId: link.sourceConceptId, targetConceptId: link.targetConceptId,
+      });
+      assert.equal(body.sourceConceptId, link.targetConceptId);
+      assert.equal(body.targetConceptId, link.sourceConceptId);
+      Object.assign(link, {
+        sourceConceptId: body.sourceConceptId, targetConceptId: body.targetConceptId,
+        updatedAt: new Date().toISOString(),
+      });
+      reversalWrites++;
+      return reply(link);
+    }
     if (/\/api\/sessions\/[^/]+\/events$/.test(p) && route.request().method() === "POST") {
       const event = route.request().postDataJSON() as { eventType?: string };
       if (event.eventType) observedEvents.push(event.eventType);
@@ -204,7 +218,7 @@ async function routes(page: Page) {
       if (holdCheck) await holdCheck;
       if (deny) return reply({}, 503);
       const b = route.request().postDataJSON();
-      return reply(grade(b.concepts, b.links, true));
+      return reply(grade(b.concepts, b.links, true, route.request().headers()["x-sbkb-kit-hints"] === "1"));
     }
     if (p === "/api/me")
       return reply({
@@ -242,6 +256,7 @@ async function routes(page: Page) {
             (l: any) => l.id !== u.searchParams.get("excludedLinkId"),
           ),
           false,
+          route.request().headers()["x-sbkb-kit-hints"] === "1",
         ),
       );
     }
@@ -404,6 +419,7 @@ async function run(
   channel = "chromium",
 ) {
   fixture = make(state);
+  ambiguousFixture = state === "ambiguous";
   deny = false;
   const writesBefore = unexpectedWrites.length;
   const eventsBefore = observedEvents.filter(e => e === "FEEDBACK_DISPLAY").length;
@@ -442,10 +458,8 @@ async function run(
   await stable(page);
   const initial = await measure(page);
   if (mode !== "practice")
-    assert.ok(
-      await page.locator(".experiment-learner").count(),
-      "current learner wrapper",
-    );
+    await expect.poll(() => page.locator(".experiment-learner").count(),
+      { message: "current learner wrapper" }).toBeGreaterThan(0);
   const prefix = [
     mode,
     state,
@@ -493,6 +507,19 @@ async function run(
     await panel.innerText(),
     /不足する関係|植物\s*→\s*光合成|光合成\s*→\s*二酸化炭素/,
   );
+  if (state === "unrelated" || state === "ambiguous" || state === "correct") {
+    await expect(root.locator(".kb-link-hint")).toHaveCount(0);
+    await expect(root.locator("[data-kb-hint=match]")).toHaveCount(0);
+  }
+  if (state === "source" || state === "target" || state === "wrong") {
+    const label = state === "source" ? "始点が合っています" : state === "target" ? "終点が合っています" : "向きが逆です";
+    await expect(root.locator(".kb-link-hint").first()).toHaveText(label);
+    await expect(root.locator(".link-connector-label[aria-description*='" + label + "']").first()).toBeVisible();
+    await expect(root.locator(".link-connector-handle[data-kb-hint=match]"))
+      .toHaveCount(state === "wrong" ? 0 : 1);
+    if (state !== "wrong") await expect(root.locator(".link-connector-handle.is-" + state))
+      .toHaveAttribute("data-kb-hint", "match");
+  }
   await stable(page);
   const judged = await measure(page);
   await expect(page.locator(".learner-board:visible")).toHaveCount(1);
@@ -510,6 +537,8 @@ async function run(
   );
   assert.equal(judged.overflow, 0);
   assert.deepEqual(judged.cut, []);
+  assert.equal(judged.canvas!.x, initial.canvas!.x);
+  assert.equal(judged.canvas!.y, initial.canvas!.y);
   assert.equal(judged.canvas!.w, initial.canvas!.w);
   assert.equal(judged.canvas!.h, initial.canvas!.h);
   assert.equal(judged.zoom, initial.zoom);
@@ -535,6 +564,37 @@ async function run(
       path: join(out, prefix + "-judged.png"),
       fullPage: true,
     });
+  // Exercise the integration seam while a real result is displayed.
+  if (mode === "improved" && state === "mixed" &&
+      ((width === 320 && bzoom === 2) || (width === 390 && bzoom === 1.5) ||
+        (width === 1366 && bzoom === 1 && mzoom === 100))) {
+    const port = root.locator(".has-toolbar-zoom > .concept-canvas-viewport").first();
+    await port.focus();
+    const scroll = await port.evaluate(el => [el.scrollLeft, el.scrollTop]);
+    await page.keyboard.press("Control+Alt+k");
+    const command = page.getByRole("textbox", { name: "操作コード", exact: true });
+    await expect(command).toBeFocused();
+    await expect(command).toBeInViewport({ ratio: 1 });
+    assert.ok(await command.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+    }), "The command input must be above the KB result");
+    await command.press("Escape");
+    await expect(command).toHaveCount(0);
+    await expect(port).toBeFocused();
+    await expect(panel).toBeVisible();
+    assert.deepEqual(await port.evaluate(el => [el.scrollLeft, el.scrollTop]), scroll);
+    const blocked = await panel.evaluate(el => {
+      const board = el.closest(".learner-board")!;
+      const controls = board.querySelectorAll(".map-editor-unconnected-link-warning button,.map-editor-link-creation-status button,.map-editor-page > [role=alert] button");
+      return [...controls].filter(control => {
+        const r = control.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map(control => control.textContent);
+    });
+    assert.deepEqual(blocked, [], "Feedback must leave notice actions reachable");
+    console.log("AD_FEEDBACK_COMMAND_PASS", width, bzoom);
+  }
   const clear = panel.getByRole("button", { name: "フィードバックを消す" });
   await clear.scrollIntoViewIfNeeded();
   assert.ok(
@@ -550,10 +610,13 @@ async function run(
   await expect(panel).toBeHidden();
   await expect(check).toBeFocused();
   await stable(page);
+  await expect(root.locator(".kb-link-hint")).toHaveCount(0);
   const cleared = await measure(page);
   assert.deepEqual(cleared.scroll.slice(2), initial.scroll.slice(2));
   assert.equal(cleared.zoom, initial.zoom);
   assert.equal(cleared.overflow, 0);
+  assert.equal(cleared.canvas!.x, initial.canvas!.x);
+  assert.equal(cleared.canvas!.y, initial.canvas!.y);
   assert.equal(cleared.canvas!.w, initial.canvas!.w);
   assert.equal(cleared.canvas!.h, initial.canvas!.h);
   await expect(
@@ -598,6 +661,7 @@ async function run(
     await relation.dblclick();
     const draft = root.locator(".link-connector.is-reconnecting");
     await expect(draft).toBeVisible();
+    await expect(root.locator(".kb-link-hint")).toHaveCount(0);
     await check.click();
     await expect(panel.locator(".kit-feedback-counts")).toHaveText("関係 1/2");
     await expect(panel.getByText(/接続編集中の/)).toBeVisible();
@@ -635,6 +699,54 @@ async function run(
     await expect(panel.locator(".kit-feedback-counts")).toHaveText("関係 1/2");
     console.log("RECONNECT_CLEAR_CANCEL_RECHECK_ERROR_PASS", mode);
   }
+  if (state === "correct" && width === 1366 && bzoom === 1 && mzoom === 100) {
+    const finalSubmit = root.getByRole("button", { name: "最終提出", exact: true });
+    const link = root.locator(".link-connector-label").filter({ hasText: "必要とする" });
+    const drawer = root.getByRole("complementary", { name: "マップ編集", exact: true });
+    const reverse = drawer.getByRole("button", { name: "向きを反転", exact: true });
+    const writes = reversalWrites;
+    const checks = checkRequests;
+    await expect(finalSubmit).toBeEnabled();
+    reversalTest = mode === "improved";
+    try {
+      await link.click();
+      await reverse.click();
+      await expect(drawer.getByText("二酸化炭素 → 光合成", { exact: true })).toBeVisible();
+      await expect(panel).toBeHidden();
+      await expect(root.locator(".kb-link-hint")).toHaveCount(0);
+      await drawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+      await check.click();
+      await expect(panel.locator(".kit-feedback-counts")).toHaveText("関係 1/2");
+      await expect(finalSubmit).toBeDisabled();
+      await expect(root.locator(".kb-link-hint")).toHaveText("向きが逆です");
+      await expect(root.locator(".link-connector-handle[data-kb-hint=match]")).toHaveCount(0);
+      await link.click();
+      await reverse.click();
+      await expect(drawer.getByText("光合成 → 二酸化炭素", { exact: true })).toBeVisible();
+      await drawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
+      await expect(panel).toBeHidden();
+      await expect(finalSubmit).toBeDisabled();
+      assert.equal(checkRequests, checks + 1, "reversals must not silently run grading");
+      assert.equal(reversalWrites - writes, mode === "improved" ? 2 : 0);
+      await check.click();
+      await expect(panel.locator(".kit-feedback-counts")).toHaveText("関係 2/2");
+      await expect(finalSubmit).toBeEnabled();
+      deny = true;
+      try {
+        await check.click();
+        await expect(panel).toBeHidden();
+        await expect(finalSubmit).toBeDisabled();
+      } finally {
+        deny = false;
+      }
+      await check.click();
+      await expect(panel.locator(".kit-feedback-counts")).toHaveText("関係 2/2");
+      await expect(finalSubmit).toBeEnabled();
+      console.log("KB_REVERSE_REVERSE_AGAIN_RECHECK_PASS", mode);
+    } finally {
+      reversalTest = false;
+    }
+  }
   assert.deepEqual(unexpectedWrites.slice(writesBefore), []);
   console.log("PASS", prefix);
 }
@@ -643,32 +755,32 @@ try {
     headless: true,
     channel: "chromium",
     locale: "ja-JP",
-    args: [
-      "--disable-extensions-except=" + ext,
-      "--load-extension=" + ext,
-      "--disable-background-networking",
-    ],
+    args: ["--disable-background-networking"],
   });
   try {
     const page = ctx.pages()[0] || (await ctx.newPage());
     await routes(page);
     await page.goto(url);
-    const sw =
-      ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker"));
+    const settings = await ctx.newPage();
+    await settings.goto("chrome://settings/appearance");
     async function browserZoom(factor: number) {
-      const got = await sw.evaluate(async (n) => {
-        const t = (globalThis as any).chrome.tabs;
-        const [tab] = await t.query({ active: true });
-        await t.setZoom(tab.id, n);
-        return t.getZoom(tab.id);
+      await settings.evaluate((value) => {
+        (globalThis as unknown as {
+          chrome: { settingsPrivate: { setDefaultZoom(zoom: number): void } };
+        }).chrome.settingsPrivate.setDefaultZoom(value);
       }, factor);
-      assert.equal(Math.round(got * 100), factor * 100);
+      await page.bringToFront();
       await page.waitForFunction(
         (n) => Math.abs(devicePixelRatio - n) < 0.02,
         factor,
       );
     }
     const specs = [
+      [320, 900, 1, 100],
+      [320, 900, 1.5, 100],
+      [320, 900, 2, 100],
+      [390, 844, 1.5, 100],
+      [390, 844, 2, 100],
       [390, 844, 1, 100],
       [768, 900, 1, 100],
       [1280, 800, 1, 100],

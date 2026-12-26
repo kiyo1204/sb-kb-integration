@@ -260,6 +260,7 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
       await begin();
       await node(6).press("Enter");
       await drawer.getByRole("button", { name: "削除", exact: true }).click();
+      await page.getByRole("dialog", { name: "概念を削除しますか？", exact: true }).getByRole("button", { name: "削除する", exact: true }).click();
       await expect(drawer).toHaveCount(0);
       assert.equal((await stored()).length, 0);
       const remaining = await draft.count();
@@ -336,13 +337,20 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
       [button("編集欄を閉じる"), /未保存のリンク名/, false],
       [page.locator('[data-connector-id="' + other + '"] .link-connector-label'), /未保存のリンク名/, true],
       [node(7), /未保存のリンク名/, true],
-      [button("リンクを削除"), /必要とする.*削除/, false],
     ] as const) {
       await clickDialog(page, control, false, pattern, fullBoard && mapControl);
       await expect(field).toHaveValue("未保存入力");
       await expect(drawer).toBeVisible();
       assert.deepEqual(await stored(), original);
     }
+    await button("リンクを削除").click();
+    const unsavedDeletion = page.getByRole("dialog", { name: "リンクを削除しますか？", exact: true });
+    await expect(unsavedDeletion).toContainText("必要とする");
+    await expect(unsavedDeletion).toContainText("未保存のリンク名も破棄されます。");
+    await unsavedDeletion.getByRole("button", { name: "キャンセル", exact: true }).click();
+    await expect(field).toHaveValue("未保存入力");
+    await expect(drawer).toBeVisible();
+    assert.deepEqual(await stored(), original);
     await field.fill("変更後の関係語");
     await shot("rename", true);
     // Reject a legitimate save without deleting the draft input.
@@ -445,16 +453,56 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     if (practice) await page.getByRole("button", { name: /練習を開く/ }).click();
     await expect(label).toBeVisible(); if (practice) await closePracticeTasks(); await fit();
     assert.deepEqual(await stored(), updated);
+    await label.dblclick();
+    await expect(draft).toBeVisible();
+    await drag("target", 7);
+    await expect(draft.locator(".is-target.is-connected")).toHaveCount(1);
+    await expect(draft.locator(".is-source.is-connected")).toHaveCount(0);
+    await shot("target-first");
+    await drag("source", 5);
+    await expect(draft).toHaveCount(0);
+    assert.deepEqual(await stored(), updated, "connecting terminal first keeps the defined endpoints");
+
     await open();
+    await shot("before-reverse");
+    const reverse = button("向きを反転");
+    const writesBeforeReverse = graphWrites().length;
+    const reversed = [{ ...updated[0], sourceConceptId: cid(7), targetConceptId: cid(5) }, updated[1]];
+    await reverse.click();
+    await expect(drawer.getByText("接続元：二酸化炭素、接続先：光合成")).toHaveCount(1);
+    assert.deepEqual(await stored(), reversed);
+    assert.equal(graphWrites().length - writesBeforeReverse, practice ? 0 : 1);
+    await shot("reversed");
+    if (practice) {
+      await button("反転を元に戻す").click();
+      assert.deepEqual(await stored(), updated);
+      await button("反転をやり直す").click();
+      assert.deepEqual(await stored(), reversed);
+      assert.equal(graphWrites().length, writesBeforeReverse);
+    }
+    await page.reload();
+    if (practice) await page.getByRole("button", { name: /練習を開く/ }).click();
+    await expect(label).toBeVisible(); if (practice) await closePracticeTasks(); await fit();
+    assert.deepEqual(await stored(), reversed);
+    await open();
+    const writesBeforeCancel = graphWrites().length;
+    await button("リンクを削除").click();
+    const confirm = page.getByRole("dialog", { name: "リンクを削除しますか？", exact: true });
+    const cancelDelete = confirm.getByRole("button", { name: "キャンセル", exact: true });
+    await expect(cancelDelete).toBeFocused();
+    await expect(confirm).toContainText(/二酸化炭素 → 変更後の関係語 → 光合成/);
+    row.deleteDialog = await confirm.innerText();
     await shot("delete-confirm", true);
-    const confirm = page.waitForEvent("dialog");
-    const clicking = button("リンクを削除").click();
-    const d = await confirm;
-    try { assert.match(d.message(), /変更後の関係語.*削除/); row.deleteDialog = d.message(); }
-    finally { await d.dismiss(); }
-    await clicking;
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+    await expect(button("リンクを削除")).toBeFocused();
+    assert.deepEqual(await stored(), reversed);
+    assert.equal(graphWrites().length, writesBeforeCancel);
+    await button("向きを反転").click();
+    await expect(drawer.getByText("接続元：光合成、接続先：二酸化炭素")).toHaveCount(1);
     assert.deepEqual(await stored(), updated);
-    await clickDialog(page, button("リンクを削除"), true, /変更後の関係語.*削除/);
+    await button("リンクを削除").click();
+    await confirm.getByRole("button", { name: "削除する", exact: true }).click();
     await expect(connector).toHaveCount(0);
     assert.deepEqual(await stored(), [updated[1]]);
     row.graphWrites = graphWrites();

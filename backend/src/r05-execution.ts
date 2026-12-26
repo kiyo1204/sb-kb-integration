@@ -19,7 +19,7 @@ import type {
   HistoryOperation,
 } from "./map-history.js";
 import { deriveUndoRedoAvailability } from "./map-undo-redo.js";
-import { releaseMerge } from "./merge-release.js";
+import { releaseR05Merge } from "./merge-release.js";
 import { readKitBuildFeedbackWithSignature } from "./kit-build-feedback.js";
 type Actor = { role: string };
 type Data = Record<string, unknown>;
@@ -579,7 +579,7 @@ export async function operateR05(
         const v = concept();
         if (seed(v)) fail("protected_concept");
         if (v.provenance.some((p) => p.relationType === "MERGED_FROM")) {
-          state = releaseMerge(map.initial_state, operations, state, v.id);
+          state = releaseR05Merge(map.initial_state, operations, state, v.id);
         } else {
           state.concepts = state.concepts.filter((x) => x.id !== v.id);
           state.links = state.links.filter(

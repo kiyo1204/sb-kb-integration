@@ -1,0 +1,35 @@
+.merge-release-dialog {
+  width: min(35rem, calc(100% - 2rem));
+  max-height: min(85dvh, 48rem);
+  padding: 1.25rem;
+  box-sizing: border-box;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid #94a3b8;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #172931;
+}
+
+.merge-release-dialog::backdrop {
+  background: rgb(23 41 49 / 45%);
+}
+
+.merge-release-dialog label {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.75rem 0;
+}
+
+.merge-release-dialog select,
+.merge-release-dialog button {
+  min-height: 44px;
+  max-width: 100%;
+  font: inherit;
+}
+
+.merge-release-dialog .map-editor-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

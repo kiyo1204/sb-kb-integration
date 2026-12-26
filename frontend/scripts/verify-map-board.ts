@@ -30,22 +30,33 @@ try {
   selectFixture("focused");
   const maps: Mode[] = ["PRIOR", "KB", "INTEGRATION", "practice-SB", "practice-KB", "practice-INTEGRATION"];
   if (!realApi) {
-    const extra = await browser.newPage({ viewport: { width: 1366, height: 768 } });
-    try {
-      const fixture = await setup(extra, server.resolvedUrls!.local[0]!, "practice-INTEGRATION", 5, false,
-        { integrationKitDisplayMode: "kit_only", integrationNodeColorMode: "by_origin" }, false, false, "normal");
-      const gets: string[] = [];
-      extra.on("request", r => { if (r.url().includes("integration-kb-reference")) gets.push(r.method()); });
-      await fixture.open();
-      const board = extra.locator(".learner-board:visible");
-      await board.locator("[data-opens=materials]").click();
-      await expect(board.locator(".kit-palette")).toBeVisible();
-      await expect(board.locator(".integration-source-tabs, .integration-reference-maps")).toHaveCount(0);
-      await expect(board.getByRole("button", { name: "KBマップを参照" })).toHaveCount(0);
-      assert.deepEqual(gets, []);
-      await extra.screenshot({ path: join(output, "kit-only.png") });
-      console.log("kit_only practice / zero reference requests PASS");
-    } finally { await extra.close(); }
+    for (const { run, mode } of [
+      { run: "normal", mode: "practice-INTEGRATION" },
+      { run: "normal", mode: "INTEGRATION" },
+      { run: "rehearsal", mode: "INTEGRATION" },
+    ] as const) {
+      const extra = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+      try {
+        const fixture = await setup(extra, server.resolvedUrls!.local[0]!, mode, 5, false,
+          { integrationKitDisplayMode: "kit_only", integrationNodeColorMode: "by_origin" }, false, false, run);
+        const gets: string[] = [];
+        extra.on("request", r => { if (r.url().includes("integration-kb-reference")) gets.push(r.method()); });
+        await fixture.open();
+        const board = extra.locator(".learner-board:visible");
+        const toggle = board.locator("[data-opens=materials]");
+        await expect(toggle).toHaveAccessibleName("キットを開く");
+        await toggle.click();
+        await expect(toggle).toHaveAccessibleName("キットを閉じる");
+        await expect(board.locator(".kit-palette")).toBeVisible();
+        await expect(board.locator(".integration-source-tabs, .integration-reference-maps")).toHaveCount(0);
+        await expect(board.getByRole("button", { name: "KBマップを参照" })).toHaveCount(0);
+        assert.deepEqual(gets, []);
+        await extra.screenshot({ path: join(output, "kit-only-" + run + "-" + mode + ".png") });
+        await toggle.click();
+        await expect(toggle).toHaveAccessibleName("キットを開く");
+        console.log("kit_only " + run + " " + mode + " / zero reference requests PASS");
+      } finally { await extra.close(); }
+    }
   }
   for (const run of ["normal", "rehearsal"] as const) {
     for (const mode of maps) {
@@ -107,10 +118,9 @@ try {
           const rect = await port.boundingBox();
           assert(rect && rect.x === 0 && rect.y === 0 && rect.height === height, JSON.stringify(rect));
           // Item 33B removes the menu. A fixed map must not cover the keyboard-only command form.
-          const originButton = btn("選択");
           const commandInput = page.locator(".learner-commands input");
           await expect(page.getByRole("button", { name: "操作メニュー", exact: true })).toHaveCount(0);
-          await originButton.focus();
+          await port.focus();
           await page.keyboard.press("Alt+Shift+k");
           await expect(commandInput).toHaveCount(0);
           const viewportBefore = await port.evaluate(el => [el.scrollLeft, el.scrollTop]);
@@ -127,7 +137,7 @@ try {
           if (width === 390 || width === 1366) await capture("shortcut-" + width);
           await page.keyboard.press("Escape");
           await expect(commandInput).toHaveCount(0);
-          await expect(originButton).toBeFocused();
+          await expect(port).toBeFocused();
           assert.deepEqual(await port.evaluate(el => [el.scrollLeft, el.scrollTop]), viewportBefore);
           await capture(String(width));
           const data = await board.evaluate((root) => {
@@ -182,13 +192,27 @@ try {
         assert.deepEqual(await canvas.boundingBox(), origin, "panel shifted canvas");
         await btn("マップを拡大").click();
         await expect(board.getByLabel("現在の倍率")).toHaveText("110%");
-        await btn("移動").click();
-        await page.mouse.move(740, 410);
+        await expect(btn("移動")).toHaveCount(0);
+        await expect(btn("選択")).toHaveCount(0);
+        const background = await port.evaluate(el => {
+          const bounds = el.getBoundingClientRect();
+          for (let y = bounds.top + 150; y < bounds.bottom - 60; y += 26) {
+            for (let x = bounds.left + 150; x < bounds.right - 60; x += 26) {
+              const hit = document.elementFromPoint(x, y);
+              if (hit === el || (hit && el.contains(hit) && hit.matches(".concept-canvas,.concept-edges"))) {
+                return { x, y };
+              }
+            }
+          }
+          return null;
+        });
+        assert(background, "The canvas must expose an empty drag point");
+        const initialScroll = await port.evaluate(el => el.scrollLeft);
+        await page.mouse.move(background.x, background.y);
         await page.mouse.down();
-        await page.mouse.move(655, 368, { steps: 6 });
+        await page.mouse.move(background.x - 85, background.y - 42, { steps: 6 });
         await page.mouse.up();
-        assert((await port.evaluate((el) => el.scrollLeft)) > 0, "pan");
-        await btn("選択").click();
+        await expect.poll(() => port.evaluate(el => el.scrollLeft)).toBeGreaterThan(initialScroll);
         await btn("全体表示").click();
         await expect.poll(() => port.evaluate((el) => [el.scrollLeft, el.scrollTop])).toEqual([0, 0]);
         assert.deepEqual(await coords(), before);

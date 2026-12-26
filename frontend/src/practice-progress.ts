@@ -71,7 +71,15 @@ export function integrationConceptKitItemIds(concept: IntegrationPracticeConcept
   return concept.kitConceptItemId ? [concept.kitConceptItemId] : concept.mergedKitConceptItemIds ?? [];
 }
 
+export type PracticeMergeRecord = {
+  targetId: string;
+  sources: [IntegrationPracticeConcept, IntegrationPracticeConcept];
+  originalLinks: PracticeLink[];
+  originalLinkIds: string[];
+};
+
 export type IntegrationPracticeProgress = {
+  mergeHistory?: PracticeMergeRecord[];
   taskSetVersion?: 3 | 4;
   linkCreation?: SbPracticeProgress["linkCreation"];
   concepts: IntegrationPracticeConcept[];
@@ -335,7 +343,9 @@ export function isValidKitPracticeProgress(value: unknown): value is KitPractice
 }
 
 function isEditableIntegrationProgress(value: Record<string, unknown>): boolean {
-  if (!hasKeys(value, ["taskSetVersion", "concepts", "links", "completed", "submitted", "linkCreation"]) ||
+  const keys = ["taskSetVersion", "concepts", "links", "completed", "submitted", "linkCreation"];
+  if (Object.hasOwn(value, "mergeHistory")) keys.push("mergeHistory");
+  if (!hasKeys(value, keys) ||
     !Array.isArray(value.concepts) || value.concepts.length > 205 ||
     !Array.isArray(value.links) || value.links.length > 500 ||
     !isUniqueStringArray(value.completed, currentIntegrationTaskKeys) ||
@@ -381,6 +391,33 @@ function isEditableIntegrationProgress(value: Record<string, unknown>): boolean 
   if (draft !== null && (!isRecord(draft) || !hasKeys(draft, ["id", "label"]) ||
     typeof draft.id !== "string" || !isPracticeId(draft.id) || linkIds.has(draft.id) || typeof draft.label !== "string" ||
     !draft.label.trim() || draft.label.length > 2_000)) return false;
+  if (Object.hasOwn(value, "mergeHistory")) {
+    if (!Array.isArray(value.mergeHistory) || value.mergeHistory.length > 512) return false;
+    const records = new Set<string>();
+    for (const record of value.mergeHistory) {
+      if (!isRecord(record) || !hasKeys(record, ["targetId", "sources", "originalLinks", "originalLinkIds"]) ||
+        typeof record.targetId !== "string" || !isPracticeId(record.targetId) || records.has(record.targetId) ||
+        !Array.isArray(record.sources) || record.sources.length !== 2 ||
+        !Array.isArray(record.originalLinks) || record.originalLinks.length > 500 ||
+        !Array.isArray(record.originalLinkIds) || record.originalLinkIds.length > 500 ||
+        !record.originalLinkIds.every(isPracticeId) || new Set(record.originalLinkIds).size !== record.originalLinkIds.length ||
+        !isEditableIntegrationProgress({ taskSetVersion: 4, concepts: record.sources, links: [],
+          completed: ["kit.import"], submitted: false, linkCreation: null })) return false;
+      records.add(record.targetId);
+      const sources = new Set((record.sources as IntegrationPracticeConcept[]).map(({ id }) => id));
+      if (sources.has(record.targetId)) return false;
+      const incident = new Set<string>();
+      for (const link of record.originalLinks) {
+        if (!isRecord(link)) return false;
+        const { kitLinkItemId, ...base } = link;
+        if (!isPracticeLink(base, practiceIntegrationMapId) || incident.has(base.id) ||
+          !record.originalLinkIds.includes(base.id) || (!sources.has(base.sourceConceptId) && !sources.has(base.targetConceptId)) ||
+          (Object.hasOwn(link, "kitLinkItemId") &&
+            (typeof kitLinkItemId !== "string" || linkItems.get(kitLinkItemId) !== base.label))) return false;
+        incident.add(base.id);
+      }
+    }
+  }
   const completed = new Set(value.completed);
   return (!kitItems.size || completed.has("kit.import")) &&
     completed.has("submit") === value.submitted && (!value.submitted || completed.has("merge"));
