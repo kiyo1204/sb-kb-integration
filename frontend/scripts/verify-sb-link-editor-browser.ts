@@ -1,4 +1,5 @@
 // Synthetic fixture only. Uses the real application and intercepts all API traffic.
+import { checkLinkEndpoints } from "./check-link-endpoints";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -253,7 +254,10 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
   }
   try {
     await load();
+    const beforeFit = graphWrites().length;
     await fit();
+    await checkLinkEndpoints(connector, true);
+    assert.equal(graphWrites().length, beforeFit, "displaying endpoints must not edit the map");
     await shot("normal");
     const original = await stored();
     if (deletedSource) {
@@ -458,6 +462,7 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     await drag("target", 7);
     await expect(draft.locator(".is-target.is-connected")).toHaveCount(1);
     await expect(draft.locator(".is-source.is-connected")).toHaveCount(0);
+    await checkLinkEndpoints(draft, true);
     await shot("target-first");
     await drag("source", 5);
     await expect(draft).toHaveCount(0);
@@ -472,6 +477,19 @@ async function exercise(width: number, practice: boolean, deletedSource = false)
     await expect(drawer.getByText("接続元：二酸化炭素、接続先：光合成")).toHaveCount(1);
     assert.deepEqual(await stored(), reversed);
     assert.equal(graphWrites().length - writesBeforeReverse, practice ? 0 : 1);
+    await checkLinkEndpoints(connector);
+    const reversedPath = page.getByRole("button", {
+      name: "リンク " + lid + ": 二酸化炭素 → 変更後の関係語 → 光合成", exact: true,
+    }).locator("..").locator("path[marker-end]");
+    const expectedAngle = await reversedPath.evaluate((element) => {
+      const path = element as SVGPathElement;
+      const start = path.getPointAtLength(0);
+      const end = path.getPointAtLength(path.getTotalLength());
+      return Math.atan2(end.y - start.y, end.x - start.x);
+    });
+    const angle = await connector.locator(".is-target").evaluate(el =>
+      parseFloat(getComputedStyle(el, "::before").rotate) * Math.PI / 180);
+    assert.ok(Math.cos(angle - expectedAngle) > 0.999, "arrow follows reversed saved link");
     await shot("reversed");
     if (practice) {
       await button("反転を元に戻す").click();

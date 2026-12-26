@@ -1,3 +1,4 @@
+import { checkLinkEndpoints } from "./check-link-endpoints";
 // Synthetic API responses exercise the real shared Map editor; no database is used.
 import assert from "node:assert/strict";
 import { chromium, type Locator, type Page } from "playwright";
@@ -405,6 +406,7 @@ try {
       await pending.last().locator(".temporary-connector-cancel").click();
     }
     await checkNodeAddition();
+    await checkLinkEndpoints(page.locator(".is-temporary"));
     await drag(page, ".is-temporary .is-target", id(3));
     await page.mouse.up();
     await checkNodeAddition();
@@ -507,6 +509,7 @@ try {
       }, targetId);
       assert.ok(distance < 2, `${type}/${protocol}: arrow misses target ${targetId} by ${distance}px`);
     }
+    await checkLinkEndpoints(page.locator(saved));
     await assertArrowAt(id(3));
     await drag(page, `${saved} .is-target`, id(4));
     await page.keyboard.press("Escape");

@@ -416,6 +416,9 @@ jobs:
           export LINK_DIRECTION_SCREENSHOTS="$directory/results"
           unset LINK_DIRECTION_BASELINE LINK_DIRECTION_VIEWPORT_WIDTH
           node --import tsx scripts/verify-link-direction-browser.ts
+      - name: Link endpoint shapes and pen cancellation at 390px and 32% zoom
+        working-directory: frontend
+        run: node --import tsx scripts/verify-link-endpoints-browser.ts
 
   practice-skip-regressions:
     runs-on: ubuntu-latest

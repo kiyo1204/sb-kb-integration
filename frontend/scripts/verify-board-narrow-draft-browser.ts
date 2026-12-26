@@ -1,3 +1,4 @@
+import { checkLinkEndpoints } from "./check-link-endpoints";
 // TEST ONLY: real mouse and CDP touch input at the narrowest supported viewport.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -216,6 +217,7 @@ try {
               const currentZoom = board.getByLabel("現在の倍率");
               const scale = (await currentZoom.innerText()).trim();
               assert.ok(parseInt(scale) < 50);
+              await checkLinkEndpoints(draft, true);
               await expect(
                 board.getByRole("button", { name: "最終提出", exact: true }),
               ).toBeDisabled();
@@ -239,9 +241,10 @@ try {
                 assert.ok(target && id, "distinct exposed concept");
                 await gesture(page, cdp, input, handle, target);
                 endpoints.push(id);
-                if (side === ".is-source")
+                if (side === ".is-source") {
                   await expect(draft.locator(side)).toHaveClass(/is-connected/);
-                else await expect(draft).toHaveCount(0);
+                  await checkLinkEndpoints(draft, true);
+                } else await expect(draft).toHaveCount(0);
               }
               if (operation === "cancel") {
                 await act(draft.locator(".temporary-connector-cancel"));
