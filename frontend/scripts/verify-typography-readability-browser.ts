@@ -344,7 +344,9 @@ try {
     const node = column.locator(".concept-node h3").first();
     const label = column.locator(".link-connector-label").first();
     const save = page.locator(".map-editor-save-status");
-    assert.equal(await node.evaluate((element) => getComputedStyle(element).fontSize), type === "PRIOR" ? "20px" : "21px");
+    assert.equal(await column.locator(".concept-node").first().evaluate((element) => element.offsetWidth), 168);
+    // The SB seed badge shares the compact node's vertical space with the label.
+    assert.equal(await node.evaluate((element) => getComputedStyle(element).fontSize), type === "PRIOR" ? "17px" : "21px");
     assert.equal(await label.evaluate((element) => getComputedStyle(element).fontSize), "14px");
     assert.equal(await save.evaluate((element) => getComputedStyle(element).fontSize), await save.evaluate((element) => element.closest(".learner-board") !== null) ? "13px" : "12px");
     for (const factor of [1, 1.25, 1.5, 2]) {

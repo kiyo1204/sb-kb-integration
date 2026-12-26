@@ -69,7 +69,7 @@ export async function checkReadabilityGraph(canvas: Locator) {
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
-  assert.deepEqual(snapshot.card, [40, 70, 190, 80]);
+  assert.deepEqual(snapshot.card, [40, 70, 168, 72]);
   assert.deepEqual(snapshot.center, [400, 215]);
   assert.equal(snapshot.widths[0], 150);
   assert.ok(snapshot.widths.slice(1).every(width => width > 0 && width < 150));
