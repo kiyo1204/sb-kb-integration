@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { kbKitOriginCte } from "./integration-node-color.js";
 import { researchSessionEligible } from "./research-session-scope.js";
 import {withExperimentMapRead} from "./experiment-map-read.js";
@@ -60,7 +61,7 @@ import { observeExpiredStages } from "./system-submission.js";
 import { MAX_MAP_STATE_BYTES } from "./research-event-map-v2.js";
 import { registerGoalMapTransferRoutes } from "./goal-map-transfer.js";
 import { registerGoalMapDeletionRoutes, savedGoalMapSignature } from "./goal-map-deletion.js";
-import { releaseMerge, MergeReleaseUnavailableError } from "./merge-release.js";
+import { planMergeRelease, releaseMerge, MergeReleaseUnavailableError } from "./merge-release.js";
 import { evaluatePhotosynthesisKitPractice } from "./tutorial-kit-practice.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -313,7 +314,7 @@ function readOnlyMapResponse(response: Response, error: unknown) {
     });
   }
   if (error instanceof MergeReleaseUnavailableError) {
-    return response.status(409).json({ error: "merge_release_unavailable", message: "Merge直前の状態または参照を確認できないため、解除できません。マップは変更されていません。" });
+    return response.status(409).json({ error: "merge_release_unavailable", message: "マージ前の接続先、リンクの変更、または確認後の変更を検証できないため、解除できません。マップは変更されていません。" });
   }
 
   if (error instanceof ConceptMergeConflictError) {
@@ -1613,7 +1614,7 @@ app.post("/api/tutorial/kit-practice/check", (request, response) => {
   if (!request.is("application/json")) {
     return response.status(415).json({ error: "invalid_tutorial_kit_practice" });
   }
-  const result = evaluatePhotosynthesisKitPractice(request.body);
+  const result = evaluatePhotosynthesisKitPractice(request.body, request.get("X-SBKB-Kit-Hints") === "1");
   if (!result) {
     return response.status(400).json({ error: "invalid_tutorial_kit_practice" });
   }
@@ -2999,6 +3000,7 @@ app.get("/api/maps/:mapId/kit-graph-signature", async (request, response) => {
 });
 
 app.get("/api/maps/:mapId/kit-feedback", async (request, response) => {
+  response.vary("X-SBKB-Kit-Hints");
   const { mapId } = request.params;
   if (!uuidPattern.test(mapId)) {
     return response.status(400).json({ error: "invalid_map_id" });
@@ -3041,7 +3043,9 @@ app.get("/api/maps/:mapId/kit-feedback", async (request, response) => {
         const log=safeContext?await insertResearchEventBestEffort(client,safeContext.sessionId,"LEARNER",{schemaVersion:6,eventType:"FEEDBACK_CHECK",targetType:"FEEDBACK",targetId:mapId,mapId,stageId:safeContext.stageId,outcome:"REJECTED",reasonCode:"VALIDATION",clientTimeQuality:"NOT_APPLICABLE",beforeQuality:"NOT_APPLICABLE",afterQuality:"NOT_APPLICABLE"}):{logSaved:false};
         return {kind:"kit_required" as const,logSaved:log.logSaved};
       }
-      const result = await readKitBuildFeedbackWithSignature(client, mapId, includeLinkResults, excludedLinkId);
+      const includeLinkHints = owner.protocolKey === "SBKB_INTEGRATION_V1" &&
+        !preview && request.get("X-SBKB-Kit-Hints") === "1";
+      const result = await readKitBuildFeedbackWithSignature(client, mapId, includeLinkResults, excludedLinkId, includeLinkHints);
       if (!result) return { kind: "not_found" as const };
       let activityLogSaved: boolean | null = null;
       if (!preview && principal.role === "learner" && owner.sessionId && owner.stageId && owner.protocolKey &&
@@ -6129,6 +6133,16 @@ app.patch("/api/links/:linkId/reconnect", async (request, response) => {
   }
 });
 
+class MapDeletionConflict extends Error {}
+
+function mapDeletionConflict(response: Response) {
+  return response.status(409).json({
+    error: "map_deletion_target_changed",
+    operationCommitted: false,
+    message: "確認後に削除対象が変わりました。マップを再読み込みして確認してください。",
+  });
+}
+
 app.delete("/api/links/:linkId", async (request, response) => {
   const { linkId } = request.params;
 
@@ -6166,6 +6180,22 @@ app.delete("/api/links/:linkId", async (request, response) => {
 
       const current = await getLinkForUpdate(client, linkId, mapId);
       if (!current) return null;
+      const expected = (body as Record<string, unknown>).expectedDeletion;
+      if (expected !== undefined) {
+        const endpoints = await client.query<{ id: string; label: string }>(
+          "SELECT id, label FROM concepts WHERE map_id=$1 AND id=ANY($2::uuid[])",
+          [mapId, [current.sourceConceptId, current.targetConceptId]],
+        );
+        const labels = new Map(endpoints.rows.map(({ id, label }) => [id, label]));
+        const actual = {
+          mapId, label: current.label,
+          sourceConceptId: current.sourceConceptId, targetConceptId: current.targetConceptId,
+          sourceLabel: labels.get(current.sourceConceptId) ?? null,
+          targetLabel: labels.get(current.targetConceptId) ?? null,
+          labelPositionX: current.labelPositionX, labelPositionY: current.labelPositionY,
+        };
+        if (!isDeepStrictEqual(expected, actual)) throw new MapDeletionConflict();
+      }
       const [currentWithProvenance] = await attachLinkProvenance(client, [
         toLinkSnapshot(current),
       ]);
@@ -6203,6 +6233,7 @@ app.delete("/api/links/:linkId", async (request, response) => {
 
     return response.json({ id: deletedLink.id });
   } catch (error) {
+    if (error instanceof MapDeletionConflict) return mapDeletionConflict(response);
     const readOnlyResponse = readOnlyMapResponse(response, error);
     if (readOnlyResponse) return readOnlyResponse;
 
@@ -6456,6 +6487,42 @@ app.patch("/api/concepts/:conceptId/label", async (request, response) => {
   }
 });
 
+async function mergeReleaseContext(client: PoolClient, map: LockedMapState) {
+  const owner = map.sessionStageId && (await client.query<{ protocolKey: string }>(
+    'SELECT s.protocol_key AS "protocolKey" FROM session_stages st JOIN sessions s ON s.id=st.session_id WHERE st.id=$1::uuid',
+    [map.sessionStageId],
+  )).rows[0];
+  if (map.mapType !== "INTEGRATION" || !owner || !["STAGE1_5", "SBKB_INTEGRATION_V1"].includes(owner.protocolKey)) {
+    throw new MergeResultProtectedError();
+  }
+  const context = await readUndoRedoContext(client, map.mapId);
+  if (context.status !== "AVAILABLE" || !context.initial || !context.current) {
+    throw new MergeReleaseUnavailableError();
+  }
+  return { initial: context.initial, operations: context.operations, current: context.current };
+}
+
+app.get("/api/concepts/:conceptId/merge-release", async (request, response) => {
+  const { conceptId } = request.params;
+  if (!uuidPattern.test(conceptId)) return response.status(400).json({ error: "invalid_concept_id" });
+  try {
+    const preview = await withTransaction(async (client) => {
+      const map = await lockMapForConcept(client, conceptId);
+      if (!map) return null;
+      ensureConceptStructureEditable(map);
+      const context = await mergeReleaseContext(client, map);
+      return planMergeRelease(context.initial, context.operations, context.current, conceptId).preview;
+    });
+    if (!preview) return response.status(404).json({ error: "concept_not_found" });
+    return response.set("Cache-Control", "no-store").json(preview);
+  } catch (error) {
+    const blocked = readOnlyMapResponse(response, error);
+    if (blocked) return blocked;
+    console.error("Failed to preview Merge release", safeServerErrorCode(error));
+    return response.status(500).json({ error: "merge_release_preview_failed" });
+  }
+});
+
 app.delete("/api/concepts/:conceptId", async (request, response) => {
   const { conceptId } = request.params;
 
@@ -6528,21 +6595,34 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
         `,
         [conceptId],
       );
-      if (mergeChildren.rows[0]?.isReferenced) {
-        const owner = map.sessionStageId && (await client.query<{ protocolKey: string }>(
-          "SELECT s.protocol_key AS \"protocolKey\" FROM session_stages st JOIN sessions s ON s.id=st.session_id WHERE st.id=$1::uuid", [map.sessionStageId],
-        )).rows[0];
-        if (map.mapType === "INTEGRATION" && owner && ["STAGE1_5","SBKB_INTEGRATION_V1"].includes(owner.protocolKey)) {
-          const context = await readUndoRedoContext(client, mapId);
-          if (context.status !== "AVAILABLE" || !context.initial || !context.current) throw new MergeReleaseUnavailableError();
-          const desired = releaseMerge(context.initial, context.operations, context.current, conceptId);
-          const delta = historyStateDelta(context.current, desired, conceptId, "DELETE_CONCEPT");
-          await applyHistoryStateDelta(client, mapId, delta, desired);
-          await appendMapOperationLog(client, { mapId, operationType: "DELETE_CONCEPT", targetType: "CONCEPT", targetId: conceptId, before: context.current, after: desired, clientTimestamp: timestamp.value });
-          return { id: conceptId, mapId, mergeReleased: true };
-        }
-        throw new MergeResultProtectedError();
+      const selection = (body as Record<string, unknown>).mergeRelease;
+      const expected = (body as Record<string, unknown>).expectedDeletion;
+      if (expected !== undefined) {
+        if (selection !== undefined || mergeChildren.rows[0]?.isReferenced) throw new MapDeletionConflict();
+        const links = await client.query(
+          `SELECT id, label, source_concept_id AS "sourceConceptId",
+                  target_concept_id AS "targetConceptId", label_position_x AS "labelPositionX",
+                  label_position_y AS "labelPositionY"
+           FROM links WHERE map_id=$1 AND (source_concept_id=$2 OR target_concept_id=$2)
+           ORDER BY id`,
+          [mapId, conceptId],
+        );
+        const actual = {
+          mapId, label: current.label, positionX: current.positionX, positionY: current.positionY,
+          incidentLinks: links.rows,
+        };
+        if (!isDeepStrictEqual(expected, actual)) throw new MapDeletionConflict();
       }
+      if (mergeChildren.rows[0]?.isReferenced) {
+        const context = await mergeReleaseContext(client, map);
+        const desired = releaseMerge(context.initial, context.operations, context.current, conceptId, selection);
+        const delta = historyStateDelta(context.current, desired, conceptId, "DELETE_CONCEPT");
+        await applyHistoryStateDelta(client, mapId, delta, desired);
+        await appendMapOperationLog(client, { mapId, operationType: "DELETE_CONCEPT", targetType: "CONCEPT", targetId: conceptId, before: context.current, after: desired, clientTimestamp: timestamp.value });
+        return { id: conceptId, mapId, mergeReleased: true };
+      }
+      // A stale release confirmation must never turn into ordinary deletion.
+      if (selection !== undefined) throw new MergeReleaseUnavailableError();
 
       // Stage1 needs enough information to reverse concept deletions, including
       // FK-cascaded Links. Keep older protocol snapshots unchanged for compatibility.
@@ -6616,6 +6696,7 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
 
     return response.json(deletedConcept);
   } catch (error) {
+    if (error instanceof MapDeletionConflict) return mapDeletionConflict(response);
     const readOnlyResponse = readOnlyMapResponse(response, error);
     if (readOnlyResponse) return readOnlyResponse;
 

@@ -90,6 +90,7 @@ try {
       sessionStorage.setItem("stage1-access-token", "SYNTHETIC_ONLY"),
     );
     let reject = false,
+      matchedSavedKit = false,
       positionReject = false,
       conflict = false,
       patches = 0,
@@ -203,13 +204,15 @@ try {
           [...map.concepts].sort(byId).map(({ id, label }) => [id, label]),
           [...map.links].sort(byId).map(({ id, label, sourceConceptId, targetConceptId }) => [id, label, sourceConceptId, targetConceptId]),
         ]);
+        const matched = matchedSavedKit && !new URL(req.url()).searchParams.has("preview") &&
+          map.links[0]?.sourceConceptId === id(5) && map.links[0]?.targetConceptId === id(6);
         body = path.endsWith("/kit-graph-signature") ? { mapSignature } : {
           configurationComplete: true,
-          matched: false,
+          matched,
           message: "Synthetic connection preview",
           concepts: { matched: 3, total: 3 },
-          relations: { matched: 0, total: 1 },
-          linkResults: [],
+          relations: { matched: matched ? 1 : 0, total: 1 },
+          linkResults: matched ? [{ linkId: lid, matched: true }] : [],
           missingPairs: [{ from: "MOCK 0", to: "MOCK 1" }],
           mapSignature,
           logSaved: null,
@@ -280,7 +283,7 @@ try {
     });
     await page
       .locator(".concept-canvas")
-      .waitFor()
+      .waitFor({ timeout: 30_000 })
       .catch(async (e) => {
         console.error((await page.locator("body").innerText()).slice(0, 1400));
         throw e;
@@ -779,11 +782,11 @@ try {
     assert.equal(deletions, 0);
     await page.locator(`[data-concept-id="${id(6)}"]`).focus();
     await page.keyboard.press("Enter");
-    page.once("dialog", (d) => d.accept());
     await page
       .locator(".map-editor-drawer")
       .getByRole("button", { name: "削除", exact: true })
       .click();
+    await page.getByRole("dialog", { name: "概念を削除しますか？", exact: true }).getByRole("button", { name: "削除する", exact: true }).click();
     await page.locator(root).waitFor({ state: "detached" });
     const patchReply = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().endsWith("/reconnect"),
@@ -952,11 +955,13 @@ try {
     await cancel();
     assert.equal(patches, kbInitialPatches + 1);
     await beginFromDrawer();
-    await drag(page, "source", id(5));
+    await drag(page, "target", id(6));
+    await page.locator(root + ".is-reconnecting .is-target.is-connected").waitFor();
+    assert.equal(await page.locator(root + ".is-reconnecting .is-source.is-connected").count(), 0);
     const savedKB = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === `/api/links/${lid}/reconnect`,
     );
-    await drag(page, "target", id(6));
+    await drag(page, "source", id(5));
     assert.equal((await savedKB).status(), 200);
     await page.locator(".is-reconnecting").waitFor({ state: "detached" });
     assert.equal(patches, kbInitialPatches + 2);
@@ -1016,6 +1021,37 @@ try {
     assert.equal(await page.locator(root + ".is-selected").evaluate((element) =>
       getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
 
+
+    const closeEditor = page.getByRole("button", { name: "編集欄を閉じる", exact: true });
+    const finalKitSubmit = page.getByRole("button", { name: "最終提出", exact: true });
+    matchedSavedKit = true;
+    await closeEditor.click();
+    await page.getByRole("button", { name: "一時提出", exact: true }).click();
+    await feedback.getByText("関係 1/1", { exact: true }).waitFor();
+    await feedback.getByRole("button", { name: "フィードバックを消す" }).click();
+    assert.equal(await finalKitSubmit.isEnabled(), true, "a checked matching graph permits submission");
+    await page.locator(root + " .link-connector-label").click();
+
+    const reverseKit = page.getByRole("button", { name: "向きを反転", exact: true });
+    const beforeReverseKit = structuredClone(map.links[0]);
+    const kitPatchesBeforeReverse = patches;
+    reject = true;
+    await reverseKit.click();
+    await page.getByRole("alert").filter({ hasText: "Synthetic reconnect failure" }).waitFor();
+    assert.deepEqual(map.links[0], beforeReverseKit, "failed reversal preserves the Kit link");
+    reject = false;
+    await reverseKit.click();
+    await page.getByText("リンクの向きを反転しました。", { exact: true }).waitFor();
+    assert.deepEqual(map.links[0], { ...beforeReverseKit, sourceConceptId: id(6), targetConceptId: id(5) });
+    assert.equal(await kitPart.isDisabled(), true);
+    await reverseKit.click();
+    await page.getByText("リンクの向きを反転しました。", { exact: true }).waitFor();
+    assert.deepEqual(map.links[0], beforeReverseKit);
+    assert.equal(patches, kitPatchesBeforeReverse + 3);
+    await closeEditor.click();
+    assert.equal(await finalKitSubmit.isDisabled(), true, "reversing back must not revive the old matching result");
+    assert.match(await page.locator("#kb-submission-guidance").innerText(), /^未確認です。/);
+    matchedSavedKit = false;
 
     map.kitDefinitionId = null;
     map.kitDefinitionName = null;

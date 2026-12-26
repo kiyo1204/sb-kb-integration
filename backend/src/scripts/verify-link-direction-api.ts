@@ -26,7 +26,7 @@ const server = spawn(process.execPath, ["dist/index.js"], {
 });
 let auth = researcher;
 const extra: Record<string, string> = {};
-async function call(path: string, body?: unknown, method = "POST") {
+async function call(path: string, body?: unknown, method = "POST", expectedStatus?: number) {
   const r = await fetch(base + "/api" + path, {
     method,
     headers: {
@@ -38,7 +38,8 @@ async function call(path: string, body?: unknown, method = "POST") {
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
   });
-  assert.ok(r.ok, method + " " + path + " HTTP " + r.status);
+  if (expectedStatus === undefined) assert.ok(r.ok, method + " " + path + " HTTP " + r.status);
+  else assert.equal(r.status, expectedStatus, method + " " + path);
   return r.json();
 }
 try {
@@ -190,31 +191,23 @@ try {
     });
     sbIds.push(c.id);
   }
-  await verifyBrowser(sb.id, sbIds, legacyLoopId);
-  // Browser reloads use the existing researcher-approved screen switch.
-  // Return ownership to this fixture client before continuing Stage setup.
-  auth = researcher;
-  const currentParticipant = (
-    await call(
-      "/research/experiment-runs/" + run.id + "/participants",
-      undefined,
-      "GET",
-    )
-  ).participants.find((row: { id: string }) => row.id === p.sessionId);
-  const switched = await call(
-    "/research/experiment-runs/" +
-      run.id +
-      "/participants/" +
-      p.sessionId +
-      "/client-switch",
-    {
+  async function returnFixtureOwnership() {
+    // The browser takes ownership through a researcher-approved screen switch.
+    const participantsPath = `/research/experiment-runs/${run.id}/participants`;
+    auth = researcher;
+    const current = (await call(participantsPath, undefined, "GET"))
+      .participants.find((row: { id: string }) => row.id === p.sessionId);
+    assert.ok(current);
+    const switched = await call(`${participantsPath}/${p.sessionId}/client-switch`, {
       clientId: claim.clientId,
-      expectedDeviceGeneration: currentParticipant.deviceGeneration,
-    },
-  );
-  extra["X-Experiment-Generation"] = String(switched.deviceGeneration);
-  extra["X-Experiment-Origin-Generation"] = String(switched.deviceGeneration);
-  auth = p.issuedCode;
+      expectedDeviceGeneration: current.deviceGeneration,
+    });
+    extra["X-Experiment-Generation"] = String(switched.deviceGeneration);
+    extra["X-Experiment-Origin-Generation"] = String(switched.deviceGeneration);
+    auth = p.issuedCode;
+  }
+  await verifyBrowser(sb.id, sbIds, legacyLoopId);
+  await returnFixtureOwnership();
   const sbLinks = (
     await pool.query(
       "SELECT id,label,source_concept_id AS source,target_concept_id AS target,label_position_x AS \"labelPositionX\",label_position_y AS \"labelPositionY\" FROM links WHERE map_id=$1",
@@ -246,7 +239,7 @@ try {
   const sbHistory = allSbLinkHistory.filter(e => e.target_id !== legacyLoopId);
   assert.equal(sbHistory.filter(e=>e.event_type==='ADD_LINK').length,1);
   assert.equal(sbHistory.filter(e=>e.event_type==='DELETE_LINK').length,0);
-  assert.equal(sbHistory.filter(e=>e.event_type==='RECONNECT_LINK').length,5);
+  assert.equal(sbHistory.filter(e=>e.event_type==='RECONNECT_LINK').length, 7, "five reconnections and two explicit reversals");
   const sbEditorEvents = (await pool.query<{ event_type: string; outcome: string; count: number }>(
     "SELECT event_type,outcome,count(*)::int AS count FROM research_events WHERE map_id=$1 AND (target_id=$2 OR event_type IN ('UNDO','REDO')) GROUP BY event_type,outcome",
     [sb.id, sbLinks[0].id],
@@ -290,10 +283,45 @@ try {
       [goal.kitDefinitionId],
     )
   ).rows[0];
-  await call(`/maps/${kb.id}/kit-links/${link.id}`, {
-    sourceConceptId: nodes.get(link.source),
-    targetConceptId: nodes.get(link.target),
+  const source = nodes.get(link.source);
+  const target = nodes.get(link.target);
+  assert.ok(source && target);
+  const kbLink = await call(`/maps/${kb.id}/kit-links/${link.id}`, {
+    sourceConceptId: source,
+    targetConceptId: target,
   });
+  const readGrade = async () => call(`/maps/${kb.id}/kit-feedback`, undefined, "GET");
+  const initialGrade = await readGrade();
+  assert.deepEqual(initialGrade.linkResults, [{ linkId: kbLink.id, matched: true }]);
+  await call(`/links/${kbLink.id}/reconnect`, {
+    sourceConceptId: target,
+    targetConceptId: source,
+    expectedConnection: { sourceConceptId: source, targetConceptId: target },
+  }, "PATCH");
+  const reversedGrade = await readGrade();
+  assert.notEqual(reversedGrade.mapSignature, initialGrade.mapSignature);
+  assert.deepEqual(reversedGrade.linkResults, [{ linkId: kbLink.id, matched: false }]);
+  assert.equal(reversedGrade.linkHints, undefined, "legacy grading response keeps its shape");
+  extra["X-SBKB-Kit-Hints"] = "1";
+  try {
+    const requestedGrade = await readGrade();
+    assert.equal(requestedGrade.mapSignature, reversedGrade.mapSignature);
+    assert.deepEqual(requestedGrade.linkHints, [{ linkId: kbLink.id, kind: "reversed" }]);
+    const preview = await call(`/maps/${kb.id}/kit-feedback?preview=1`, undefined, "GET");
+    assert.equal(preview.linkHints, undefined, "previews do not disclose hints");
+  } finally {
+    delete extra["X-SBKB-Kit-Hints"];
+  }
+  const rejected = await call(`/maps/${kb.id}/submit`, {}, "POST", 409);
+  assert.equal(rejected.error, "kit_build_not_matched");
+  assert.equal((await call(`/maps/${kb.id}`, undefined, "GET")).status, "DRAFT");
+  await call(`/links/${kbLink.id}/reconnect`, {
+    sourceConceptId: source,
+    targetConceptId: target,
+    expectedConnection: { sourceConceptId: target, targetConceptId: source },
+  }, "PATCH");
+  assert.deepEqual((await readGrade()).linkResults, initialGrade.linkResults);
+  console.log("PASS real KB reversal: directional judgment recalculated and restored after reverse again");
   await call(`/maps/${kb.id}/submit`, {});
   await call(`/session-stages/${stage("INTEGRATION_MAP")}/start`, {});
   const map = await call(
@@ -332,6 +360,7 @@ try {
     ids.push(c.id);
   }
   await verifyBrowser(map.id, ids);
+  await returnFixtureOwnership();
   const links = (
     await pool.query(
       "SELECT source_concept_id AS source,target_concept_id AS target FROM links WHERE map_id=$1 AND label=$2",
@@ -357,7 +386,7 @@ try {
     history.filter(
       (e) => e.event_type === "RECONNECT_LINK" && e.outcome === "SUCCESS",
     ).length,
-    4,
+    6, // Four reconnections and two explicit reversals.
   );
   assert.ok(
     history.some(
@@ -372,11 +401,151 @@ try {
       mapType: "INTEGRATION",
       dbDirection: true,
       successfulCreates: 1,
-      successfulReconnects: 4,
+      successfulReconnects: 6,
       cancellationEvents: history.filter((e) => e.outcome === "CANCELLED")
         .length,
     }),
   );
+
+  type SavedLink = {
+    id: string; mapId: string; label: string; sourceConceptId: string; targetConceptId: string;
+    labelPositionX: number | null; labelPositionY: number | null; kitLinkItemId?: string | null; provenance?: unknown[];
+  };
+  type SavedConcept = { id: string; label: string; positionX: number; positionY: number };
+  const readMap = (): Promise<{ links: SavedLink[]; concepts: SavedConcept[] }> =>
+    call(`/maps/${map.id}`, undefined, "GET");
+  const conceptDeletionSnapshot = (concept: SavedConcept, links: SavedLink[]) => ({
+    mapId: map.id, label: concept.label, positionX: concept.positionX, positionY: concept.positionY,
+    incidentLinks: links.filter(link => link.sourceConceptId === concept.id || link.targetConceptId === concept.id)
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(({ id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY }) => ({
+        id, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY,
+      })),
+  });
+  const readLink = async (id: string) => (await readMap()).links.find(link => link.id === id);
+  const linkMetadata = ({ id, mapId, label, labelPositionX, labelPositionY, kitLinkItemId, provenance }: SavedLink) =>
+    ({ id, mapId, label, labelPositionX, labelPositionY, kitLinkItemId, provenance });
+  const assertLink = async (original: SavedLink, sourceConceptId: string, targetConceptId: string) => {
+    const saved = await readLink(original.id);
+    assert.ok(saved, "link still exists after reloading the map");
+    assert.deepEqual(linkMetadata(saved), linkMetadata(original));
+    assert.equal(saved.sourceConceptId, sourceConceptId);
+    assert.equal(saved.targetConceptId, targetConceptId);
+  };
+  const reverse = (link: SavedLink) => call(`/links/${link.id}/reconnect`, {
+    sourceConceptId: link.targetConceptId, targetConceptId: link.sourceConceptId,
+    expectedConnection: { sourceConceptId: link.sourceConceptId, targetConceptId: link.targetConceptId },
+  }, "PATCH");
+  const originalGraph = await readMap();
+  const original = originalGraph.links.find(link => link.label === "MOCK direction new " + map.id);
+  assert.ok(original);
+  await reverse(original);
+  await assertLink(original, ids[2], ids[1]);
+  const innerSource: SavedConcept = await call(`/maps/${map.id}/concepts`, {
+    label: "MOCK inner source", positionX: 100, positionY: directionRowY + 220,
+  });
+  const outerSource: SavedConcept = await call(`/maps/${map.id}/concepts`, {
+    label: "MOCK outer source", positionX: 420, positionY: directionRowY + 220,
+  });
+  const merge = async (sourceId: string, secondId: string, label: string): Promise<SavedConcept> =>
+    (await call(`/maps/${map.id}/concepts/merge`, { conceptIds: [sourceId, secondId], label })).concept;
+  const inner = await merge(ids[2], innerSource.id, "MOCK inner merge");
+  await assertLink(original, inner.id, ids[1]);
+  const outer = await merge(inner.id, outerSource.id, "MOCK outer merge");
+  await assertLink(original, outer.id, ids[1]);
+
+  const created = await call(`/maps/${map.id}/links`, {
+    sourceConceptId: outer.id, targetConceptId: ids[0], label: "MOCK later link",
+  });
+  await call(`/links/${created.id}/position`, { labelPositionX: 414, labelPositionY: directionRowY + 155 }, "PATCH");
+  const late = await readLink(created.id);
+  assert.ok(late);
+  const expectedDeletion = async (link: SavedLink) => {
+    const { concepts } = await readMap();
+    const { mapId, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY } = link;
+    return {
+      mapId, label, sourceConceptId, targetConceptId, labelPositionX, labelPositionY,
+      sourceLabel: concepts.find(concept => concept.id === sourceConceptId)?.label ?? null,
+      targetLabel: concepts.find(concept => concept.id === targetConceptId)?.label ?? null,
+    };
+  };
+  const staleDelete = await expectedDeletion(late);
+  const previewRelease = (concept: SavedConcept) => call(`/concepts/${concept.id}/merge-release`, undefined, "GET");
+  const stalePreview = await previewRelease(outer);
+  assert.deepEqual(stalePreview.choices.map(({ end }: { end: string }) => end), ["source"]);
+  await reverse(late);
+  await assertLink(late, ids[0], outer.id);
+  await call(`/links/${late.id}`, { expectedDeletion: staleDelete }, "DELETE", 409);
+  await call(`/concepts/${outer.id}`, {
+    mergeRelease: { revision: stalePreview.revision, assignments: [{ linkId: late.id, end: "source", conceptId: outerSource.id }] },
+  }, "DELETE", 409);
+  await assertLink(late, ids[0], outer.id);
+  await call(`/concepts/${outer.id}`, {
+    expectedDeletion: conceptDeletionSnapshot(outer, (await readMap()).links),
+  }, "DELETE", 409);
+
+  const preview = await previewRelease(outer);
+  assert.notEqual(preview.revision, stalePreview.revision);
+  assert.deepEqual(preview.choices, [{
+    linkId: late.id, end: "target", label: late.label, sourceConceptId: ids[0], targetConceptId: outer.id,
+  }]);
+  const release = (concept: SavedConcept, revision: string, assignments: unknown[]) =>
+    call(`/concepts/${concept.id}`, { mergeRelease: { revision, assignments } }, "DELETE");
+  const historyAction = async (action: "UNDO" | "REDO") => {
+    const historyPath = `/maps/${map.id}/undo-redo`;
+    const state = await call(historyPath, undefined, "GET");
+    assert.equal(state.status, "AVAILABLE");
+    await call(historyPath, { action, expectedSequenceNumber: state.sequenceNumber, idempotencyKey: randomUUID() });
+  };
+  assert.equal((await release(outer, preview.revision, [{ linkId: late.id, end: "target", conceptId: outerSource.id }])).mergeReleased, true);
+  await assertLink(original, inner.id, ids[1]);
+  await assertLink(late, ids[0], outerSource.id);
+  await historyAction("UNDO");
+  await assertLink(original, outer.id, ids[1]);
+  await assertLink(late, ids[0], outer.id);
+  await historyAction("REDO");
+  await assertLink(late, ids[0], outerSource.id);
+  const innerPreview = await previewRelease(inner);
+  assert.deepEqual(innerPreview.choices, []);
+  assert.equal((await release(inner, innerPreview.revision, [])).mergeReleased, true);
+  await assertLink(original, ids[2], ids[1]);
+  await assertLink(late, ids[0], outerSource.id);
+
+  const currentLate = await readLink(late.id);
+  assert.ok(currentLate);
+  const beforeIncidentEdit = await readMap();
+  const currentOuterSource = beforeIncidentEdit.concepts.find(({ id }) => id === outerSource.id);
+  assert.ok(currentOuterSource);
+  const staleConcept = conceptDeletionSnapshot(currentOuterSource, beforeIncidentEdit.links);
+  await reverse(currentLate);
+  const reversedGraph = await readMap();
+  const rejectedConceptDeletion = await call(`/concepts/${outerSource.id}`, {
+    expectedDeletion: staleConcept,
+  }, "DELETE", 409);
+  assert.equal(rejectedConceptDeletion.error, "map_deletion_target_changed");
+  assert.equal(rejectedConceptDeletion.operationCommitted, false);
+  assert.deepEqual(await readMap(), reversedGraph);
+  const reversedLate = reversedGraph.links.find(({ id }) => id === late.id);
+  assert.ok(reversedLate);
+  await reverse(reversedLate);
+  await assertLink(late, ids[0], outerSource.id);
+
+  const currentDelete = { expectedDeletion: await expectedDeletion(currentLate) };
+  await call(`/links/${late.id}`, currentDelete, "DELETE");
+  assert.equal(await readLink(late.id), undefined);
+  await historyAction("UNDO");
+  await assertLink(late, ids[0], outerSource.id);
+  await historyAction("REDO");
+  assert.equal(await readLink(late.id), undefined);
+  await assertLink(original, ids[2], ids[1]);
+  const finalGraph = await readMap();
+  for (const untouched of originalGraph.links.filter(link => link.id !== original.id)) {
+    assert.deepEqual(finalGraph.links.find(link => link.id === untouched.id), untouched);
+  }
+  for (const untouched of originalGraph.concepts.filter(concept => concept.id !== ids[2])) {
+    assert.deepEqual(finalGraph.concepts.find(concept => concept.id === untouched.id), untouched);
+  }
+  console.log("PASS real integrated reversal, nested merge release, endpoint assignment, stale deletion, undo/redo, and reload");
 } finally {
   server.kill();
   await once(server, "exit").catch(() => undefined);

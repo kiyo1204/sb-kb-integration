@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Locator } from "playwright";
+import { expect } from "playwright/test";
 import { createServer } from "vite";
 import { verifyMockTestUrl } from "../../backend/src/scripts/mock-db.js";
 
@@ -288,11 +289,11 @@ try {
     const response = page.waitForResponse((candidate) =>
       candidate.request().method() === "DELETE" && new URL(candidate.url()).pathname === path,
     );
-    page.once("dialog", async (dialog) => {
-      const mentionsTarget = dialog.message().includes(label);
-      await (mentionsTarget ? dialog.accept() : dialog.dismiss());
-    });
     await button.click();
+    const kind = path.startsWith("/api/links/") ? "リンク" : "概念";
+    const dialog = page.getByRole("dialog", { name: kind + "を削除しますか？", exact: true });
+    await expect(dialog).toContainText(label);
+    await dialog.getByRole("button", { name: "削除する", exact: true }).click();
     const deleted = await response;
     assert.equal(deleted.status(), 200);
     assert.equal((await deleted.json()).id, path.split("/").at(-1));
@@ -303,15 +304,54 @@ try {
   const deletedLink = secondConnector.getByText(secondMovedLink.label, { exact: true });
   await deletedLink.click();
   assert.equal(await drawer.getByLabel("リンク名").inputValue(), secondMovedLink.label);
-  await confirmDeletion(drawer.getByRole("button", { name: "リンクを削除", exact: true }),
-    secondMovedLink.label, `/api/links/${secondMovedLink.id}`);
+  const deleteLinkButton = drawer.getByRole("button", { name: "リンクを削除", exact: true });
+  await deleteLinkButton.click();
+  const staleLinkDialog = page.getByRole("dialog", { name: "リンクを削除しますか？", exact: true });
+  await expect(staleLinkDialog).toContainText(secondMovedLink.label);
+  const renameOutsideEditor = (label: string) => fetch(new URL(`/api/links/${secondMovedLink.id}/label`, api), {
+    headers, method: "PATCH", body: JSON.stringify({ label }),
+  });
+  assert.equal((await renameOutsideEditor("別画面で変更した関係語")).status, 200);
+  const staleDelete = page.waitForResponse(response => response.request().method() === "DELETE" &&
+    new URL(response.url()).pathname === `/api/links/${secondMovedLink.id}`);
+  await staleLinkDialog.getByRole("button", { name: "削除する", exact: true }).click();
+  assert.equal((await staleDelete).status(), 409);
+  await expect(staleLinkDialog.getByRole("alert")).toContainText("削除対象が変わりました");
+  assert.equal((await readMap(id)).links.find(link => link.id === secondMovedLink.id)?.label, "別画面で変更した関係語");
+  await staleLinkDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  assert.equal((await renameOutsideEditor(secondMovedLink.label)).status, 200);
+  await page.reload();
+  await deletedLink.click();
+  await confirmDeletion(deleteLinkButton, secondMovedLink.label, `/api/links/${secondMovedLink.id}`);
   await deletedLink.waitFor({ state: "detached" });
 
   const deletedConcept = concept(secondConcept.label);
   await deletedConcept.click({ position: { x: 18, y: 18 } });
   assert.equal(await drawer.getByLabel("概念名").inputValue(), secondConcept.label);
-  await confirmDeletion(drawer.getByRole("button", { name: "削除", exact: true }),
-    secondConcept.label, `/api/concepts/${secondConcept.id}`);
+  const deleteConceptButton = drawer.getByRole("button", { name: "削除", exact: true });
+  await deleteConceptButton.click();
+  const staleConceptDialog = page.getByRole("dialog", { name: "概念を削除しますか？", exact: true });
+  await expect(staleConceptDialog).toContainText(secondConcept.label);
+  const inserted = await fetch(new URL(`/api/maps/${id}/links`, api), {
+    headers, method: "POST", body: JSON.stringify({
+      sourceConceptId: secondConcept.id, targetConceptId: a.id, label: "確認中に追加した関係語",
+    }),
+  });
+  assert.equal(inserted.status, 201);
+  const newLink = await inserted.json() as Link;
+  const staleConceptDelete = page.waitForResponse(response => response.request().method() === "DELETE" &&
+    new URL(response.url()).pathname === `/api/concepts/${secondConcept.id}`);
+  await staleConceptDialog.getByRole("button", { name: "削除する", exact: true }).click();
+  assert.equal((await staleConceptDelete).status(), 409);
+  const unchanged = await readMap(id);
+  assert.ok(unchanged.concepts.some(node => node.id === secondConcept.id));
+  assert.ok(unchanged.links.some(link => link.id === newLink.id));
+  await staleConceptDialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  await page.reload();
+  await deletedConcept.click({ position: { x: 18, y: 18 } });
+  await expect(drawer.getByLabel("概念名")).toHaveValue(secondConcept.label);
+  await confirmDeletion(deleteConceptButton, secondConcept.label, `/api/concepts/${secondConcept.id}`);
+  assert.ok((await readMap(id)).links.every(link => link.id !== newLink.id));
   await deletedConcept.waitFor({ state: "detached" });
 
   await page.reload();

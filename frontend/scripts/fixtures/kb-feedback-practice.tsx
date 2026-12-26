@@ -64,7 +64,7 @@ const pairs =
               [0, 1],
               [2, 1],
             ]
-          : [];
+          : (kind === "source" || kind === "ambiguous") ? [[0, 2]] : kind === "target" ? [[2, 1]] : kind === "unrelated" ? [[2, 0]] : [];
 kb.placedLinks = pairs.map(([a, b], i) => ({
   kitLinkItemId: photosynthesisKitLinks[i].kitLinkItemId,
   link: {
@@ -77,6 +77,9 @@ kb.placedLinks = pairs.map(([a, b], i) => ({
     labelPositionY: 135,
   },
 }));
+if (kb.placedConcepts.length === 3 && kb.placedLinks.length === 2) {
+  kb.completedTasks = ["kit.place"];
+}
 // Reject invalid fixtures before mounting the full-screen practice.
 if (!isValidSbPracticeProgress(sb) || !isValidKitPracticeProgress(kb)) {
   throw new Error("Invalid synthetic KB practice progress");

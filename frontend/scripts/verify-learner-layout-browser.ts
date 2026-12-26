@@ -314,7 +314,10 @@ try {
           });
           throw error;
         }
-        await expect(page.locator(".map-editor-canvas-column > .is-map-editor-canvas > .concept-canvas-viewport .concept-node h3").first()).toHaveCSS("font-size", screen === "prior" ? "20px" : "21px");
+        const firstNode = page.locator(".map-editor-canvas-column > .is-map-editor-canvas > .concept-canvas-viewport .concept-node").first();
+        await expect(firstNode).toHaveCSS("width", "168px");
+        // The narrower full-screen node fits the SB label below its seed badge.
+        await expect(firstNode.locator("h3")).toHaveCSS("font-size", screen === "prior" ? "17px" : "21px");
         const saveStatus = page.locator(".map-editor-save-status");
         await saveStatus.filter({ hasText: /^保存済み$/ }).waitFor();
         await expect(saveStatus).toHaveAttribute("role", "status");

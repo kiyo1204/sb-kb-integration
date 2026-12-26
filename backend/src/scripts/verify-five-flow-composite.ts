@@ -812,7 +812,27 @@ try {
   } finally {
     await pool.query("DELETE FROM concepts WHERE id=$1", [fake]);
   }
-  await request(`/concepts/${mid}`, 200, "DELETE", {});
+  const editedBeforeRelease = graph(await checkpoint(s.id, id));
+  assert.equal((await request(`/concepts/${mid}/merge-release`, 409)).error, "merge_release_unavailable");
+  assert.equal((await request(`/concepts/${mid}`, 409, "DELETE", {})).error, "merge_release_unavailable");
+  assert.deepEqual(graph(await checkpoint(s.id, id)), editedBeforeRelease);
+  // Explicit edits restore the original link's recorded attributes before release is offered.
+  const beforeInnerLink = beforeInner.links.find((l) => l.id === originalLink.id)!;
+  await request(`/links/${originalLink.id}/label`, 200, "PATCH", { label: beforeInnerLink.label });
+  await request(`/links/${originalLink.id}/position`, 200, "PATCH", {
+    labelPositionX: beforeInnerLink.labelPositionX,
+    labelPositionY: beforeInnerLink.labelPositionY,
+  });
+  const beforeInnerRelease = graph(await checkpoint(s.id, id));
+  const plan = await request(`/concepts/${mid}/merge-release`);
+  assert.deepEqual(plan.choices, [{
+    linkId: late.id, end: "source", label: "TEST-ONLY later", sourceConceptId: mid, targetConceptId: initial.concepts[0]!.id,
+  }]);
+  assert.equal((await request(`/concepts/${mid}`, 409, "DELETE", {})).error, "merge_release_unavailable");
+  assert.deepEqual(graph(await checkpoint(s.id, id)), beforeInnerRelease);
+  await request(`/concepts/${mid}`, 200, "DELETE", {
+    mergeRelease: { revision: plan.revision, assignments: [{ linkId: late.id, end: "source", conceptId: rb.id }] },
+  });
   const afterInner = graph(await checkpoint(s.id, id));
   for (const cid of [ra.id, rb.id])
     assert.deepEqual(
@@ -823,7 +843,9 @@ try {
     afterInner.links.find((l) => l.id === originalLink.id),
     beforeInner.links.find((l) => l.id === originalLink.id),
   );
-  assert.ok(!afterInner.links.some((l) => l.id === late.id));
+  assert.deepEqual(afterInner.links.find((l) => l.id === late.id), {
+    ...beforeInnerRelease.links.find((l) => l.id === late.id), sourceConceptId: rb.id,
+  });
   assert.deepEqual(
     afterInner.concepts.find((c) => c.id === unrelated.id),
     beforeRelease.concepts.find((c) => c.id === unrelated.id),
@@ -833,7 +855,7 @@ try {
     beforeRelease.links.find((l) => l.id === unrelatedLink.id),
   );
   await undo(id, "UNDO");
-  assert.deepEqual(graph(await checkpoint(s.id, id)), afterOuter);
+  assert.deepEqual(graph(await checkpoint(s.id, id)), beforeInnerRelease);
   await undo(id, "REDO");
   assert.deepEqual(graph(await checkpoint(s.id, id)), afterInner);
   for (const row of historyBeforeRelease)
@@ -847,7 +869,7 @@ try {
       row,
     );
   checks.push(
-    "single/nested Merge release; source denial; original Link labels/positions restored; unrelated edits retained; failure and receipt rollback; same-key retry; missing history refused; Undo/Redo and immutable prior events",
+    "single/nested Merge release; source denial; edited links refused; explicit assignment preserves late link ID/position; unrelated edits retained; failure and receipt rollback; same-key retry; missing history refused; Undo/Redo and immutable prior events",
   );
   await request(`/maps/${id}/operation-cancellations/ADD_CONCEPT`,201,"POST",{});
   const unknownClient=await pool.connect();

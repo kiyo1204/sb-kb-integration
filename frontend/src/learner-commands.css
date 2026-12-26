@@ -1,3 +1,17 @@
+/* A manual popover lets the command entry sit above fixed map panels. */
+.learner-commands[popover] {
+  position: fixed;
+  inset: max(8px, env(safe-area-inset-top)) 0 auto;
+  margin: 0 auto;
+  width: min(560px, calc(100% - 16px));
+  max-height: calc(100dvh - 16px);
+  box-sizing: border-box;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #b4c7c0;
+  border-radius: 14px;
+  background: #fff;
+}
 .learner-commands form {
   box-sizing: border-box;
   width: min(100%, 100vw);

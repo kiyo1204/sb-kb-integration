@@ -47,7 +47,7 @@ export function compareKitBuild({
   assignedConceptIds,
   assignedLinkIds,
   built,
-}: KitBuildComparisonInput) {
+}: KitBuildComparisonInput, includeLinkHints = false) {
   const goalLinks = activeLinks(goal);
   const builtLinks = activeLinks(built);
   const conceptSources = sourcesByTarget(built.conceptProvenance);
@@ -112,7 +112,28 @@ export function compareKitBuild({
     to: goalLabels.get(link.targetConceptId)!,
   }));
 
+  // Require an unambiguous assigned relation and unambiguous concept provenance.
+  // Labels are never used to identify the expected endpoints.
+  const linkHints = includeLinkHints && configurationComplete ? builtLinks.flatMap<{ linkId: string; kind: "source" | "target" | "reversed" }>((link) => {
+    if (matchedBuiltLinks.has(link.id)) return [];
+    const relationOrigins = linkSources.get(link.id);
+    const sourceOrigins = conceptSources.get(link.sourceConceptId);
+    const targetOrigins = conceptSources.get(link.targetConceptId);
+    if (relationOrigins?.size !== 1 || sourceOrigins?.size !== 1 || targetOrigins?.size !== 1) return [];
+    const expected = coveredLinks.find((candidate) => relationOrigins.has(candidate.id) && candidate.label === link.label);
+    if (!expected) return [];
+    const source = sourceOrigins.has(expected.sourceConceptId);
+    const target = targetOrigins.has(expected.targetConceptId);
+    if (source && target) return [];
+    if (sourceOrigins.has(expected.targetConceptId) && targetOrigins.has(expected.sourceConceptId)) {
+      return [{ linkId: link.id, kind: "reversed" as const }];
+    }
+    if (source || target) return [{ linkId: link.id, kind: source ? "source" as const : "target" as const }];
+    return [];
+  }) : undefined;
+
   return {
+    ...(linkHints?.length ? { linkHints } : {}),
     missingPairs,
     configurationComplete,
     matched: configurationComplete && conceptsMatch && relationsMatch,

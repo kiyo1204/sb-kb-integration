@@ -31,7 +31,8 @@ try {
   try {
     selectFixture("focused");
     const page = await context.newPage();
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(15_000);
+    page.setDefaultNavigationTimeout(45_000);
     const errors: string[] = [];
     page.on("pageerror", e => errors.push(e.message));
     const fixture = await setup(page, base, "practice-KB", 5, false, undefined, false, false, "normal");
@@ -39,7 +40,7 @@ try {
     // every Vite resource to finish loading can time out during a cold start.
     await page.goto(base + "sessions/00000000-0000-4000-8000-000000000001", { waitUntil: "commit" });
     try {
-      await page.getByRole("button", { name: /練習を開く/ }).click();
+      await page.getByRole("button", { name: /練習を開く/ }).click({ timeout: 30_000 });
     } catch (error) {
       await writeFile(join(output, "startup-diagnostic.json"), JSON.stringify({
         url: page.url(), errors, text: (await page.locator("body").innerText()).slice(0, 4000)
@@ -69,7 +70,7 @@ try {
         sessionStorage.setItem(key, JSON.stringify(record));
       }, { key: fixture.practiceKey, value });
       await page.reload({ waitUntil: "commit" });
-      await page.getByRole("button", { name: /練習を開く/ }).click();
+      await page.getByRole("button", { name: /練習を開く/ }).click({ timeout: 30_000 });
     };
     const fresh: KitPracticeProgress = { ...structuredClone(initial), completedTasks: ["kit.place"],
       hasFullPlacementMismatch: false, correctedAfterMismatch: false, successfulRejudge: false, lastResult: null };
@@ -169,6 +170,30 @@ try {
     await screenshot("mismatch");
     results.push({ test: "reverse-and-mismatch-reject-final", result: "PASS", requestCount: checks });
 
+    const repairedLink = board.locator(".link-connector-label").filter({ hasText: "必要とする" });
+    await repairedLink.dblclick();
+    const repair = board.locator(".link-connector.is-reconnecting");
+    await expect(repair).toBeVisible();
+    await expect(feedback).toBeHidden();
+    await expect(final).toBeDisabled();
+    const concept = (name: string) => board.locator(".concept-node").filter({
+      has: page.getByRole("heading", { name, exact: true }),
+    });
+    await repair.locator(".is-source").dragTo(concept("光合成"), { targetPosition: { x: 16, y: 16 } });
+    await repair.locator(".is-target").dragTo(concept("二酸化炭素"), { targetPosition: { x: 16, y: 16 } });
+    await expect(repair).toHaveCount(0);
+    await expect(final).toBeDisabled();
+    await check.click();
+    await expect(feedback.locator(".kit-feedback-counts")).toHaveText("関係 2/2");
+    await expect(final).toBeEnabled();
+    await final.click();
+    await page.getByRole("dialog").getByRole("button", { name: "最終提出" }).click();
+    await expect(board.getByText("実験者の合図があるまでお待ちください", { exact: true })).toBeVisible();
+    await expect(page.locator(".learner-board[data-kind=INTEGRATION]:visible")).toHaveCount(0);
+    assert((await read()).completedTasks.includes("kit.submit"));
+    await screenshot("repaired-and-submitted");
+    results.push({ test: "mismatch-repair-recheck-submit", result: "PASS", requestCount: checks });
+
     const partial = structuredClone(fresh);
     partial.placedLinks.pop();
     partial.completedTasks = [];
@@ -201,11 +226,23 @@ try {
       await expect(final).toBeDisabled();
       // Reload must restore only the previously saved graph.
       await page.reload({ waitUntil: "commit" });
-      await page.getByRole("button", { name: /練習を開く/ }).click();
+      await page.getByRole("button", { name: /練習を開く/ }).click({ timeout: 30_000 });
       await expect(board.locator(".link-connector.is-temporary")).toHaveCount(0);
       assert.equal(await stored(), partialBefore);
     } finally { releasePartial(); }
     results.push({ test: "delayed-check-new-temporary-connector-reload", result: "PASS", requestCount: checks });
+
+    await seed(fresh);
+    await expect(final).toBeDisabled();
+    await check.click();
+    await expect(feedback.locator(".kit-feedback-counts")).toHaveText("関係 2/2");
+    await expect(final).toBeEnabled();
+    await final.click();
+    await page.getByRole("dialog").getByRole("button", { name: "最終提出" }).click();
+    await expect(board.getByText("実験者の合図があるまでお待ちください", { exact: true })).toBeVisible();
+    await expect(page.locator(".learner-board[data-kind=INTEGRATION]:visible")).toHaveCount(0);
+    assert.deepEqual((await read()).completedTasks, ["kit.place", "kit.judge", "kit.submit"]);
+    results.push({ test: "first-match-direct-submit", result: "PASS", requestCount: checks });
 
     // Reset just the synthetic local fixture. First complete match must not
     // require an intentional mistake or a second judgment.
@@ -331,6 +368,16 @@ try {
     });
     await expect(button("提出済み")).toBeDisabled();
     await assertStep(3);
+    await expect(board.getByText("実験者の合図があるまでお待ちください", { exact: true })).toBeVisible();
+    await expect(page.locator(".learner-board[data-kind=INTEGRATION]:visible")).toHaveCount(0);
+    const waiting = board.locator(".kb-practice-complete");
+    const completeTextFits = () => waiting.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return element.scrollHeight <= element.clientHeight &&
+        element.scrollWidth <= element.clientWidth &&
+        bounds.top >= 0 && bounds.left >= 0 && bounds.bottom <= innerHeight && bounds.right <= innerWidth;
+    });
+    await expect.poll(completeTextFits).toBe(true);
     const submitted = await read();
     assert.deepEqual(submitted.completedTasks, ["kit.place", "kit.judge", "kit.submit"]);
     assert(!submitted.successfulRejudge);
@@ -338,11 +385,22 @@ try {
     await screenshot("submitted-390");
     const finished = await stored();
     await page.reload({ waitUntil: "commit" });
-    await page.getByRole("button", { name: /練習を開く/ }).click();
+    await page.getByRole("button", { name: /練習を開く/ }).click({ timeout: 30_000 });
     await expect(button("提出済み")).toBeDisabled();
     await expect(check).toBeDisabled();
     assert.equal(await stored(), finished);
+    await expect(board.getByText("実験者の合図があるまでお待ちください", { exact: true })).toBeVisible();
     results.push({ test: "write-failure-retry-double-submit-reload", result: "PASS" });
+
+    const sbPage = await context.newPage();
+    try {
+      const sb = await setup(sbPage, base, "practice-SB", 5, false, undefined, false, false, "normal");
+      await sb.open();
+      const sbBoard = sbPage.locator(".learner-board[data-kind=PRIOR]:visible");
+      await expect(sbBoard.getByText("「光合成」に関係する概念を追加し", { exact: false })).toHaveCount(0);
+      await expect(sbBoard.locator(".concept-node h3").filter({ hasText: /^光合成$/ })).toBeVisible();
+    } finally { await sbPage.close(); }
+    results.push({ test: "sb-seed-visible-without-redundant-copy", result: "PASS" });
 
     // A different tab has its own sessionStorage, including progress.
     const other = await context.newPage();

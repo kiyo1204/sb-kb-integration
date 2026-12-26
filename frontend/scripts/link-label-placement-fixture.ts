@@ -557,9 +557,9 @@ export async function setup(
   const open = async () => {
     await page.goto(base + (practice ? "sessions/" + sid : "maps/" + mid));
     if (practice)
-      await page.getByRole("button", { name: /練習を開く/ }).click();
+      await page.getByRole("button", { name: /練習を開く/ }).click({ timeout: 20_000 });
     const canvas = page.locator(scope).filter({ visible: true });
-    await expect(canvas).toHaveCount(1);
+    await expect(canvas).toHaveCount(1, { timeout: 20_000 });
     await canvas.locator(".concept-node h3").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     return canvas;

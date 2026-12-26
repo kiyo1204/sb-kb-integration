@@ -629,7 +629,10 @@ const snapshot = async (canvas: Locator) => {
   });
 };
 // Independent oracle, using the unoptimized 27A-2 F algorithm for each card.
-async function assertFonts(canvas: Locator) {
+async function assertFonts(
+  canvas: Locator,
+  dimensions = { width: 168, minHeight: 72, padding: "8px 9px" },
+) {
   const result = await canvas.evaluate((surface) => {
     const probe = document.createElement("div");
     Object.assign(probe.style, {
@@ -684,7 +687,7 @@ async function assertFonts(canvas: Locator) {
           .filter((x) => x !== h)
           .reduce((a, x) => a + (x as HTMLElement).offsetHeight, 0);
         const budget =
-          80 -
+          parseFloat(ns.minHeight) -
           parseFloat(ns.borderTopWidth) -
           parseFloat(ns.borderBottomWidth) -
           parseFloat(ns.paddingTop) -
@@ -724,9 +727,9 @@ async function assertFonts(canvas: Locator) {
   });
   for (const n of result) {
     assert.equal(n.actual, n.expected, n.label ?? "");
-    assert.equal(n.width, 190);
-    assert.ok(n.height >= 80);
-    assert.equal(n.padding, "10px");
+    assert.equal(n.width, dimensions.width);
+    assert.ok(n.height >= dimensions.minHeight);
+    assert.equal(n.padding, dimensions.padding);
     assert.equal(n.clipped, false, n.label ?? "");
   }
   return result;
@@ -881,7 +884,11 @@ try {
         ),
         mode,
       );
-      await assertFonts(canvas);
+      if (mode === "submitted") {
+        await assertFonts(canvas, { width: 190, minHeight: 80, padding: "10px" });
+      } else {
+        await assertFonts(canvas);
+      }
       await page.screenshot({ path: join(out, "screen-" + mode + ".png") });
       assert.equal(mutations(f.requests).length, 0);
     });

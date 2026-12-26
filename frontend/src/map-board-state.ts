@@ -4,8 +4,7 @@ export type Panel = "tasks" | "materials" | "merge" | null;
 type BoardState = {
   panel: Panel;
   toggle: (panel: Panel) => void;
-  pan: boolean;
-  setPan: (on: boolean) => void;
+  kitOnly: boolean;
   practice: boolean;
   kind: string;
 };

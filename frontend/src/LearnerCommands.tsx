@@ -106,12 +106,13 @@ function CommandEntry({
   >(null);
   const [practiceError, setPracticeError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const entryPanel = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
   const composing = useRef(false);
-  const pageComposing = useRef(false);
+  const compositionTarget = useRef<EventTarget | null>(null);
   const executing = useRef<number | null>(null);
   const practiceExecuting = useRef<number | null>(null);
   const revision = useSyncExternalStore(
@@ -151,25 +152,28 @@ function CommandEntry({
     setPracticeConfirmation(null);
   }
   useLayoutEffect(() => {
-    if (open) input.current?.focus();
-    else if (restoreFocus.current) {
+    if (open) {
+      entryPanel.current?.showPopover?.();
+      input.current?.focus({ preventScroll: true });
+    } else if (restoreFocus.current) {
       restoreFocus.current = false;
-      if (origin.current?.isConnected) origin.current.focus();
+      if (origin.current?.isConnected) origin.current.focus({ preventScroll: true });
     }
   }, [open]);
   useEffect(() => {
-    const beginComposition = () => {
-      pageComposing.current = true;
+    const beginComposition = (event: CompositionEvent) => {
+      compositionTarget.current = event.target;
     };
-    const endComposition = () => {
-      pageComposing.current = false;
+    const endComposition = (event: Event) => {
+      if (compositionTarget.current === event.target) compositionTarget.current = null;
     };
     function shortcut(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
         event.isComposing ||
         event.keyCode === 229 ||
-        pageComposing.current ||
+        (compositionTarget.current !== null &&
+          (compositionTarget.current === event.target || compositionTarget.current === window)) ||
         composing.current ||
         (!open && isTextEntry(event.target)) ||
         !isLearnerCommandShortcut(event) ||
@@ -179,13 +183,15 @@ function CommandEntry({
       event.preventDefault();
       show();
     }
-    window.addEventListener("keydown", shortcut);
-    window.addEventListener("compositionstart", beginComposition);
-    window.addEventListener("compositionend", endComposition);
+    window.addEventListener("keydown", shortcut, true);
+    window.addEventListener("compositionstart", beginComposition, true);
+    window.addEventListener("compositionend", endComposition, true);
+    window.addEventListener("focusout", endComposition, true);
     return () => {
-      window.removeEventListener("keydown", shortcut);
-      window.removeEventListener("compositionstart", beginComposition);
-      window.removeEventListener("compositionend", endComposition);
+      window.removeEventListener("keydown", shortcut, true);
+      window.removeEventListener("compositionstart", beginComposition, true);
+      window.removeEventListener("compositionend", endComposition, true);
+      window.removeEventListener("focusout", endComposition, true);
     };
   }, [open, show]);
 
@@ -252,7 +258,8 @@ function CommandEntry({
     if (
       !canConfirm ||
       composing.current ||
-      pageComposing.current ||
+      (compositionTarget.current !== null &&
+        (compositionTarget.current === document.activeElement || compositionTarget.current === window)) ||
       executing.current === requestedRevision ||
       !isCommand(command) ||
       practiceDialogOpen ||
@@ -315,7 +322,7 @@ function CommandEntry({
   return (
     <>
       {open && (
-        <div className="learner-commands">
+        <div ref={entryPanel} popover="manual" className="learner-commands">
           <form
             onSubmit={(event) => {
               event.preventDefault();

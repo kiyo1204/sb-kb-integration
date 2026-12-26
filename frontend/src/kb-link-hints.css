@@ -1,0 +1,18 @@
+/* Preserve connector geometry and the existing hit targets. */
+.link-connector .kb-link-hint {
+  position: absolute;
+  inset: auto auto 100% 50%;
+  translate: -50% 0;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 2px 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: #172536;
+  background: #ffffff;
+  font-size: 14px;
+}
+.link-connector-handle[data-kb-hint="match"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

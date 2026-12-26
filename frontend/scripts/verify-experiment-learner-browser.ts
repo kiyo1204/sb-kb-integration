@@ -1431,10 +1431,12 @@ learnerFlow: try {
     await node(kitConceptId).waitFor({ state: "detached" });
     await node(mergedId).press("Enter");
     const drawer = editor.getByRole("complementary", { name: "マップ編集" });
-    await drawer.getByText(/直近のマージを1段階だけ解除/).waitFor();
+    await drawer.getByRole("button", { name: "マージを解除", exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "マージを解除", exact: true });
+    await confirmation.getByText(/直近のマージを解除/).waitFor();
     const [released] = await Promise.all([
       page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith("/concepts/" + mergedId)),
-      drawer.getByRole("button", { name: "削除", exact: true }).click(),
+      confirmation.getByRole("button", { name: "解除を確定", exact: true }).click(),
     ]);
     assert.equal(released.status(), 200);
     assert.equal((await released.json()).mergeReleased, true);
@@ -1859,7 +1861,7 @@ learnerFlow: try {
     await kbLink.click();
     await expect(kbDrawer.locator(".link-label-fixed")).toBeVisible();
     await expect(kbDrawer.locator(".map-editor-drawer-hint")).toContainText(" → ");
-    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を編集", "パレットに戻す"]);
+    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を編集", "向きを反転", "パレットに戻す"]);
     await page.screenshot({ path: join(dir, "item35-production-kb-link-drawer.png"), fullPage: true });
     await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
   };
@@ -1915,6 +1917,7 @@ learnerFlow: try {
   await setBoardMaterialsOpen(false);
   await kbLink.click();
   await kbDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+  await page.getByRole("dialog", { name: "リンクをパレットに戻しますか？", exact: true }).getByRole("button", { name: "パレットに戻す", exact: true }).click();
   await kbLink.waitFor({ state: "detached" });
   const returnedKB = await readKB();
   assert.equal(returnedKB.links.filter((link) => link.kitLinkItemId === kitLinkItemId).length, 0);
@@ -2033,7 +2036,7 @@ learnerFlow: try {
   await page.getByRole("heading", { name: "Kit-Build", exact: true }).waitFor();
   await page.getByRole("button", { name: "一時提出", exact: true }).click();
   await inlineFeedback.getByText("不一致", { exact: true }).waitFor();
-  assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：誤接続");
+  assert.equal(await coloredLinks.first().getAttribute("aria-description"), "判定：誤接続。 向きが逆です");
   await assertSelectedKitLink("mismatch");
   await page.evaluate(async ({ id, sourceConceptId, targetConceptId }) => {
     const { apiFetch } = await import("/src/auth-client.ts");
@@ -2328,23 +2331,27 @@ learnerFlow: try {
     await drawer.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
     const nameField = drawer.getByLabel("概念名", { exact: true });
     await expect(nameField).toHaveValue(expectedLabel);
-    const deleteButton = drawer.getByRole("button", { name: "削除", exact: true });
+    const deleteButton = drawer.getByRole("button", { name: releaseMerge ? "マージを解除" : "削除", exact: true });
     await deleteButton.waitFor();
     const canDelete = await deleteButton.isEnabled();
     console.log(JSON.stringify({ check: "integration-concept-selection", mapId: integrationMapId, conceptId: id,
       label: await nameField.inputValue(), canDelete }));
     assert.ok(canDelete, `the selected editor concept ${id} can be deleted`);
-    const releaseNotice = /直近のマージを1段階だけ解除/;
-    if (releaseMerge) await drawer.getByText(releaseNotice).waitFor();
-    const [dialog, response] = await Promise.all([
-      page.waitForEvent("dialog"),
-      page.waitForResponse((r) =>
-        r.request().method() === "DELETE" && new URL(r.url()).pathname === `/api/concepts/${id}`,
-      ),
-      deleteButton.click(),
-    ]);
-    assert.equal(dialog.type(), "confirm");
-    if (releaseMerge) assert.match(dialog.message(), releaseNotice);
+    const request = page.waitForResponse((r) =>
+      r.request().method() === "DELETE" && new URL(r.url()).pathname === `/api/concepts/${id}`,
+    );
+    if (releaseMerge) {
+      await deleteButton.click();
+      const confirmation = page.getByRole("dialog", { name: "マージを解除", exact: true });
+      await confirmation.getByText(/直近のマージを解除/).waitFor();
+      await confirmation.getByRole("button", { name: "解除を確定", exact: true }).click();
+    } else {
+      await deleteButton.click();
+      const dialog = page.getByRole("dialog", { name: "概念を削除しますか？", exact: true });
+      await expect(dialog).toContainText(expectedLabel);
+      await dialog.getByRole("button", { name: "削除する", exact: true }).click();
+    }
+    const response = await request;
     const deleted = await response.json() as { id?: string; mergeReleased?: boolean; error?: string };
     console.log(JSON.stringify({ check: "integration-concept-deletion", conceptId: id,
       status: response.status(), mergeReleased: deleted.mergeReleased, error: deleted.error }));
@@ -2439,8 +2446,8 @@ learnerFlow: try {
       await page.mouse.up();
     }
   };
-  // The first attached end becomes the source when the second end is attached.
-  await connectEndpoint("target", source);
+  // Attaching the target first must still preserve the roles of both handles.
+  await connectEndpoint("target", target);
   await importedDraft.locator(".is-target.is-connected").waitFor();
   assert.equal(await importedDraft.locator(".is-source.is-connected").count(), 0);
   const importLinkPath = `/api/maps/${integrationMapId}/kit-links/${kitLinkItemId}/import`;
@@ -2454,7 +2461,7 @@ learnerFlow: try {
       assert.equal(body.targetConceptId, targetId);
       console.log(JSON.stringify({ check: "integration-kit-link-import-request", kitLinkItemId, sourceId, targetId }));
     }),
-    connectEndpoint("source", target),
+    connectEndpoint("source", source),
   ]);
   assert.equal(importResponse.status(), 201);
   const importedLink = await importResponse.json();

@@ -12,6 +12,8 @@ await mkdir(output, { recursive: false });
 const baseline = process.env.BOARD_QA_BASELINE === "1";
 process.env.API_PROXY_TARGET = "http://127.0.0.1:1";
 const server = await createServer({
+  root: process.env.BOARD_QA_BASELINE_ROOT ?? process.cwd(),
+  configLoader: "runner",
   cacheDir: join(output, "vite-cache"),
   server: { host: "127.0.0.1", port: 0, strictPort: true },
 });
@@ -31,8 +33,8 @@ const routes: Array<{ run: "normal" | "rehearsal"; mode: Mode }> = [
   ...(["PRIOR", "KB", "INTEGRATION", "practice-SB", "practice-KB", "practice-INTEGRATION"] as Mode[]).map(mode => ({ run: "normal" as const, mode })),
   ...(["PRIOR", "KB", "INTEGRATION"] as Mode[]).map(mode => ({ run: "rehearsal" as const, mode })),
 ];
-const widths = process.env.BOARD_QA_WIDTH ? [Number(process.env.BOARD_QA_WIDTH)] : baseline ? [390, 1366] : [320, 390, 768, 1280, 1366, 1440, 1920];
-const zooms = process.env.BOARD_QA_ZOOM ? [Number(process.env.BOARD_QA_ZOOM)] : baseline ? [1, 2] : [1, 1.25, 1.5, 2];
+const widths = process.env.BOARD_QA_WIDTH ? process.env.BOARD_QA_WIDTH.split(",").map(Number) : baseline ? [390, 1366] : [320, 390, 768, 1280, 1366, 1440, 1920];
+const zooms = process.env.BOARD_QA_ZOOM ? process.env.BOARD_QA_ZOOM.split(",").map(Number) : baseline ? [1, 2] : [1, 1.25, 1.5, 2];
 const filter = process.env.BOARD_QA_CASE;
 const started = Date.now();
 let failures = 0;
@@ -52,7 +54,7 @@ try {
       (globalThis as unknown as { chrome: { settingsPrivate: { setDefaultZoom: (v: number) => void } } }).chrome.settingsPrivate.setDefaultZoom(z);
     }, value);
     await page.bringToFront();
-    await page.waitForFunction(z => Math.abs(devicePixelRatio - z) < 0.03, value);
+    await page.waitForFunction(z => Math.abs(devicePixelRatio - z) < 0.03, value, { timeout: 15_000 });
   }
   const saveResults = async () => writeFile(join(output, "results.json"), JSON.stringify({
     baseline, elapsedSeconds: (Date.now() - started) / 1000, failures, cases, routeSummary,
@@ -80,9 +82,9 @@ try {
       const close = page.getByRole("button", { name: "入力を閉じる", exact: true });
       const originButton = baseline
         ? page.getByRole("button", { name: "マップを拡大", exact: true }).first()
-        : board.getByRole("button", { name: "選択", exact: true });
+        : port;
       for (const width of widths) {
-        const height = width === 390 ? 844 : width === 1366 ? 768 : 900;
+        const height = width <= 1366 ? 768 : 900;
         await page.setViewportSize({ width, height });
         for (const zoom of zooms) {
           const key = routeName + "-" + width + "-" + Math.round(zoom * 100);
@@ -296,37 +298,72 @@ try {
           try { await fn(); actions[name] = "PASS"; }
           catch (e) { failures++; actions[name] = String(e).slice(0, 450); }
         };
-        const pan = board.getByRole("button", { name: "移動", exact: true });
-        const select = board.getByRole("button", { name: "選択", exact: true });
-        await perform("touch-tap", async () => {
-          await select.click();
-          await pan.tap();
-          await expect(board).toHaveAttribute("data-pan", "true");
-          await board.getByRole("button", { name: "選択に戻る", exact: true }).tap();
-          await expect(board).toHaveAttribute("data-pan", "false");
+        const exposedBackground = async () => {
+          await port.evaluate(el => el.scrollTo(0, 0));
+          const point = await port.evaluate(el => {
+            const bounds = el.getBoundingClientRect();
+            const isBackground = (x: number, y: number) => {
+              const hit = document.elementFromPoint(x, y);
+              return hit === el || (hit && el.contains(hit) && hit.matches(".concept-canvas, .concept-edges"));
+            };
+            // Chromium may retarget touches near a control. Exercise genuinely empty canvas.
+            for (let y = bounds.top + 190; y < bounds.bottom - 85; y += 24) {
+              for (let x = bounds.left + 190; x < bounds.right - 85; x += 24) {
+                if ([-36, -18, 0, 18, 36].every(dx => [-36, -18, 0, 18, 36]
+                  .every(dy => isBackground(x + dx, y + dy)))) return { x, y };
+              }
+            }
+            return null;
+          });
+          assert(point, "An exposed canvas background must be reachable");
+          return point;
+        };
+        for (const device of ["mouse", "touch", "pen"] as const) await perform(device + "-background-drag", async () => {
+          const { x, y } = await exposedBackground();
+          const start = await port.evaluate(el => el.scrollTop);
+          assert.ok(await port.evaluate(el => el.scrollHeight > el.clientHeight));
+          const before = JSON.stringify(fixture.map);
+          const requestCount = fixture.requests.length;
+          await port.evaluate(el => {
+            el.removeAttribute("data-qa-pointer");
+            el.addEventListener("pointerdown", event => {
+              const origin = event.target;
+              const background = origin === el || (origin instanceof Element && origin.matches(".concept-canvas,.concept-edges"));
+              el.setAttribute("data-qa-pointer", background ? event.pointerType : "hit-editor-target");
+            }, { capture: true, once: true });
+          });
+          if (device === "mouse") {
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x - 36, y - 42, { steps: 3 });
+            await page.mouse.up();
+          } else {
+            const session = await context.newCDPSession(page);
+            try {
+              if (device === "touch") {
+                await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+                await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+                await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - 36, y: y - 42 }] });
+                await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+              } else {
+                await session.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1, pointerType: "pen" });
+                await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x - 36, y: y - 42, buttons: 1, pointerType: "pen" });
+                await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x - 36, y: y - 42, button: "left", buttons: 0, clickCount: 1, pointerType: "pen" });
+              }
+            } finally { await session.detach(); }
+          }
+          await expect(port).toHaveAttribute("data-qa-pointer", device);
+          await expect.poll(() => port.evaluate(el => el.scrollTop)).toBeGreaterThan(start);
+          await expect(board.locator("[data-background-dragging]")).toHaveCount(0);
+          assert.equal(JSON.stringify(fixture.map), before);
+          assert.deepEqual(fixture.requests.slice(requestCount).filter(r => /\/api\/(maps|concepts|links)\//.test(r.path)), []);
         });
-        await perform("pen-tap", async () => {
-          const session = await context.newCDPSession(page);
-          try {
-            const box = await pan.boundingBox();
-            assert(box);
-            const x = box.x + box.width / 2, y = box.y + box.height / 2;
-            await session.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1, pointerType: "pen" });
-            await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1, pointerType: "pen" });
-            await expect(board).toHaveAttribute("data-pan", "true");
-          } finally { await session.detach(); await select.click(); }
-        });
-        await perform("pan-command-escape", async () => {
-          await pan.click();
-          await expect(board).toHaveAttribute("data-pan", "true");
-          await pan.focus();
+        await perform("canvas-command-escape", async () => {
+          await port.focus();
           await page.keyboard.press("Control+Alt+k");
           await expect(input).toBeFocused();
           await input.press("Escape");
-          await expect(pan).toBeFocused();
-          await expect(board).toHaveAttribute("data-pan", "true");
-          await page.keyboard.press("Escape");
-          await expect(board).toHaveAttribute("data-pan", "false");
+          await expect(port).toBeFocused();
         });
         if (await board.locator("[data-opens]").count()) await perform("panel-command-escape", async () => {
           const toggle = board.locator("[data-opens]").first();
@@ -343,6 +380,7 @@ try {
       }
       // Graph writes must not be introduced by display and shortcut operations.
       const writes = fixture.requests.filter(r => /\/api\/(maps|concepts|links)\//.test(r.path));
+      routeRow.writePaths = writes.map(r => r.path);
       routeRow.graphWrites = writes.length;
       routeRow.graphUnchanged = JSON.stringify(fixture.map) === beforeGraph;
       if (writes.length || routeRow.graphUnchanged !== true || errors.length) failures++;

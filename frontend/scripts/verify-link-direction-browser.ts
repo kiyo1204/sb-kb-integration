@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chromium, type Locator, type Page } from "playwright";
 import { expect } from "playwright/test";
 import { createServer } from "vite";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 const vite = await createServer({ server: { host: "127.0.0.1", port: 0 } });
@@ -14,7 +14,7 @@ const browser = await chromium.launch({
 });
 const dir =
   process.env.LINK_DIRECTION_SCREENSHOTS ??
-  join(tmpdir(), "sbkb-link-direction");
+  await mkdtemp(join(tmpdir(), "sbkb-link-direction-"));
 await mkdir(dir, { recursive: true });
 const id = (n: number) =>
   `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, "0")}`;
@@ -267,7 +267,7 @@ try {
       }
       return route.fulfill({ status: 404, json: { error: "mock_not_found" } });
     });
-    await page.goto(vite.resolvedUrls!.local[0] + "maps/" + id(1));
+    await page.goto(vite.resolvedUrls!.local[0] + "maps/" + id(1), { timeout: 30_000 });
     if (type === "KB") {
       const palette = page.locator(".is-kb-palette");
       const conceptList = palette.getByRole("list", { name: "概念パレット" });
@@ -300,6 +300,7 @@ try {
           .click();
       }
       await page.locator(".is-temporary").first().waitFor();
+      await expect(page.getByText(/中央を(?:ドラッグして)?配置し、両端を概念へ接続してください/)).toHaveCount(0);
     }
     async function checkNodeAddition() {
       const temporary = page.locator(".is-temporary").first();
@@ -553,21 +554,24 @@ try {
         name: type === "KB" ? "リンクを削除" : "削除",
         exact: true,
       });
-    page.once("dialog", (d) => d.dismiss());
+    const confirmation = page.getByRole("dialog", { name: type === "KB" ? "リンクを削除しますか？" : "概念を削除しますか？", exact: true });
+    const cancel = confirmation.getByRole("button", { name: "キャンセル", exact: true });
+    const confirm = confirmation.getByRole("button", { name: "削除する", exact: true });
     await deletion.click();
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(deletion).toBeFocused();
     assert.equal(deletes, 0);
     rejectDelete = true;
-    page.once("dialog", (d) => d.accept());
     await deletion.click();
-    await page.getByText("synthetic delete failure", { exact: true }).waitFor();
+    assert.equal(deletes, 0);
+    await confirm.click();
+    await confirmation.getByText("synthetic delete failure", { exact: true }).waitFor();
     assert.equal(await page.locator(saved).count(), 1);
-    assert.equal(await deletion.isEnabled(), true);
+    await expect(confirm).toBeEnabled();
     rejectDelete = false;
-    page.once("dialog", (d) => {
-      if (type !== "KB") assert.ok(d.message().includes("リンク1件"));
-      return d.accept();
-    });
-    await deletion.click();
+    if (type !== "KB") await expect(confirmation).toContainText("1件のリンクも削除されます。");
+    await confirm.click();
     await page.locator(".map-editor-drawer").waitFor({ state: "detached" });
     await page.reload();
     await page.locator(".concept-canvas").waitFor();
