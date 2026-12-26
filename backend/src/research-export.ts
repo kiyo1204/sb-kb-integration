@@ -165,7 +165,7 @@ export async function buildSessionRawExport(
   if (!["STAGE1_4", "STAGE1_6", "STAGE1_5", "SBKB_INTEGRATION_V1"].includes(session.protocolKey)) return { kind: "not_found" };
   const isExperiment = session.protocolKey === "SBKB_INTEGRATION_V1";
   const experiment = isExperiment ? (await client.query(`SELECT r.id AS "runId",r.state AS "runState",r.created_at AS "runCreatedAt",r.material_version_id AS "materialVersionId",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",x.integration_deadline_mode AS "integrationDeadlineMode",x.catalog_version_id AS "catalogVersionId",cv.version_number AS "materialVersion",r.planned_participants AS "plannedParticipants",p.registered_at AS "registeredAt",
-           x.run_kind AS "runKind", skip.stage_id IS NOT NULL AS "kbSkipped",
+           x.run_kind AS "runKind", COALESCE((to_jsonb(x)->>'lesson_video_enabled')::boolean,true) AS "lessonVideoEnabled", skip.stage_id IS NOT NULL AS "kbSkipped",
            skip.draft_map_id AS "skippedKbDraftId"
            ${includeDisplaySettings ? `, x.integration_kit_display_mode AS "integrationKitDisplayMode",
              x.integration_node_color_mode AS "integrationNodeColorMode"` : ""}
@@ -196,7 +196,8 @@ export async function buildSessionRawExport(
   if (
     !assertSameSet(
       stages.map((stage) => stage.stageType),
-      (session.protocolKey === "STAGE1_4" || isExperiment) ? EXPECTED_STAGE_TYPES : session.protocolKey === "STAGE1_5" ? ["LESSON","PRIOR_MAP","KB_MAP","INTEGRATION_MAP","SURVEY"] :
+      (session.protocolKey === "STAGE1_4" || isExperiment) ?
+        (experiment?.lessonVideoEnabled === false ? EXPECTED_STAGE_TYPES.filter((type) => type !== "LESSON") : EXPECTED_STAGE_TYPES) : session.protocolKey === "STAGE1_5" ? ["LESSON","PRIOR_MAP","KB_MAP","INTEGRATION_MAP","SURVEY"] :
         ["LESSON", "PRIOR_MAP", "KB_MAP", "PRE_ASSESSMENT", session.studyGroup === "EXPERIMENTAL" ? "INTEGRATION_MAP" : "SELF_STUDY", "POST_ASSESSMENT"],
     ) ||
     stages.some(
@@ -692,12 +693,14 @@ export async function buildSessionRawExport(
   }));
 
   const assessment = session.protocolKey === "STAGE1_6" ? await assessmentSnapshot(client, sessionId) : undefined;
+  const { lessonVideoEnabled, ...experimentFields } = experiment ?? {};
   return {
     kind: "exported",
     value: await redactResearchOutput({
       exportVersion: isExperiment ? 4 : session.protocolKey === "STAGE1_5" ? 3 : session.protocolKey === "STAGE1_6" ? 2 : 1,
       exportedAt: exportedAt.toISOString(),
-      ...(isExperiment ? {outputContract: "sbkb-integration-research-v1" as const, experiment,
+      ...(isExperiment ? {outputContract: "sbkb-integration-research-v1" as const,
+        experiment: lessonVideoEnabled === false ? { ...experimentFields, lessonVideoEnabled } : experimentFields,
         integrationStates: await integrationResearchStates(client, sessionId, mapsWithProvenance.filter(m=>m.sessionStageId!==null))} : {}),
       warnings,
       session: {

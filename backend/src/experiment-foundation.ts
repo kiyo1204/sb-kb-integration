@@ -111,8 +111,8 @@ async function publishMaterialVersionImpl(
         .join() ||
     !text(input.title, 120) ||
     !validMapLabel(input.title) ||
-    !text(input.videoRef, 2048) ||
-    !/^(https?:\/\/|\/(?!\/))/.test(input.videoRef) ||
+    (!(allowMissingDuration && input.videoRef === "") &&
+      (!text(input.videoRef, 2048) || !/^(https?:\/\/|\/(?!\/))/.test(input.videoRef))) ||
     !uuid(input.kitId) ||
     ![
       input.sbInstructions,
@@ -291,8 +291,9 @@ async function registerExperimentSessionImpl(
     )
       fail("foundation_sensitive_text");
     const v = (
-      await c.query<{id: string; kit_id: string; video_ref: string; integration_seconds: number | null; deadline_mode: string | null}>(
-        `SELECT v.id,v.kit_id,v.video_ref,v.integration_seconds,x.integration_deadline_mode AS deadline_mode
+      await c.query<{id: string; kit_id: string; video_ref: string; integration_seconds: number | null; deadline_mode: string | null; lesson_video_enabled: boolean}>(
+        `SELECT v.id,v.kit_id,v.video_ref,v.integration_seconds,x.integration_deadline_mode AS deadline_mode,
+                COALESCE((to_jsonb(x)->>'lesson_video_enabled')::boolean,true) AS lesson_video_enabled
          FROM experiment_runs r JOIN experiment_material_versions v ON v.id=r.material_version_id
          LEFT JOIN experiment_run_catalog x ON x.run_id=r.id WHERE r.id=$1 FOR SHARE OF r`,
         [input.runId],
@@ -321,7 +322,7 @@ async function registerExperimentSessionImpl(
       [id, input.runId, input.requestKey, hash],
     );
     for (const [index, type] of [
-      "LESSON",
+      ...(v.lesson_video_enabled ? ["LESSON"] : []),
       "PRIOR_MAP",
       "KB_MAP",
       "INTEGRATION_MAP",

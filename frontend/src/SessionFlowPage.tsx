@@ -729,7 +729,11 @@ function SessionDashboard({
         {flow.session.status === "NOT_STARTED" && (
           <div className="session-current-panel">
             <h2>{flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? "活動の案内" : "セッションを開始してください"}</h2>
-            {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && <p>授業・動画、Scratch-Build、Kit-Build、統合マップの順に操作します。各画面の案内を確認して進んでください。</p>}
+            {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && <p>
+              {flow.stages.length > 0 && !flow.stages.some((stage) => stage.stageType === "LESSON")
+                ? "Scratch-Build、Kit-Build、統合マップの順に操作します。授業を教室で行う場合は、研究者の案内に従ってください。"
+                : "授業・動画、Scratch-Build、Kit-Build、統合マップの順に操作します。各画面の案内を確認して進んでください。"}
+            </p>}
             {!conciseLearnerFlow && <p>開始後、最初の活動から順番に進みます。</p>}
             {isLearner && flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? (
               <section

@@ -25,6 +25,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - &verify-checked-out-revision
+        name: Verify the checked-out revision
+        run: |
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$GITHUB_SHA"
+          printf '::notice file=.github/workflows/stage1-prototype.yml,line=1,title=Checked-out revision::%s\n' "$revision"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -102,6 +108,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -170,6 +177,7 @@ jobs:
       API_PROXY_TARGET: http://127.0.0.1:1
     steps:
       - uses: actions/checkout@v4
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -245,6 +253,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -276,6 +285,7 @@ jobs:
       BROWSER_CHANNEL: chromium
     steps:
       - uses: actions/checkout@v4
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -322,6 +332,31 @@ jobs:
           RUN_DELETION_MOCK_NAME: ${{ env.RUN_DELETION_PASSKEY_MOCK_NAME }}
         run: node scripts/cleanup-run-deletion-mock.mjs
 
+      - name: Prepare an isolated target for items 47, 58 and 59
+        id: e-focused-target
+        run: |
+          name="stage1_mock_run_delete_$(node -p 'require("node:crypto").randomBytes(4).toString("hex")')"
+          output="$(mktemp -d "$RUNNER_TEMP/e-focused-XXXXXX")"
+          printf 'RUN_DELETION_MOCK_NAME=%s\nRUN_DELETION_OUTPUT=%s\n' "$name" "$output" >> "$GITHUB_ENV"
+      - name: Verify video settings and scoped deletion on PostgreSQL
+        env:
+          STAGE1_EXPORT_CACHE_ROOT: ${{ env.RUN_DELETION_OUTPUT }}/exports
+        run: |
+          npm run db:mock --prefix backend -- create --name "$RUN_DELETION_MOCK_NAME" --mock-data-only
+          npm run db:mock --prefix backend -- migrate --name "$RUN_DELETION_MOCK_NAME"
+          node --import ./backend/node_modules/tsx/dist/loader.mjs scripts/verify-e-focused-mock.mjs
+      - name: Remove the items 47, 58 and 59 test container and volume
+        if: ${{ always() && steps.e-focused-target.outcome == 'success' }}
+        run: node scripts/cleanup-run-deletion-mock.mjs
+      - name: Upload synthetic purge counts and digests
+        if: ${{ always() && steps.e-focused-target.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e-focused-purge-counts
+          path: ${{ env.RUN_DELETION_OUTPUT }}/purge-row-comparison.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   integration-display-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -335,6 +370,7 @@ jobs:
           # The export parity regression archives the fixed Item 16 ancestor.
           fetch-depth: 0
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -391,6 +427,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -432,6 +469,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -476,6 +514,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -512,6 +551,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -552,6 +592,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -629,6 +670,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -697,6 +739,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - *verify-checked-out-revision
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

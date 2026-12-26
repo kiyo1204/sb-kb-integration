@@ -50,6 +50,7 @@ type Job = {
   readers: number;
   deleting: boolean;
   sessionIds: Set<string>;
+  renderedSessionIds: Set<string>;
 };
 export class EventExportService {
   readonly jobs = new Map<string, Job>();
@@ -126,6 +127,7 @@ export class EventExportService {
       readers: 0,
       deleting: false,
       sessionIds: new Set(filters.sessionIds),
+      renderedSessionIds: new Set<string>(),
     };
     this.jobs.set(id, job);
     const handles = new Map<string, FileHandle>(),
@@ -192,7 +194,10 @@ export class EventExportService {
         if (!batch.rowCount) break;
         for (const raw of batch.rows) {
           const event = await normaliseEvent(raw, client);
-          if (event.session_id) job.sessionIds.add(event.session_id);
+          if (event.session_id) {
+            job.sessionIds.add(event.session_id);
+            job.renderedSessionIds.add(event.session_id);
+          }
           await write(
             "events.json",
             (metadata.eventCount ? "," : "") + JSON.stringify(event),

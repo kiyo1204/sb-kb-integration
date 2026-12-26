@@ -100,7 +100,18 @@ export async function runDeletionMockFingerprint(client: PoolClient, auth = fals
 }
 
 export async function verifyRunDeletionMockContract(client: PoolClient) {
-  if ((await runDeletionMockFingerprint(client)) !== expected)
+  // Select exactly one pinned catalog contract by the applied migration.
+  // A recorded migration with the old catalog, or an unrecorded migration with
+  // the new catalog, is rejected even if its fingerprint is otherwise known.
+  const latest = (await client.query<{ present: boolean }>(
+    "SELECT to_regclass('public.pgmigrations') IS NOT NULL AS present",
+  )).rows[0]?.present;
+  const migrated = latest && (await client.query<{ applied: boolean }>(
+    "SELECT count(*)=1 AS applied FROM public.pgmigrations WHERE name=$1",
+    ["1791385800000_authorize_experiment_run_data_deletion"],
+  )).rows[0]?.applied;
+  const expectedForMigration = migrated ? "2a982e66276b9bd1f7a56385a6a11443e565ee98ad2e29054445f788d46387a5" : expected;
+  if ((await runDeletionMockFingerprint(client)) !== expectedForMigration)
     throw new Error("unexpected_run_deletion_mock_contract");
 }
 

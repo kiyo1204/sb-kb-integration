@@ -17,13 +17,15 @@ type DeletionPreview = {
   conceptCount: number;
   linkCount: number;
   signature: string;
+  historyCount?: number;
 };
 
-function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete }: {
+function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete, onOrganize }: {
   preview: DeletionPreview;
   busy: boolean;
   onCancel: () => void;
   onDelete: () => void;
+  onOrganize: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -54,10 +56,13 @@ function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete }: {
         <dd><code>{preview.id}</code></dd>
         <dt>削除される内容</dt>
         <dd>概念 {preview.conceptCount} 件、リンク {preview.linkCount} 件</dd>
+        <dt>編集履歴</dt>
+        <dd>{preview.historyCount ?? 0} 件</dd>
       </dl>
       <p id="goal-map-delete-warning">削除すると元に戻せません。</p>
       <div className="goal-map-create-control">
         <button type="button" className="home-refresh-button" autoFocus disabled={busy} onClick={cancel}>キャンセル</button>
+        {(preview.historyCount ?? 0) > 0 && <button type="button" className="home-refresh-button" disabled={busy} onClick={onOrganize}>このタブの一覧から隠す</button>}
         <button type="button" className="home-refresh-button researcher-danger-button" disabled={busy} onClick={onDelete}>
           {busy ? "削除中…" : "この下書きを削除"}
         </button>
@@ -76,6 +81,10 @@ export default function Stage1GoalMapsPage() {
   const [error, setError] = useState<string | null>(null);
   const [deletion, setDeletion] = useState<DeletionPreview | null>(null);
   const deletionTrigger = useRef<HTMLButtonElement | null>(null);
+  const deletionPending = useRef(false);
+  const [organized, setOrganized] = useState<string[]>([]);
+  const organizedMaps = goalMaps.filter((map) => organized.includes(map.id) && !map.kitDefinitionId);
+  const listedMaps = goalMaps.filter((map) => map.kitDefinitionId || !organized.includes(map.id));
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadGoalMaps = useCallback(async () => {
@@ -235,7 +244,8 @@ export default function Stage1GoalMapsPage() {
   }
 
   async function previewDeletion(mapId: string, trigger: HTMLButtonElement) {
-    if (transferBusy) return;
+    if (transferBusy || deletionPending.current) return;
+    deletionPending.current = true;
     deletionTrigger.current = trigger;
     setTransferBusy(true);
     setError(null);
@@ -244,7 +254,7 @@ export default function Stage1GoalMapsPage() {
       const response = await apiFetch("/api/research/goal-maps/" + encodeURIComponent(mapId) + "/deletion-preview", {
         cache: "no-store",
       });
-      const payload = (await response.json().catch(() => null)) as (DeletionPreview & { message?: string }) | null;
+      const payload = (await response.json().catch(() => null)) as (DeletionPreview & { message?: string; blocker?: string }) | null;
       if (!response.ok || payload?.id !== mapId) {
         throw new Error(payload?.message ?? "削除する下書きを確認できませんでした。");
       }
@@ -252,12 +262,14 @@ export default function Stage1GoalMapsPage() {
     } catch (problem) {
       setError(problem instanceof Error ? uiText(problem.message) : "削除する下書きを確認できませんでした。");
     } finally {
+      deletionPending.current = false;
       setTransferBusy(false);
     }
   }
 
   async function confirmDeletion() {
-    if (!deletion || transferBusy) return;
+    if (!deletion || transferBusy || deletionPending.current) return;
+    deletionPending.current = true;
     setTransferBusy(true);
     setError(null);
     try {
@@ -275,6 +287,7 @@ export default function Stage1GoalMapsPage() {
     } catch (problem) {
       setError(problem instanceof Error ? uiText(problem.message) : "削除の状態を確認できませんでした。一覧を再読み込みしてください。");
     } finally {
+      deletionPending.current = false;
       setDeletion(null);
       setTransferBusy(false);
     }
@@ -382,7 +395,12 @@ export default function Stage1GoalMapsPage() {
         onCancel={() => {
           setDeletion(null);
           deletionTrigger.current?.focus();
-        }} onDelete={() => void confirmDeletion()} />}
+        }} onDelete={() => void confirmDeletion()} onOrganize={() => {
+          const id = deletion.id;
+          setOrganized((ids) => ids.includes(id) ? ids : [...ids, id]);
+          setNotice("このタブの一覧から隠しました。下部の「一覧に戻す」で復元できます。");
+          setDeletion(null);
+        }} />}
       {error && (
         <p className="goal-map-error" role="alert">
           {error}
@@ -409,11 +427,11 @@ export default function Stage1GoalMapsPage() {
         </div>
         {loading ? (
           <p role="status">読み込み中…</p>
-        ) : goalMaps.length === 0 ? (
-          <p className="goal-map-empty">ゴールマップはまだありません。</p>
+        ) : listedMaps.length === 0 ? (
+          <p className="goal-map-empty">表示中のゴールマップはありません。</p>
         ) : (
           <ul className="goal-map-list">
-            {goalMaps.map((map) => (
+            {listedMaps.map((map) => (
               <li key={map.id} className="goal-map-list-item">
                 <div className="goal-map-list-item-main">
                   <h3>{map.title || map.kitDefinitionName || "ゴールマップ"}</h3>
@@ -437,12 +455,10 @@ export default function Stage1GoalMapsPage() {
                 <button type="button" className="home-refresh-button" disabled={transferBusy} onClick={() => void exportGoalMap(map.id)}>
                   JSONを書き出す
                 </button>
-                {!map.kitDefinitionId && (
-                  <button type="button" className="home-refresh-button" disabled={transferBusy}
-                    onClick={(event) => void previewDeletion(map.id, event.currentTarget)}>
-                    下書きを削除
-                  </button>
-                )}
+                <button type="button" className="home-refresh-button" disabled={transferBusy}
+                  onClick={(event) => void previewDeletion(map.id, event.currentTarget)}>
+                  {map.kitDefinitionId ? "削除できるか確認" : "下書きを削除"}
+                </button>
                 {map.kitDefinitionId && (copySourceId === map.id ? (
                   <form className="goal-map-create-form" onSubmit={(event) => void copyGoalMap(event, map.id)}>
                     <label htmlFor={`copy-title-${map.id}`}>コピーのゴールマップ名</label>
@@ -460,6 +476,20 @@ export default function Stage1GoalMapsPage() {
               </li>
             ))}
           </ul>
+        )}
+        {organizedMaps.length > 0 && (
+          <details>
+            <summary>このタブで隠したゴールマップ（{organizedMaps.length}件）</summary>
+            <ul>
+              {organizedMaps.map((map) => (
+                <li key={map.id}>
+                  {map.title || "ゴールマップ"}{" "}
+                  <button type="button" className="home-refresh-button"
+                    onClick={() => setOrganized((ids) => ids.filter((id) => id !== map.id))}>一覧に戻す</button>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </section>
     </main>

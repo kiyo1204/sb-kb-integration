@@ -85,7 +85,7 @@ const fields: Array<[Field, string, Section, string]> = [
 function localIssues(b: Body, assets: Asset[]): Issue[] {
   const issues: Issue[] = [];
   for (const [field, label] of fields.slice(0, 5))
-    if (!(b[field] as string).trim())
+    if (field !== "videoRef" && !(b[field] as string).trim())
       issues.push({ field, message: `${label}を設定してください。` });
   if (b.videoRef && !/^(https?:\/\/|\/(?!\/))/.test(b.videoRef.trim()))
     issues.push({
@@ -629,7 +629,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
             {active === "video" && (
               <>
                 <label htmlFor="material-video">
-                  動画参照 *
+                  動画参照
                   <input
                     id="material-video"
                     maxLength={2048}
@@ -639,7 +639,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
                   />
                 </label>
                 <p className="material-note">
-                  HTTP(S)
+                  システム内で授業動画を視聴する実施で使用します。一斉上映などの場合は空欄で完成登録できます。HTTP(S)
                   URLまたは公開ファイルの絶対パスを設定します。URLを固定しても、リンク先の動画内容や公開状態の不変性は保証されません。
                 </p>
               </>

@@ -133,10 +133,16 @@ try {
     path: join(screenshots, "r04-missing.png"),
     fullPage: true,
   });
-  await page.locator(".material-issue-details summary").click();
+  const issueDetails = page.locator(".material-issue-details");
+  if (await issueDetails.getAttribute("open") === null) await issueDetails.locator("summary").click();
+  assert.equal(await issueDetails.getByRole("button", { name: /動画参照を設定/ }).count(), 0);
+  await nav("動画");
+  await page.locator("#material-video").fill("test-only-relative.mp4");
+  await page.getByRole("button", { name: "完成チェック", exact: true }).click();
+  if (await issueDetails.getAttribute("open") === null) await issueDetails.locator("summary").click();
   await page
     .locator(".material-issues")
-    .getByRole("button", { name: "動画参照を設定してください。", exact: true })
+    .getByRole("button", { name: "動画はHTTP(S) URLまたは公開ファイルの絶対パスで指定してください。", exact: true })
     .click();
   await page.waitForFunction(
     () => document.activeElement?.id === "material-video",

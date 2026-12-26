@@ -486,7 +486,14 @@ export function createRunDeletionPasskeyService(
     async availability() {
       try {
         await transact((client) => epoch(client, true));
-        return { deletion: true };
+        const installed = await pool.query<{ present: boolean }>(
+          "SELECT to_regprocedure('public.experiment_run_used_deletion_enabled()') IS NOT NULL AS present",
+        );
+        if (!installed.rows[0]?.present) return { deletion: true };
+        const used = await pool.query<{ enabled: boolean }>(
+          "SELECT public.experiment_run_used_deletion_enabled() AS enabled",
+        );
+        return used.rows[0]?.enabled ? { deletion: true, usedRuns: true } : { deletion: true };
       } catch (error) {
         if (!(error instanceof Error) || error.message !== "run_delete_disabled")
           throw error;

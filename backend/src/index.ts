@@ -1650,7 +1650,9 @@ registerMaterialCatalogRoutes(app, pool);
 registerR05Routes(app,pool);
 registerExperimentResearchRoutes(app,pool);
 registerExperimentRunRoutes(app, pool);
-const runDeletionPasskeyPool = await registerRunDeletionPasskeyRoutes(app);
+const eventExportPool=new Pool({connectionString:databaseUrl,max:2,connectionTimeoutMillis:5000});
+const eventExportService=new EventExportService(eventExportPool, {root:process.env.STAGE1_EXPORT_CACHE_ROOT});
+const runDeletionPasskeyPool = await registerRunDeletionPasskeyRoutes(app, ids => eventExportService.invalidateSessions(ids));
 registerExperimentParticipantRoutes(app, pool);
 registerExperimentSessionWithdrawalRoutes(app, pool);
 registerExperimentExecutionRoutes(app,pool);
@@ -1678,8 +1680,7 @@ registerAssessmentRoutes(app, pool);
 registerSurveyRoutes(app,pool);
 registerResearchEventRoutes(app, pool);
 registerDeliveryReports(app,pool);
-const eventExportPool=new Pool({connectionString:databaseUrl,max:2,connectionTimeoutMillis:5000});
-const eventExports=registerEventExportRoutes(app,pool,new EventExportService(eventExportPool, {root:process.env.STAGE1_EXPORT_CACHE_ROOT}));
+const eventExports=registerEventExportRoutes(app,pool,eventExportService);
 registerDataManagement(app,pool,eventExports);
 
 // These endpoints record only explicit pre-commit cancellations offered by

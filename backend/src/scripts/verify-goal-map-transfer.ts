@@ -474,9 +474,14 @@ try {
     "SELECT id FROM concepts WHERE map_id=$1 ORDER BY id LIMIT 1", [edited],
   )).rows[0].id;
   await api("/concepts/" + editedConcept + "/label", 200, "PATCH", { label: "MOCK edited and logged" });
-  await rejectedAsProtected(edited, editedBefore.signature);
+  assert.equal((await remove(edited, editedBefore.signature, 409)).error, "goal_map_changed");
   assert.deepEqual(await remaining(edited), [1, 2, 1]);
   assert.equal((await pool.query("SELECT 1 FROM map_operation_logs WHERE map_id=$1", [edited])).rowCount, 1);
+  const editedAfter = await api<{ signature: string; historyCount: number }>(goalPath + edited + "/deletion-preview", 200);
+  assert.equal(editedAfter.historyCount, 1);
+  await remove(edited, editedAfter.signature);
+  assert.deepEqual(await remaining(edited), [0, 0, 0]);
+  assert.equal((await pool.query("SELECT 1 FROM map_operation_logs WHERE map_id=$1", [edited])).rowCount, 0);
 
   const titleChanged = await emptyDraft();
   const titleBefore = await preview(titleChanged);
