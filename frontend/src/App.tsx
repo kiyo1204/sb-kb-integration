@@ -20,6 +20,7 @@ import MaterialsPage from "./MaterialsPage";
 import ExperimentRunsPage from "./ExperimentRunsPage";
 import ExperimentParticipantsPage from "./ExperimentParticipantsPage";
 import { RunDeletionRecoveryPage } from "./RunDeletionActions";
+import RunDeletionEnrollmentPage, { runDeletionEnrollmentPath } from "./RunDeletionEnrollmentPage";
 import ExperimentLearnerGate from "./ExperimentLearnerGate";
 type UIPrincipal = {runState?:string;role?:string;sessionId?:string;protocolKey?:string;flowMode?:string;flowAvailable?:boolean};
 
@@ -213,6 +214,9 @@ function AuthenticatedApp({
   const runDetail = window.location.pathname.match(/^\/research\/experiment-runs\/([a-f0-9-]{36})\/?$/i);
   const deletionResults = /^\/research\/experiment-runs\/deletion-results(?:\/([0-9a-f-]+))?\/?$/i.exec(window.location.pathname);
   if (deletionResults) return <ResearcherOnly><RunDeletionRecoveryPage runId={deletionResults[1]} /></ResearcherOnly>;
+  if (window.location.pathname.replace(/\/$/, "") === runDeletionEnrollmentPath) {
+    return <ResearcherOnly><RunDeletionEnrollmentPage /></ResearcherOnly>;
+  }
   if (runDetail) return <ResearcherOnly><ExperimentParticipantsPage runId={runDetail[1]}/></ResearcherOnly>;
   if (/^\/research\/experiment-runs(?:\/new)?\/?$/.test(window.location.pathname)) return <ResearcherOnly><ExperimentRunsPage create={/\/new\/?$/.test(window.location.pathname)} /></ResearcherOnly>;
   const mapId = window.location.pathname.match(/^\/maps\/([^/]+)\/?$/)?.[1];

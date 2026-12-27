@@ -35,12 +35,14 @@ export class RunDeletionRequestError extends Error {
   }
 }
 
-function ceremony() {
+function ceremony(cancellation?: AbortSignal) {
   const token = getAccessToken();
   if (!token) throw new RunDeletionRequestError(401, "authentication_required");
   const revision = getAuthenticationRevision();
   const tab = currentRunDeletionTab();
-  const { signal } = tab.controller;
+  const signal = cancellation
+    ? AbortSignal.any([tab.controller.signal, cancellation])
+    : tab.controller.signal;
   function ensureCurrent() {
     if (
       revision !== getAuthenticationRevision() ||
@@ -51,6 +53,7 @@ function ceremony() {
   }
   const post = async <T>(path: string, data: object): Promise<T> => {
     ensureCurrent();
+    signal.throwIfAborted();
     const response = await runDeletionRequest(
       path,
       token,
@@ -74,8 +77,9 @@ function ceremony() {
 export async function registerRunDeletionPasskey(
   issuerId: string,
   enrollmentCode: string,
+  cancellation?: AbortSignal,
 ) {
-  const { post, signal } = ceremony();
+  const { post, signal } = ceremony(cancellation);
   const { challengeId, options } = await post<
     Challenge<PublicKeyCredentialCreationOptionsJSON>
   >("challenge", { scope: "ENROLL", issuerId, enrollmentCode });
