@@ -14,6 +14,7 @@ import {
   type FormEvent,
 } from "react";
 import { apiFetch, uiText, downloadApiFile } from "./auth-client";
+import { ResearchSplitExports } from "./ResearchSplitExports";
 import { SubmittedMapExports } from "./SubmittedMapExports";
 import RunDeletionActions from "./RunDeletionActions";
 import { loadingMessage } from "./common-ui-copy";
@@ -502,6 +503,7 @@ export default function ExperimentParticipantsPage({
                   操作ログ（閲覧用）
                 </button>
               </p>
+              <ResearchSplitExports key={runId} runId={runId} />
             </section>
             <SubmittedMapExports key={[runId, r.state, participants.length, withdrawals.length].join(":")} runId={runId} runKind={r.runKind} />
             <section className="material-panel material-series">

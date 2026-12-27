@@ -143,6 +143,7 @@ jobs:
         run: npm run db:mock --prefix backend -- check --name "$RESEARCH_SUITE_DB_NAME"
       - name: Catalog, v5 positions, v6 feedback, v7 survey, old/new flows, replay and browser suite
         env:
+          VERIFY_RESEARCH_SPLIT_PARTS: '1'
           STAGE1_NULL_INTEGRATION_SECONDS_WRITES: '1'
         run: |
           suite_tmp="$(mktemp -d /tmp/sbkb-research-XXXXXX)"
@@ -331,6 +332,32 @@ jobs:
         env:
           RUN_DELETION_MOCK_NAME: ${{ env.RUN_DELETION_PASSKEY_MOCK_NAME }}
         run: node scripts/cleanup-run-deletion-mock.mjs
+      - name: Verify synthetic deletion screen matrix summary
+        env:
+          RUN_DELETION_OUTPUT: ${{ env.RUN_DELETION_PASSKEY_OUTPUT }}
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const output = path.join(process.env.RUN_DELETION_OUTPUT, "run-deletion-ui");
+          const result = JSON.parse(fs.readFileSync(path.join(output, "results.json"), "utf8"));
+          assert.equal(result.status, "PASS");
+          assert.deepEqual(result.widths, [320, 390, 768, 1024, 1366, 1440, 1920]);
+          assert.deepEqual(result.chromiumZoom, [1, 1.25, 1.5, 2]);
+          assert.ok(result.checks.includes("Seven viewport widths x four Chromium zoom levels, focus restoration"));
+          for (const width of result.widths)
+            for (const factor of result.chromiumZoom)
+              assert.ok(fs.statSync(path.join(output, `dialog-${width}-${Math.round(factor * 100)}.png`)).size > 0);
+          console.log("::notice file=.github/workflows/stage1-prototype.yml,line=1,title=Chromium deletion screen matrix::PASS 7 widths x 4 standard zoom levels; 28 dialog captures");
+          JS
+      - name: Upload synthetic deletion screen matrix summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: deletion-screen-matrix
+          path: ${{ env.RUN_DELETION_PASSKEY_OUTPUT }}/run-deletion-ui/results.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Prepare an isolated target for items 47, 58 and 59
         id: e-focused-target
@@ -356,6 +383,23 @@ jobs:
           path: ${{ env.RUN_DELETION_OUTPUT }}/purge-row-comparison.json
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Prepare a dedicated split-export and purge target
+        id: item64-integrated-target
+        run: |
+          name="stage1_mock_run_delete_$(node -p 'require("node:crypto").randomBytes(4).toString("hex")')"
+          output="$(mktemp -d "$RUNNER_TEMP/item64-integrated-XXXXXX")"
+          printf 'RUN_DELETION_MOCK_NAME=%s\nRUN_DELETION_OUTPUT=%s\n' "$name" "$output" >> "$GITHUB_ENV"
+      - name: Verify split exports and purge on one and two APIs
+        run: |
+          npm run db:mock --prefix backend -- create --name "$RUN_DELETION_MOCK_NAME" --mock-data-only
+          npm run db:mock --prefix backend -- migrate --name "$RUN_DELETION_MOCK_NAME"
+          SECONDS=0
+          node --import ./backend/node_modules/tsx/dist/loader.mjs scripts/verify-item64-7-mock.mjs
+          printf '::notice file=.github/workflows/stage1-prototype.yml,line=1,title=Split export and purge on one and two APIs::PASS elapsed_s=%s\n' "$SECONDS"
+      - name: Remove the dedicated split-export and purge target
+        if: ${{ always() && steps.item64-integrated-target.outcome == 'success' }}
+        run: node scripts/cleanup-run-deletion-mock.mjs
 
   integration-display-regressions:
     runs-on: ubuntu-latest

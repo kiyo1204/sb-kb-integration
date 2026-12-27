@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
 import { ZipFile } from "yazl";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { csvLine } from "./csv.js";
 import {
   EXPORT_VERSION,
@@ -46,11 +46,12 @@ export type ExportMetadata = {
 type Job = {
   directory: string;
   metadata: ExportMetadata;
-  ready: boolean;
+  creating: boolean;
   readers: number;
   deleting: boolean;
   sessionIds: Set<string>;
-  renderedSessionIds: Set<string>;
+  runIds: Set<string>;
+  cleanup?: Promise<void>;
 };
 export class EventExportService {
   readonly jobs = new Map<string, Job>();
@@ -75,7 +76,9 @@ export class EventExportService {
     this.maxBytes = options.maxBytes ?? 256 * 1024 * 1024;
     this.maxJobs = options.maxJobs ?? 4;
     this.timer = setInterval(
-      () => void this.sweep().catch(() => undefined),
+      () => void this.sweep(true).catch(() => {
+        console.warn("event_export_sweep_failed");
+      }),
       60000,
     );
     this.timer.unref();
@@ -85,11 +88,20 @@ export class EventExportService {
       throw new Error("invalid_export_directory");
     await rm(path, { recursive: true, force: true });
   }
-  async sweep() {
+  async sweep(recheckScope = false) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
-    for (const [id, job] of this.jobs)
-      if (job.ready && Date.parse(job.metadata.expiresAt) <= Date.now())
-        await this.delete(id);
+    for (const [id, job] of this.jobs) {
+      if (job.creating) continue;
+      if (job.deleting || Date.parse(job.metadata.expiresAt) <= Date.now()) {
+        await this.delete(id).catch(() => undefined); // Keep retrying pending cleanup.
+      } else if (recheckScope) {
+        const available = await this.scopeAvailable(job).catch(() => {
+          console.warn("event_export_scope_check_failed");
+          return null;
+        });
+        if (available === false) await this.delete(id).catch(() => undefined);
+      }
+    }
     for (const entry of await readdir(this.root, { withFileTypes: true }))
       if (
         entry.isDirectory() &&
@@ -100,7 +112,9 @@ export class EventExportService {
         const path = join(this.root, entry.name);
         const info = await stat(path).catch(() => null);
         if (info && Date.now() - info.mtimeMs > this.ttlMs + 5 * 60000)
-          await this.removeDirectory(path);
+          await this.removeDirectory(path).catch(() => {
+            console.warn("event_export_orphan_cleanup_failed");
+          });
       }
   }
   async create(filters: ExportFilters) {
@@ -123,11 +137,11 @@ export class EventExportService {
     const job: Job = {
       directory,
       metadata,
-      ready: false,
+      creating: true,
       readers: 0,
       deleting: false,
-      sessionIds: new Set(filters.sessionIds),
-      renderedSessionIds: new Set<string>(),
+      sessionIds: new Set(),
+      runIds: new Set(),
     };
     this.jobs.set(id, job);
     const handles = new Map<string, FileHandle>(),
@@ -143,13 +157,10 @@ export class EventExportService {
       sizes.set(name, (sizes.get(name) ?? 0) + bytes);
       await handles.get(name)!.writeFile(text);
     };
-    const client = await this.pool.connect().catch(async (error) => {
-      this.jobs.delete(id);
-      await this.removeDirectory(directory);
-      throw error;
-    });
+    let client: PoolClient | undefined;
     let transaction = false, identityLock = false;
     try {
+      client = await this.pool.connect();
       await mkdir(directory, { mode: 0o700 });
       for (const name of exportFiles.filter((x) => x !== "bundle.zip")) {
         handles.set(name, await open(join(directory, name), "wx", 0o600));
@@ -165,6 +176,31 @@ export class EventExportService {
       metadata.snapshotAt = (
         await client.query("SELECT transaction_timestamp() AS time")
       ).rows[0].time.toISOString();
+      // Track runs that existed when the bundle was created, even for a zero-event result.
+      // An unknown filter ID has historically matched no rows; it must not invalidate a valid bundle.
+      if (filters.runIds?.length) {
+        const selected = await client.query<{ id: string }>(
+          "SELECT id FROM experiment_runs WHERE id = ANY($1::uuid[])",
+          [filters.runIds],
+        );
+        for (const { id: runId } of selected.rows) job.runIds.add(runId);
+      }
+      // Keep existing explicit session/pseudonym selections even when no rows match.
+      // Unknown session selectors have historically produced a valid empty export.
+      if (filters.sessionIds.length || filters.learnerIds.length) {
+        const explicitSessions = [
+          ...filters.sessionIds,
+          ...filters.learnerIds.filter((id) => id.startsWith("L-")).map((id) => id.slice(2)),
+        ];
+        const pseudonyms = filters.learnerIds.filter((id) => id.startsWith("P-"));
+        const selected = await client.query<{ id: string }>(
+          `SELECT id FROM sessions WHERE id = ANY($1::uuid[])
+           UNION
+           SELECT session_id AS id FROM research_session_ids WHERE pseudonym = ANY($2::text[])`,
+          [explicitSessions, pseudonyms],
+        );
+        for (const { id: sessionId } of selected.rows) job.sessionIds.add(sessionId);
+      }
       const query = extractionQuery(filters);
       await client.query(
         "DECLARE export_events NO SCROLL CURSOR FOR " + query.text,
@@ -194,10 +230,7 @@ export class EventExportService {
         if (!batch.rowCount) break;
         for (const raw of batch.rows) {
           const event = await normaliseEvent(raw, client);
-          if (event.session_id) {
-            job.sessionIds.add(event.session_id);
-            job.renderedSessionIds.add(event.session_id);
-          }
+          if (event.session_id) job.sessionIds.add(event.session_id);
           await write(
             "events.json",
             (metadata.eventCount ? "," : "") + JSON.stringify(event),
@@ -282,29 +315,53 @@ export class EventExportService {
       );
       await utimes(directory, new Date(), new Date());
       if (job.deleting) throw new Error("export_invalidated");
-      job.ready = true;
+      job.creating = false;
       return metadata;
     } catch (error) {
-      if (transaction) await client.query("ROLLBACK").catch(() => undefined);
+      if (transaction) await client?.query("ROLLBACK").catch(() => undefined);
       for (const handle of handles.values())
         await handle.close().catch(() => undefined);
-      this.jobs.delete(id);
-      await this.removeDirectory(directory);
+      job.creating = false;
+      await this.delete(id).catch(() => undefined);
       throw error;
     } finally {
-      if(identityLock) await client.query("SELECT pg_advisory_unlock_shared(111011)");
-      client.release();
+      if (client) {
+        const unlocked = !identityLock || await client
+          .query("SELECT pg_advisory_unlock_shared(111011)")
+          .then(() => true, () => false);
+        client.release(!unlocked);
+      }
     }
   }
   get(id: string) {
     const job = this.jobs.get(id);
     if (
-      !job?.ready ||
+      !job ||
+      job.creating ||
       job.deleting ||
       Date.parse(job.metadata.expiresAt) <= Date.now()
     )
       return null;
     return job;
+  }
+  async scopeAvailable(job: Job, pool = this.pool) {
+    if (!job.runIds.size && !job.sessionIds.size) return true;
+    const { rows: [state] } = await pool.query<{ available: boolean }>(
+      `SELECT
+        NOT EXISTS (SELECT FROM unnest($1::uuid[]) wanted(id)
+          WHERE NOT EXISTS (SELECT FROM experiment_runs WHERE id = wanted.id))
+        AND NOT EXISTS (SELECT FROM unnest($2::uuid[]) wanted(id)
+          WHERE NOT EXISTS (SELECT FROM sessions WHERE id = wanted.id)) AS available`,
+      [[...job.runIds], [...job.sessionIds]],
+    );
+    if (typeof state?.available !== "boolean") throw new Error("export_scope_unavailable");
+    return state.available;
+  }
+  async invalidateRun(runId: string, sessionIds: string[]) {
+    const affected = [...this.jobs].filter(([, job]) =>
+      job.runIds.has(runId) || sessionIds.some((id) => job.sessionIds.has(id)),
+    );
+    await Promise.allSettled(affected.map(([id]) => this.delete(id)));
   }
   async invalidateSessions(ids: string[]) {
     for (const [id,job] of this.jobs) if (ids.some(s=>job.sessionIds.has(s))) await this.delete(id);
@@ -323,10 +380,15 @@ export class EventExportService {
     const job = this.jobs.get(id);
     if (!job) return false;
     job.deleting = true;
-    if (!job.readers) {
-      await this.removeDirectory(job.directory);
-      this.jobs.delete(id);
-    }
+    if (job.creating || job.readers) return true;
+    job.cleanup ??= this.removeDirectory(job.directory)
+      .then(() => { this.jobs.delete(id); })
+      .catch((error: unknown) => {
+        console.warn("event_export_cleanup_failed");
+        throw error;
+      })
+      .finally(() => { job.cleanup = undefined; });
+    await job.cleanup;
     return true;
   }
   async release(id: string) {
@@ -337,6 +399,6 @@ export class EventExportService {
   }
   async dispose() {
     clearInterval(this.timer);
-    for (const id of this.jobs.keys()) await this.delete(id);
+    await Promise.allSettled([...this.jobs.keys()].map((id) => this.delete(id)));
   }
 }

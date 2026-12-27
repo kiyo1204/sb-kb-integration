@@ -1652,7 +1652,7 @@ registerExperimentResearchRoutes(app,pool);
 registerExperimentRunRoutes(app, pool);
 const eventExportPool=new Pool({connectionString:databaseUrl,max:2,connectionTimeoutMillis:5000});
 const eventExportService=new EventExportService(eventExportPool, {root:process.env.STAGE1_EXPORT_CACHE_ROOT});
-const runDeletionPasskeyPool = await registerRunDeletionPasskeyRoutes(app, ids => eventExportService.invalidateSessions(ids));
+const runDeletionPasskeyPool = await registerRunDeletionPasskeyRoutes(app, (runId, ids) => eventExportService.invalidateRun(runId, ids));
 registerExperimentParticipantRoutes(app, pool);
 registerExperimentSessionWithdrawalRoutes(app, pool);
 registerExperimentExecutionRoutes(app,pool);

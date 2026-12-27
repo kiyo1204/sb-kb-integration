@@ -2110,6 +2110,10 @@ learnerVerification: try {
   if(process.env.EXPERIMENT_RESEARCH_CHECKS==="1") {
     const result=await checkExperimentResearch({pool,base,token:researcher,learner:late.issuedCode,runId:run.id,timedRunId,timedSessionId:timedParticipant.sessionId,versionId:mat.id,sessionIds:[p.sessionId,late.sessionId]});
     await writeFile(verificationReportPath("invariants").replace(/invariants\.json$/,"experiment-research.json"),JSON.stringify(result,null,2)+"\n");
+    if (process.env.VERIFY_RESEARCH_SPLIT_PARTS === "1") {
+      const { checkExperimentResearchSplit } = await import("./experiment-research-split-checks.js");
+      await checkExperimentResearchSplit({ pool, base, token: researcher, runId: run.id, otherRunId: timedRunId });
+    }
     if(process.env.RESEARCH_BROWSER_CHECKS==="1") {
       // TEST ONLY: verified disposable DB, remove only this fixture's initial row.
       const missingId=maps.int;

@@ -1,9 +1,9 @@
 // Operates solely on the freshly created mock target named by the runner.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -281,6 +281,78 @@ async function scenarios(db, base, token) {
     assert.deepEqual([...bytes.slice(0,2)],[80,75]);
   }
   console.log("47: off run exports JSON, CSV, research XLSX and readable operation log PASS");
+  const historyStarted = performance.now();
+  // The original map and saved state stay unchanged. Only this disposable run gets replay rows.
+  const { rows: replay } = await db.query(`
+    WITH sample AS (
+      SELECT * FROM research_events
+      WHERE session_id=$1 AND map_id=$2 AND schema_version=5
+        AND jsonb_typeof(after_state->'concepts'->0)='object'
+      ORDER BY sequence_number LIMIT 1
+    ), last_event AS (
+      SELECT max(sequence_number) AS sequence_number FROM research_events WHERE session_id=$1
+    )
+    INSERT INTO research_events(session_id,stage_id,map_id,participant_code,schema_version,activity,
+      actor_type,event_type,target_type,target_id,outcome,sequence_number,client_time_quality,
+      before_state,after_state,before_quality,after_quality,details)
+    SELECT session_id,stage_id,map_id,participant_code,5,activity,actor_type,'MAP_SAVE','MAP',map_id,
+      'SUCCESS',last_event.sequence_number+n,client_time_quality,after_state,
+      jsonb_set(after_state,'{concepts,0,label}',to_jsonb(repeat('x',48)||lpad(n::text,4,'0'))),
+      after_quality,after_quality,'{}'
+    FROM sample CROSS JOIN last_event CROSS JOIN generate_series(1,520) n
+    RETURNING event_id,sequence_number`, [a.sessionId,protectedMap.id]);
+  assert.equal(replay.length, 520);
+  const researchRoot = path + "/" + on.id;
+  const longPlan = await api(researchRoot + "/research-parts");
+  const ordinal = longPlan.sessionIds.indexOf(a.sessionId) + 1;
+  assert.ok(ordinal > 0);
+  const budget = await api(researchRoot + "/research.json/part", "POST",
+    { first: ordinal, last: ordinal, revision: longPlan.revision }, 422);
+  assert.equal(budget.error, "safety_budget_exceeded");
+  const longOutput = await mkdtemp(join(process.env.RUN_DELETION_OUTPUT, "long-history-"));
+  const previousToken = process.env.RESEARCHER_API_TOKEN;
+  try {
+    execFileSync(process.execPath, [
+      join(backend, "dist/scripts/download-research-components.js"), base, on.id, longOutput,
+      String(ordinal), String(ordinal),
+    ], { env: { ...process.env, RESEARCHER_API_TOKEN: token }, timeout: 30_000 });
+    const manifest = JSON.parse(await readFile(join(longOutput, "manifest.json"), "utf8"));
+    assert.equal(manifest.revision, longPlan.revision);
+    assert.equal(manifest.participants.length, 1);
+    const [receipt] = manifest.participants;
+    assert.equal(receipt.sessionId, a.sessionId);
+    const resultDir = join(longOutput, "participant-" + ordinal);
+    assert.deepEqual(receipt.files.map(({ name }) => name),
+      ["research.json","research.csv","research.xlsx","operation-log.xlsx"]);
+    for (const file of receipt.files) {
+      const result = await readFile(join(resultDir, file.name));
+      assert.equal(createHash("sha256").update(result).digest("hex"), file.sha256);
+    }
+    const { sessions: [assembled] } = JSON.parse(await readFile(join(resultDir, "research.json"), "utf8"));
+    const replayIds = new Set(replay.map(({ event_id }) => event_id));
+    const assembledMap = assembled.maps.find(({ id }) => id === protectedMap.id);
+    const emitted = assembledMap.operationLogs.filter(({ eventId }) => replayIds.has(eventId));
+    assert.deepEqual(emitted.map(({ eventId, eventSequenceNumber }) => [eventId, eventSequenceNumber]),
+      replay.sort((left, right) => left.sequence_number - right.sequence_number)
+        .map(({ event_id, sequence_number }) => [event_id, sequence_number]));
+    process.env.RESEARCHER_API_TOKEN = token;
+    const { unzip, parseSheet } = await load("src/scripts/research-workbook-api-checks.ts");
+    for (const [file, index, sheets] of [["research.xlsx", 2, 11], ["operation-log.xlsx", 2, 3]]) {
+      const book = await unzip(await readFile(join(resultDir, file)));
+      assert.equal([...book.keys()].filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name)).length, sheets);
+      const { rows } = parseSheet(book.get("xl/worksheets/sheet" + index + ".xml"));
+      assert.deepEqual(rows.filter(({ event_id }) => replayIds.has(event_id)).map(({ event_id }) => event_id),
+        replay.map(({ event_id }) => event_id));
+    }
+  } finally {
+    if (previousToken === undefined) delete process.env.RESEARCHER_API_TOKEN;
+    else process.env.RESEARCHER_API_TOKEN = previousToken;
+    await rm(longOutput, { recursive: true, force: true });
+  }
+  const historyMs = Math.round(performance.now() - historyStarted);
+  console.log(JSON.stringify({ test: "item64-long-history", result: "PASS", ms: historyMs, snapshots: replay.length }));
+  if (process.env.GITHUB_ACTIONS === "true")
+    console.log(`::notice file=.github/workflows/stage1-prototype.yml,line=1,title=Long history and desktop assembly::PASS snapshots=${replay.length} elapsed_ms=${historyMs}`);
   const external=(await db.query("INSERT INTO maps(type,status,title,based_on_map_id) VALUES('GOAL','DRAFT','TEST ONLY external reference',$1) RETURNING id",[sb.id])).rows[0].id;
   await assert.rejects(deleteStore.preview(off.id,auth),{message:"run_delete_records_protected"});
   await db.query("DELETE FROM maps WHERE id=$1",[external]);
@@ -386,6 +458,50 @@ async function scenarios(db, base, token) {
   if (process.env.RUN_DELETION_OUTPUT) {
     await writeFile(join(process.env.RUN_DELETION_OUTPUT, "purge-row-comparison.json"), JSON.stringify(comparison, null, 2));
   }
+  const componentsPath = path + "/" + registered.id + "/research-components";
+  const oldPlan = await api(path + "/" + registered.id + "/research-parts");
+  assert.deepEqual(oldPlan.sessionIds, [d.sessionId]);
+  const oldComponent = { revision: oldPlan.revision, ordinal: 1, section: "state", offset: 0, limit: 1 };
+  const purgeFence = await db.connect();
+  try {
+    await purgeFence.query("SELECT pg_advisory_lock(111011)");
+    assert.equal((await api(componentsPath, "POST", oldComponent, 503)).error, "research_unavailable");
+  } finally {
+    await purgeFence.query("SELECT pg_advisory_unlock(111011)");
+    purgeFence.release();
+  }
+  const beforeDeletion = await api(componentsPath, "POST", oldComponent);
+  assert.equal(beforeDeletion.sessionId, d.sessionId);
+  const assembled = await mkdtemp(join(process.env.RUN_DELETION_OUTPUT, "64-8-components-"));
+  try {
+    execFileSync(process.execPath, [
+      join(backend, "dist/scripts/download-research-components.js"), base, registered.id, assembled,
+    ], { env: { ...process.env, RESEARCHER_API_TOKEN: token }, timeout: 30_000 });
+    const result = JSON.parse(await readFile(join(assembled, "manifest.json"), "utf8"));
+    assert.equal(result.participants.length, 1);
+    assert.equal(result.participants[0].sessionId, d.sessionId);
+    assert.equal(result.participants[0].files.length, 4);
+    for (const file of result.participants[0].files) {
+      const verified = await readFile(join(assembled, "participant-1", file.name));
+      assert.equal(createHash("sha256").update(verified).digest("hex"), file.sha256);
+    }
+    const resume = () => spawnSync(process.execPath, [
+      join(backend, "dist/scripts/download-research-components.js"), base, registered.id, assembled,
+    ], { env: { ...process.env, RESEARCHER_API_TOKEN: token }, timeout: 30_000, encoding: "utf8" });
+    const csv = join(assembled, "participant-1", "research.csv");
+    const good = await readFile(csv);
+    await writeFile(csv, "corrupted synthetic file");
+    assert.equal(resume().status, 1);
+    await assert.rejects(readFile(join(assembled, "manifest.json")), { code: "ENOENT" });
+    await writeFile(csv, good);
+    assert.equal(resume().status, 0);
+    await rm(csv);
+    assert.equal(resume().status, 1);
+    await assert.rejects(readFile(join(assembled, "manifest.json")), { code: "ENOENT" });
+    console.log("64-10: previously completed receipt with missing or corrupt file cannot leave a completion marker");
+  } finally {
+    await rm(assembled, { recursive: true, force: true });
+  }
   const authRegistered=await credential(registered,deleteStore,"DELETE");
   const pre=await deleteStore.preview(registered.id,authRegistered);
   assert.equal(pre.target.state,"PREPARING");
@@ -394,6 +510,8 @@ async function scenarios(db, base, token) {
   const reg=await deleteStore.reserve(registered.id,randomUUID(),authRegistered,regDecision);
   assert.equal((await deleteStore.confirm(reg,authRegistered,regDecision)).state,"CONFIRMED");
   assert.equal((await db.query("SELECT count(*)::int n FROM sessions WHERE id=$1",[d.sessionId])).rows[0].n,0);
+  assert.equal((await api(componentsPath, "POST", { ...oldComponent, section: "history" }, 404)).error, "not_found");
+  console.log("64-8: component refused during deletion lock and next component refused after committed purge");
   console.log("58: forced end before delete, scope counts, authorization, rollback, locked table, duplicate, lookup, registered preparation, shared material and outside run PASS\n58: submitted SB, KB and integration with merged graph, operation history, initial snapshot and survey/assessment answer removal PASS");
   await goalDeletionTransactions(db, base, token, api);
 }

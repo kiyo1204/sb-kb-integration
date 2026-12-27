@@ -139,10 +139,23 @@ function assertSameSet(values: string[], expected: readonly string[]) {
   );
 }
 
+type SessionExportScope = { expectedRunId?: string; includeDisplaySettings?: boolean };
+
 export async function buildSessionRawExport(
   client: PoolClient,
   sessionId: string,
-  { expectedRunId, includeDisplaySettings = false }: { expectedRunId?: string; includeDisplaySettings?: boolean } = {},
+  scope: SessionExportScope = {},
+): Promise<SessionRawExportResult> {
+  const result = await readSessionExportSource(client, sessionId, scope);
+  if (result.kind !== "exported") return result;
+  return { kind: "exported", value: await redactResearchOutput(result.value, client) };
+}
+
+/** The unredacted object stays private to this module. */
+async function readSessionExportSource(
+  client: PoolClient,
+  sessionId: string,
+  { expectedRunId, includeDisplaySettings = false }: SessionExportScope,
 ): Promise<SessionRawExportResult> {
   const sessionResult = await client.query<SessionRow>(
     `SELECT id, status, created_at AS "createdAt",
@@ -696,7 +709,7 @@ export async function buildSessionRawExport(
   const { lessonVideoEnabled, ...experimentFields } = experiment ?? {};
   return {
     kind: "exported",
-    value: await redactResearchOutput({
+    value: {
       exportVersion: isExperiment ? 4 : session.protocolKey === "STAGE1_5" ? 3 : session.protocolKey === "STAGE1_6" ? 2 : 1,
       exportedAt: exportedAt.toISOString(),
       ...(isExperiment ? {outputContract: "sbkb-integration-research-v1" as const,
@@ -740,6 +753,50 @@ export async function buildSessionRawExport(
       ...(session.protocolKey==="STAGE1_5" ? {survey:await surveySnapshot(client,sessionId),seedConcepts:(await client.query('SELECT seed.kit_concept_item_id AS "kitConceptItemId",item.source_concept_id AS "sourceConceptId",placed.concept_id AS "conceptId" FROM session_seed_concepts seed JOIN kit_concept_items item ON item.id=seed.kit_concept_item_id LEFT JOIN seeded_map_concepts placed ON placed.session_id=seed.session_id AND placed.kit_concept_item_id=seed.kit_concept_item_id WHERE seed.session_id=$1 ORDER BY seed.kit_concept_item_id',[sessionId])).rows} : {}),
       ...(isExperiment ? {seedConcepts:(await client.query('SELECT seed.kit_concept_item_id AS "kitConceptItemId",item.source_concept_id AS "sourceConceptId",placed.concept_id AS "conceptId" FROM session_seed_concepts seed JOIN kit_concept_items item ON item.id=seed.kit_concept_item_id LEFT JOIN seeded_map_concepts placed ON placed.session_id=seed.session_id AND placed.kit_concept_item_id=seed.kit_concept_item_id WHERE seed.session_id=$1 ORDER BY seed.kit_concept_item_id',[sessionId])).rows} : {}),
       delivery: await deliverySnapshot(client,sessionId),
-    },client),
+    },
   };
+}
+
+
+/**
+ * Use the same source model as the ordinary export. This partition is a
+ * disjoint union of the saved model and every operationLogs array.
+ */
+export async function readSessionResearchComponent(
+  client: PoolClient, sessionId: string, runId: string, runKind: unknown,
+  section: "state" | "history", offset: number, limit: number,
+) {
+  const source = await readSessionExportSource(client, sessionId, { expectedRunId: runId });
+  if (source.kind !== "exported" || source.value.session.protocolKey !== "SBKB_INTEGRATION_V1" ||
+      source.value.session.id !== sessionId || source.value.experiment?.runId !== runId ||
+      source.value.experiment.runKind !== runKind) return null;
+  const raw = source.value;
+  function logs(map: Record<string, unknown>): unknown[] {
+    if (!Array.isArray(map.operationLogs)) throw new Error("Missing operation history");
+    return map.operationLogs;
+  }
+  const histories = [...raw.maps, ...raw.goalMaps].map(logs);
+  const counts = histories.map(({ length }) => length);
+  // Maintain both checkpoints used by the ordinary run export.
+  async function safe<T>(value: T) {
+    return redactResearchOutput(await redactResearchOutput(value, client), client);
+  }
+  if (section === "state") {
+    const withoutHistory = (map: Record<string, unknown>) => ({ ...map, operationLogs: [] });
+    return { state: await safe({
+      ...raw, maps: raw.maps.map(withoutHistory), goalMaps: raw.goalMaps.map(withoutHistory),
+    }), counts };
+  }
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (offset > total) return null;
+  let start = 0;
+  const page: unknown[] = [];
+  for (const history of histories) {
+    const end = start + history.length;
+    if (end > offset && start < offset + limit) {
+      page.push(...history.slice(Math.max(0, offset - start), offset + limit - start));
+    }
+    start = end;
+  }
+  return { page: await safe(page), total, next: offset + page.length < total ? offset + page.length : null };
 }

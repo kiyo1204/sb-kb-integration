@@ -13,7 +13,7 @@ import type { IntegrationDisplaySettings } from "./integration-display-settings.
 import { commonColumns, detailColumns, csvRows, type ExportEvent, type ExportFilters } from "./event-export-contract.js";
 import { extractionQuery, normaliseEvent, type RawExportRow } from "./event-export-query.js";
 
-const MAX_EVENTS = 20000;
+export const MAX_WORKBOOK_EVENTS = 20_000;
 const MAX_WORKBOOK_XML_BYTES = 128 * 1024 * 1024;
 const MAX_CELL_CHARS = 32767;
 const MAX_ROWS_PER_SHEET = 1048576;
@@ -41,7 +41,7 @@ export async function loadWorkbookEvents(
     for (;;) {
       const batch = await client.query<RawExportRow>("FETCH FORWARD 100 FROM sbkb_workbook_events");
       if (!batch.rowCount) break;
-      if (events.length + batch.rows.length > MAX_EVENTS) throw new ResearchWorkbookLimitError();
+      if (events.length + batch.rows.length > MAX_WORKBOOK_EVENTS) throw new ResearchWorkbookLimitError();
       for (const row of batch.rows) events.push(await normaliseEvent(row, client));
     }
   } finally {
