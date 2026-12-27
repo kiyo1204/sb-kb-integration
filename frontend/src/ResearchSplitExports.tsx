@@ -232,7 +232,7 @@ export function ResearchSplitExports({ runId }: { runId: string }) {
     }
   }
   return (
-    <details>
+    <details className="research-split-exports">
       <summary>分割出力</summary>
       <p>一括出力が上限に達したときは、参加者の登録順に分けて取得できます。受信・照合済みの表示は、端末への保存完了を示すものではありません。</p>
       {!progress ? (
