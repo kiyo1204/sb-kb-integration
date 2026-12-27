@@ -46,7 +46,7 @@ const publicErrors: Record<string, number> = {
 
 export async function registerRunDeletionPasskeyRoutes(
   app: Express,
-  invalidateExports: (sessionIds: string[]) => Promise<void>,
+  invalidateExports: (runId: string, sessionIds: string[]) => Promise<void>,
 ) {
   const settings = runDeletionPasskeySettings(process.env);
   if (!settings) return;
@@ -135,10 +135,13 @@ export async function registerRunDeletionPasskeyRoutes(
     "/reserve": (data: unknown) => service.perform("reserve", data),
     "/confirm": async (data: unknown) => {
       const outcome = await service.perform("confirm", data);
-      if (outcome && typeof outcome === "object" && "purgedSessions" in outcome) {
-        const { purgedSessions, ...receipt } = outcome;
-        if (Array.isArray(purgedSessions) && purgedSessions.length) await invalidateExports(purgedSessions);
-        return receipt;
+      if (outcome && typeof outcome === "object" && "state" in outcome && outcome.state === "CONFIRMED") {
+        if ("purgedSessions" in outcome) {
+          const { purgedSessions, ...receipt } = outcome;
+          await invalidateExports(outcome.id, Array.isArray(purgedSessions) ? purgedSessions : []);
+          return receipt;
+        }
+        await invalidateExports(outcome.id, []);
       }
       return outcome;
     },

@@ -1,11 +1,14 @@
-import { researchSessionEligible } from "./research-session-scope.js";
-import type { Express } from "express";
+import { countResearchComponentEvents, parseResearchComponent, readResearchComponentEvents } from "./experiment-research-components.js";
+import { createHash } from "node:crypto";
+import { parseResearchPart, researchPartsRevision, researchRunSessions } from "./experiment-research-parts.js";
+import type { Express, RequestHandler } from "express";
 import type { Pool, PoolClient } from "pg";
 import { principalOf } from "./access-control.js";
 import { readableOperationSheets } from "./readable-operation-workbook.js";
 import { buildWorkbook, buildResearchWorkbook, loadWorkbookEvents, ResearchWorkbookLimitError } from "./research-workbook.js";
 import {
   buildSessionRawExport,
+  readSessionResearchComponent,
   type SessionRawExport,
 } from "./research-export.js";
 import { readStoredIntegrationDisplaySettings } from "./integration-display-settings.js";
@@ -111,24 +114,54 @@ export function experimentStatesCsv(rows: Array<Record<string, unknown>>) {
 
 /** Bulk reads share one DB snapshot and the existing request safety budget. No R05 joins. */
 export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
-  for (const suffix of ["research", "research.json", "research.csv", "research.xlsx", "operation-log.xlsx"])
-    app.get(
-      `/api/research/experiment-runs/:runId/${suffix}`,
-      async (req, res) => {
+  const root = "/api/research/experiment-runs/:runId";
+  for (const suffix of ["research", "research.json", "research.csv", "research.xlsx", "operation-log.xlsx", "research-parts", "research-components"]) {
+    const plan = suffix === "research-parts";
+    const components = suffix === "research-components";
+    const handler: RequestHandler = async (req, res) => {
         if (principalOf(res).role !== "researcher")
           return res.status(403).json({ error: "forbidden" });
         const suppliedRunId = req.params.runId;
         if (!uuid(suppliedRunId))
           return res.status(400).json({ error: "invalid_run_id" });
         const runId=suppliedRunId.toLowerCase();
+        const component = components ? parseResearchComponent(req.body) : null;
+        const part = !components && req.method === "POST" ? parseResearchPart(req.body) : null;
+        if (req.method === "POST" && !part && !component)
+          return res.status(400).json({ error: "invalid_research_part" });
+        if (plan || part || component) res.set("Cache-Control", "no-store");
         const readable = suffix === "operation-log.xlsx";
-        const includeDisplaySettings = !readable && suffix !== "research.csv";
+        const includeDisplaySettings = !plan && !readable && suffix !== "research.csv";
         let client: PoolClient | null = null;
+        let componentLocked = false;
+        let transaction = false;
+        async function release(held: PoolClient, locked: boolean, destroy = false) {
+          if (locked && !destroy) {
+            try {
+              const { rows: [row] } = await held.query<{ released: boolean }>(
+                "SELECT pg_advisory_unlock_shared(111011) AS released",
+              );
+              destroy = !row.released;
+            } catch {
+              destroy = true;
+            }
+          }
+          held.release(destroy);
+        }
         const rollbackAndRelease=async()=>{
           if(!client)return;
-          const held=client;client=null;
-          try {await held.query("ROLLBACK");held.release();}
-          catch {held.release(true);}
+          const held = client, locked = componentLocked;
+          client = null;
+          componentLocked = false;
+          let destroy = false;
+          try { if (transaction) await held.query("ROLLBACK"); }
+          catch { destroy = true; }
+          await release(held, locked, destroy);
+        };
+        const missing = async () => {
+          await rollbackAndRelease();
+          await writeRunAudit(pool, "READ", runId, 404, "not_found");
+          return res.status(404).json({ error: "not_found" });
         };
         const inconsistent = async () => {
           await rollbackAndRelease();
@@ -140,7 +173,20 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
         };
         try {
           client = await pool.connect();
+          if (component) {
+            // Same identity/complete-deletion mutex as the event export.
+            // Acquire before taking the snapshot, then keep it through send.
+            const { rows: [row] } = await client.query<{ locked: boolean }>(
+              "SELECT pg_try_advisory_lock_shared(111011) AS locked",
+            );
+            if (!row.locked) {
+              await rollbackAndRelease();
+              return res.status(503).json({ error: "research_unavailable" });
+            }
+            componentLocked = true;
+          }
           await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+          transaction = true;
           const runRow = (
             await client.query(
               `SELECT r.id,r.state,r.ended_at AS "endedAt",r.material_version_id AS "materialVersionId",
@@ -156,25 +202,75 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               [runId],
             )
           ).rows[0];
-          if (!runRow) {
-            await rollbackAndRelease();
-            await writeRunAudit(pool, "READ", runId, 404, "not_found");
-            return res.status(404).json({ error: "not_found" });
-          }
+          if (!runRow) return await missing();
           const { displayKit, displayColor, displayCatalogMatches, ...run } = runRow;
           const displaySettings = includeDisplaySettings && displayCatalogMatches === true
             ? readStoredIntegrationDisplaySettings(displayKit, displayColor)
             : undefined;
           if (includeDisplaySettings && !displaySettings) return await inconsistent();
           const rehearsalWorkbook = readable && run.runKind === "rehearsal";
-          const ids = (
-            await client.query(
-              `SELECT p.session_id FROM experiment_run_sessions p
-               WHERE p.run_id=$1 AND ${researchSessionEligible("p.session_id", true)}
-               ORDER BY p.registered_at,p.session_id`,
-              [runId],
-            )
-          ).rows;
+          const members = await researchRunSessions(client, runId);
+          const revision = plan || part || component
+            ? await researchPartsRevision(client, runId, members.map(({ session_id }) => session_id))
+            : undefined;
+          if (plan) {
+            await rollbackAndRelease();
+            const current = await pool.query("SELECT 1 FROM experiment_runs WHERE id=$1", [runId]);
+            if (!current.rowCount) return await missing();
+            return res.json({ runId, revision, sessionIds: members.map(({ session_id }) => session_id) });
+          }
+          if ((part && (part.revision !== revision || part.last > members.length)) ||
+              (component && (component.revision !== revision || component.ordinal > members.length))) {
+            await rollbackAndRelease();
+            await writeRunAudit(pool, "READ", runId, 409, "research_data_inconsistent");
+            return res.status(409).json({ error: "research_part_changed" });
+          }
+          if (component) {
+            const { ordinal, section, offset, limit } = component;
+            const sessionId = members[ordinal - 1]!.session_id;
+            const data = section === "events"
+              ? await readResearchComponentEvents(client, runId, sessionId, offset, limit)
+              : await readSessionResearchComponent(client, sessionId, runId, run.runKind, section, offset, limit);
+            if (!data) return await inconsistent();
+            const metadata = section === "state" ? await redactResearchOutput({
+              run: { ...run, registeredSessions: members.length, ...displaySettings },
+              eventCount: await countResearchComponentEvents(client, runId, sessionId),
+              labels: (await client.query<{ id: string; label: string | null }>(
+                "SELECT id, participant_code AS label FROM sessions WHERE id=$1", [sessionId],
+              )).rows,
+            }, client) : {};
+            const bytes = Buffer.from(JSON.stringify({
+              version: 1, runId, revision, ordinal, sessionId, section, offset, ...metadata, ...data,
+            }), "utf8");
+            await client.query("COMMIT");
+            transaction = false;
+            await writeRunAudit(client, "READ", runId, 200, "ok");
+            const held = client;
+            let released = false;
+            const close = () => {
+              if (released) return;
+              released = true;
+              void release(held, true);
+            };
+            client = null;
+            componentLocked = false;
+            if (res.destroyed) {
+              close();
+              return;
+            }
+            res.once("finish", close);
+            res.once("close", close);
+            try {
+              return res.set({
+                "Content-Type": "application/json; charset=utf-8",
+                "X-Research-Sha256": createHash("sha256").update(bytes).digest("hex"),
+              }).send(bytes);
+            } catch (error) {
+              close();
+              throw error;
+            }
+          }
+          const ids = part ? members.slice(part.first - 1, part.last) : members;
           const sessions: SessionRawExport[] = [];
           // Check membership and pinned material before serving either workbook.
           for (const row of ids) {
@@ -194,7 +290,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             {
               outputContract: EXPERIMENT_RESEARCH_CONTRACT,
               protocolKey: "SBKB_INTEGRATION_V1",
-              run: { ...run, registeredSessions: ids.length, ...displaySettings },
+              run: { ...run, registeredSessions: members.length, ...displaySettings },
               sessions,
             },
             client,
@@ -226,9 +322,36 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
               ? experimentStatesCsv(data.sessions.flatMap(experimentStateRows))
               : data);
           await client.query("COMMIT");
+          transaction = false;
           client.release();
           client = null;
-          await writeRunAudit(pool, "READ", runId, 200, "ok");
+          const partBytes = part
+            ? Buffer.isBuffer(body) ? body : Buffer.from(
+                typeof body === "string" ? body : JSON.stringify(body), "utf8",
+              )
+            : null;
+          const digest = partBytes && createHash("sha256").update(partBytes).digest("hex");
+          // The export snapshot can predate a committed run purge. Admit delivery
+          // and record successful reads together against current committed data.
+          const admitted = await pool.query(
+            `INSERT INTO experiment_run_audit(action,target_id,http_status,outcome,reason,reason_code)
+             SELECT 'READ',id,200,'SUCCESS',NULL,'ok' FROM experiment_runs WHERE id=$1`,
+            [runId],
+          );
+          if (!admitted.rowCount) return await missing();
+          if (part && partBytes) {
+            const filename = `run-${runId}-${part.revision.slice(0, 12)}-${part.first}-${part.last}-${suffix}`;
+            const contentType = suffix.endsWith(".csv") ? "text/csv; charset=utf-8"
+              : suffix.endsWith(".json") ? "application/json; charset=utf-8"
+              : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            return res.set({
+              "Content-Type": contentType,
+              "Content-Disposition": `attachment; filename="${filename}"`,
+              "X-Research-Revision": part.revision,
+              "X-Research-Range": `${part.first}-${part.last}`,
+              "X-Research-Sha256": digest ?? "",
+            }).send(partBytes);
+          }
           if (suffix.endsWith(".csv"))
             res
               .set("Content-Type", "text/csv; charset=utf-8")
@@ -278,8 +401,14 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
                 "研究用データを取得できませんでした。時間をおいて再試行してください。",
             });
         } finally {
-          client?.release();
+          await rollbackAndRelease();
         }
-      },
-    );
+    };
+    if (components) {
+      app.post(`${root}/${suffix}`, handler);
+      continue;
+    }
+    app.get(`${root}/${suffix}`, handler);
+    if (!plan && suffix !== "research") app.post(`${root}/${suffix}/part`, handler);
+  }
 }
