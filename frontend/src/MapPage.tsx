@@ -6196,22 +6196,25 @@ export function ConceptCanvas({
       ?.focus({ preventScroll: true });
   }, [editingKitLinkId]);
   const temporaryConnectors = activeReconnectionDraft ? [...creationConnectors, activeReconnectionDraft] : creationConnectors;
-  // Reveal a newly placed link or a link after explicit zoom without moving its stored position.
-  // Only the narrow full-screen board needs this correction. Manual pan and drag remain independent.
+  // Reveal drafts on the narrow full-screen board without moving their map coordinates.
+  // At high browser zoom a new relation can start behind the notices or view controls.
   const revealDraftRef = useRef<{ id: string; zoom: number; width: number; height: number; retry: boolean } | null>(null);
   const latestKitDraftId = kitTemporaryConnectors.at(-1)?.id;
   const latestAnyDraftId = temporaryConnectors.at(-1)?.id;
+  const mapDraftId = mapTemporaryConnector?.id;
   useLayoutEffect(() => {
     const viewport = canvasViewportRef.current;
     const root = viewport?.closest(".learner-board");
     const extreme = !!root && root.clientWidth <= 270;
-    const latestDraftId = extreme ? latestAnyDraftId : latestKitDraftId;
-    const width = extreme ? root.clientWidth : 0;
-    const height = extreme ? root.clientHeight : 0;
+    const revealMapDraft = mapDraftId !== undefined && latestAnyDraftId === mapDraftId;
+    const trackViewport = extreme || revealMapDraft;
+    const latestDraftId = trackViewport ? latestAnyDraftId : latestKitDraftId;
+    const width = trackViewport ? root?.clientWidth ?? 0 : 0;
+    const height = trackViewport ? root?.clientHeight ?? 0 : 0;
     // Do not adjust the view while a pointer gesture is in progress.
-    if (extreme && (draggingConceptId !== null || draggingConnector || connectionPreview)) return;
+    if (trackViewport && (draggingConceptId !== null || draggingConnector || connectionPreview)) return;
     if (!boardCanvas || readOnly || !latestDraftId || !viewport || !root ||
-        root.clientWidth > 720) {
+        root.clientWidth > (revealMapDraft ? 760 : 720)) {
       revealDraftRef.current = null;
       return;
     }
@@ -6226,9 +6229,13 @@ export function ConceptCanvas({
     )];
     if (!controls.length) return;
     const controlBounds = controls.map((control) => control.getBoundingClientRect());
-    // A partially visible target is valid when its centre is reachable. Require
-    // a small central hit area for a newly chosen position, not the outer margins.
-    const bounds = controlBounds.map((rect) => {
+    // Keep the circle and arrow fully visible in the newly covered width range.
+    // Retain the small central hit area used in the tightest layouts.
+    const showEntireEndpoints = revealMapDraft && !extreme;
+    const bounds = controlBounds.map((rect, index) => {
+      if (showEntireEndpoints && controls[index].classList.contains("link-connector-handle")) {
+        return rect;
+      }
       const halfWidth = Math.min(4, rect.width / 4);
       const halfHeight = Math.min(4, rect.height / 4);
       return new DOMRect(rect.x + rect.width / 2 - halfWidth,
@@ -6265,7 +6272,7 @@ export function ConceptCanvas({
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
       return hit !== null && control.contains(hit);
     });
-    if (actuallyReachable) return;
+    if (actuallyReachable && (!showEntireEndpoints || fits(0, 0))) return;
     const minX = -viewport.scrollLeft;
     const maxX = viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft;
     const minY = -viewport.scrollTop;
@@ -6296,7 +6303,7 @@ export function ConceptCanvas({
       revealDraftRef.current.retry = true;
       board.toggle(board.panel);
     }
-  }, [boardCanvas, readOnly, latestKitDraftId, latestAnyDraftId, canvasZoom, materialsOpen, board, canvasViewportSize.width, canvasViewportSize.height, draggingConceptId, draggingConnector, connectionPreview]);
+  }, [boardCanvas, readOnly, latestKitDraftId, latestAnyDraftId, mapDraftId, canvasZoom, materialsOpen, board, canvasViewportSize.width, canvasViewportSize.height, draggingConceptId, draggingConnector, connectionPreview]);
   const automaticLinkCenters = useLinkLabelPlacement({
     mapId, enabled: autoPlaceLinkLabels,
     paused: readOnly || positionSaving || draggingConceptId !== null || draggingConnector ||
