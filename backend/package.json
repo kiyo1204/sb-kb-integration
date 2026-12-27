@@ -105,5 +105,11 @@
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.42.0",
     "yauzl": "^3.4.0"
+  },
+  "overrides": {
+    "minimatch": "11.0.10",
+    "node-pg-migrate": {
+      "glob": "14.0.6"
+    }
   }
 }
