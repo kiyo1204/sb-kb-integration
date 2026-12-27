@@ -214,11 +214,12 @@ export function registerDataManagement(
   pool: Pool,
   exports: EventExportService,
 ) {
-  app.use("/api/research/data-management", (_q, r, n) =>
-    principalOf(r).role === "researcher"
+  app.use("/api/research/data-management", (_q, r, n) => {
+    const actor = principalOf(r);
+    return actor.role === "researcher" && actor.researcherRole === "OWNER"
       ? n()
-      : r.status(403).json({ error: "forbidden" }),
-  );
+      : r.status(403).json({ error: "forbidden" });
+  });
   app.post("/api/research/data-management/preview", async (q, r) => {
     const { sessionId, pseudonym } = q.body ?? {};
     if (

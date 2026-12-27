@@ -1,3 +1,4 @@
+import { containsResearcherCredential } from "./researcher-identity.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestHandler, Response } from "express";
 
@@ -91,7 +92,7 @@ export async function loadResearchTextSafety(
       knownCache.set(text, found);
       return found;
     };
-    if (researcher && text.includes(researcher)) return remember(true);
+    if (containsResearcherCredential(text) || (researcher && text.includes(researcher))) return remember(true);
     if (!hashes.size) return remember(false);
     if (matchesExact(text) || text.split(/\s+/).some(matchesExact)) return remember(true);
     for (const run of text.match(/[A-Za-z0-9_-]{32,}/g) ?? []) {

@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // Synthetic TEST ONLY fixtures. Not course content, defaults or research Sessions.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -504,7 +505,7 @@ try {
     materialVersionId: published.foundationVersionId,
     plannedParticipants: 1,
   };
-  await assert.rejects(createExperimentRun(pool, { role: "researcher" }, standaloneRun));
+  await assert.rejects(createExperimentRun(pool, legacyOwner, standaloneRun));
   const run = (await call("/research/experiment-runs", "POST", {
     catalogVersionId: id,
     name: "TEST ONLY manual-only fixed material",

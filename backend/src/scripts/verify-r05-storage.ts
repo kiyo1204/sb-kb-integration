@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST ONLY: internal R05 storage. Does not prove a complete R05 flow.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import {
 } from "../r05-storage.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
-  actor = { role: "researcher" } as const;
+  actor = legacyOwner;
 const rejected = (code: string) => (e: unknown) =>
   e instanceof R05StorageError && e.code === code;
 try {

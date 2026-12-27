@@ -1,3 +1,4 @@
+import { admitResearcherOutput } from "./researcher-identity.js";
 import { countResearchComponentEvents, parseResearchComponent, readResearchComponentEvents } from "./experiment-research-components.js";
 import { createHash } from "node:crypto";
 import { parseResearchPart, researchPartsRevision, researchRunSessions } from "./experiment-research-parts.js";
@@ -217,6 +218,7 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             await rollbackAndRelease();
             const current = await pool.query("SELECT 1 FROM experiment_runs WHERE id=$1", [runId]);
             if (!current.rowCount) return await missing();
+            if (!(await admitResearcherOutput(pool, res))) return;
             return res.json({ runId, revision, sessionIds: members.map(({ session_id }) => session_id) });
           }
           if ((part && (part.revision !== revision || part.last > members.length)) ||
@@ -244,6 +246,10 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
             }), "utf8");
             await client.query("COMMIT");
             transaction = false;
+            if (!(await admitResearcherOutput(client, res))) {
+              await rollbackAndRelease();
+              return;
+            }
             await writeRunAudit(client, "READ", runId, 200, "ok");
             const held = client;
             let released = false;
@@ -333,12 +339,20 @@ export function registerExperimentResearchRoutes(app: Express, pool: Pool) {
           const digest = partBytes && createHash("sha256").update(partBytes).digest("hex");
           // The export snapshot can predate a committed run purge. Admit delivery
           // and record successful reads together against current committed data.
+          const actor = principalOf(res);
+          const member = actor.role === "researcher" && actor.researcherRole === "RESEARCHER" ? actor : null;
           const admitted = await pool.query(
             `INSERT INTO experiment_run_audit(action,target_id,http_status,outcome,reason,reason_code)
-             SELECT 'READ',id,200,'SUCCESS',NULL,'ok' FROM experiment_runs WHERE id=$1`,
-            [runId],
+             SELECT 'READ',id,200,'SUCCESS',NULL,'ok' FROM experiment_runs WHERE id=$1
+             ${member ? `AND EXISTS (SELECT 1 FROM researcher_access.accounts
+               WHERE id=$2 AND credential_generation=$3 AND status='ACTIVE'
+                 AND role='RESEARCHER' AND credential_hash IS NOT NULL)` : ""}`,
+            member ? [runId, member.researcherId, member.credentialGeneration] : [runId],
           );
-          if (!admitted.rowCount) return await missing();
+          if (!admitted.rowCount) {
+            if (!(await admitResearcherOutput(pool, res))) return;
+            return await missing();
+          }
           if (part && partBytes) {
             const filename = `run-${runId}-${part.revision.slice(0, 12)}-${part.first}-${part.last}-${suffix}`;
             const contentType = suffix.endsWith(".csv") ? "text/csv; charset=utf-8"

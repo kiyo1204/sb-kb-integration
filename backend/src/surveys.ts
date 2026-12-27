@@ -1,3 +1,4 @@
+import { admitResearcherOutput } from "./researcher-identity.js";
 import type { Express, RequestHandler } from "express";
 import type { Pool, PoolClient } from "pg";
 import { principalOf, tokenHash } from "./access-control.js";
@@ -610,6 +611,7 @@ export function registerSurveyRoutes(app: Express, pool: Pool) {
             questionId: question.id,
           }));
         });
+        if (!(await admitResearcherOutput(pool, r))) return;
         return r
           .type("text/csv")
           .attachment("survey-answers.csv")

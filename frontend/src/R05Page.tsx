@@ -1,3 +1,4 @@
+import { useResearcherOwner } from "./researcher-role";
 import { newClientId, SecureRandomUnavailableError } from "./client-identity";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, getAccessToken } from "./auth-client";
@@ -88,7 +89,7 @@ class R05HttpError extends Error {
       r05_duration_required: "R05テスト専用の制限時間を設定してください。",
       r05_duration_disabled: "現在、新しいR05テストの開始を停止しています。",
       execution_not_owned:
-        "この画面ではテストを操作できません。記録の確認と削除ができます。",
+        "この画面ではテストを操作できません。記録は確認できます。削除は主管理者が行います。",
       execution_closed: "このテストの操作は終了しています。",
       revision_conflict:
         "別の要求で状態が更新されました。最新状態を確認してください。",
@@ -101,7 +102,7 @@ class R05HttpError extends Error {
       confirmation_changed:
         "削除対象が更新されています。最新の対象件数を確認してください。",
       test_already_exists_or_completed:
-        "テストデータまたは完了記録があります。未完了の場合は対象データを削除してから新しく開始してください。",
+        "テストデータまたは完了記録があります。未完了の場合は主管理者が対象データを削除してから新しく開始できます。",
       safety_budget_exceeded:
         "安全確認の上限に達しました。入力や表示範囲を小さくしてください。",
       safety_lookup_unavailable:
@@ -145,6 +146,7 @@ const operationNames: Record<string, string> = {
   INTERRUPT: "中断",
 };
 export default function R05Page({ versionId }: { versionId: string }) {
+  const owner = useResearcherOwner();
   const [view, setView] = useState<View | null>(null),
     [active, setActive] = useState(false),
     [busy, setBusy] = useState(false),
@@ -490,7 +492,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
             処理中です。応答を確認しています。
           </p>
         )}
-        {pendingDelete && (
+        {owner && pendingDelete && (
           <button disabled={busy || !online} onClick={() => void remove()}>
             削除結果を再確認
           </button>
@@ -598,7 +600,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
               </div>
               {run && !active && !view.acceptance && (
                 <p className="r05-completion-note">
-                  この画面では中断したテストを再開できません。マップ・履歴の確認と削除ができます。削除完了後に新しいテストを開始できます。
+                  この画面では中断したテストを再開できません。{owner ? "マップ・履歴の確認と削除ができます。" : "マップ・履歴を確認できます。削除は主管理者に依頼してください。"}削除完了後に新しいテストを開始できます。
                 </p>
               )}
               {run && (
@@ -613,12 +615,12 @@ export default function R05Page({ versionId }: { versionId: string }) {
                   >
                     状態を更新
                   </button>
-                  <button
+                  {owner && <button
                     disabled={busy || !!pendingDelete}
                     onClick={() => void remove()}
                   >
                     テストデータを削除
-                  </button>
+                  </button>}
                   {active &&
                     !["COMPLETE", "INTERRUPTED"].includes(run.phase) && (
                       <button

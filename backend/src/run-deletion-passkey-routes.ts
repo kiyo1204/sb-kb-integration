@@ -111,8 +111,10 @@ export async function registerRunDeletionPasskeyRoutes(
   const router = Router();
   router.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
-    if (principalOf(res)?.role !== "researcher")
+    const actor = principalOf(res);
+    if (actor?.role !== "researcher")
       return res.status(404).json({ error: "not_found" });
+    if (actor.researcherRole !== "OWNER") return res.status(403).json({ error: "forbidden" });
     if (
       req.method !== "POST" ||
       req.header("Origin") !== settings.origin ||

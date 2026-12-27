@@ -43,6 +43,8 @@ import { buildSessionRawExport } from "./research-export.js";
 import { registerStage1AnalysisRoutes } from "./stage1-analysis.js";
 import { registerAssessmentRoutes } from "./assessments.js";
 import { eventTargets, insertResearchEventBestEffort, insertResearchEvent, InvalidEventError, registerResearchEventRoutes, type EventActor, type EventType } from "./research-events.js";
+import { registerResearcherEnrollment, registerResearcherManagement } from "./researcher-routes.js";
+import { admitResearcherOutput, containsResearcherCredential } from "./researcher-identity.js";
 import { accessControl, createLearnerToken, principalOf, storeLearnerToken, tokenHash } from "./access-control.js";
 import { registerObservationReceiptLookup } from "./observation-receipt-lookup.js";
 import { validMapLabel } from "./research-event-map-v2.js";
@@ -287,7 +289,19 @@ function ensureLinkLabelEditable(map: LockedMapState) {
   }
 }
 
+class GoalEditConflict extends Error {}
+
+function checkGoalValue(map: LockedMapState, expected: unknown, stored: unknown) {
+  if (map.mapType === "GOAL" && expected !== undefined && !isDeepStrictEqual(expected, stored)) {
+    throw new GoalEditConflict();
+  }
+}
+
 function readOnlyMapResponse(response: Response, error: unknown) {
+  if (error instanceof GoalEditConflict) return response.status(409).json({
+    error: "goal_edit_conflict", operationCommitted: false,
+    message: "別の画面で変更されています。再読み込みして内容を確認してください。",
+  });
   if(error instanceof ParticipantAccessError)return response.status(error.status).json({error:error.code,message:"コードまたは利用画面が更新されています。研究者に確認してください。"});
   if (error instanceof Error && error.message === "experiment_asset_frozen") return response.status(409).json({error:"experiment_asset_frozen",message:"完成教材版の資材は変更できません。新しい教材版と資材を使用してください。"});
   if(error instanceof Error && error.message==="seed_concept_read_only") return response.status(409).json({error:"seed_concept_read_only",message:"初期概念の名前変更・削除・統合はできません。移動とリンク作成はできます。"});
@@ -1489,9 +1503,21 @@ const receiptLookupPool = new Pool({
 receiptLookupPool.on("error", () => console.error("observation_receipt_lookup_pool_error"));
 registerObservationReceiptLookup(app, receiptLookupPool);
 app.use(runDeletionPasskeyPath, parseRunDeletionPasskeyJson);
+app.use("/api/researcher-enrollment", (request, response, next) => {
+  express.json({ limit: "2kb", inflate: false })(request, response, (error?: { status?: number }) => {
+    if (!error) return next();
+    response.status(error.status === 413 ? 413 : 400)
+      .set("Cache-Control", "no-store").json({ error: "invalid_request" });
+  });
+});
 app.use((request, response, next) => {
   const limit = request.path === "/api/research/goal-maps/import" ? MAX_MAP_STATE_BYTES : "100kb";
-  express.json({ limit })(request, response, next);
+  express.json({ limit })(request, response, (error?: { body?: unknown }) => {
+    if (typeof error?.body === "string" && containsResearcherCredential(error.body)) {
+      return response.status(400).set("Cache-Control", "no-store").json({ error: "invalid_request" });
+    }
+    next(error);
+  });
 });
 app.use("/api", (request, response, next) => {
   const path = request.path;
@@ -1621,7 +1647,43 @@ app.post("/api/tutorial/kit-practice/check", (request, response) => {
   return response.status(200).json(result);
 });
 
+registerResearcherEnrollment(app, pool);
+app.use("/api", (request, response, next) => {
+  if (request.body !== undefined && containsResearcherCredential(JSON.stringify(request.body))) {
+    return response.status(400).set("Cache-Control", "no-store").json({ error: "credential_in_payload" });
+  }
+  next();
+});
 app.use("/api", accessControl(pool));
+registerResearcherManagement(app, pool);
+// Team access to results is read-only on participant routes, including
+// historical protocols that predate the experiment storage guard.
+app.use([
+  "/api/research/data-management", "/api/research/run-deletion-auth",
+  "/api/sessions", "/api/session-stages", "/api/kits",
+  "/api/maps/:id", "/api/concepts/:id", "/api/links/:id",
+], async (req, res, next) => {
+  const actor = principalOf(res);
+  if (actor.role !== "researcher" || actor.researcherRole === "OWNER") return next();
+  const [, , kind] = req.baseUrl.toLowerCase().split("/");
+  const deny = () => res.status(403).json({ error: "forbidden" });
+  if (kind === "research") return deny();
+  if (["GET", "HEAD"].includes(req.method)) return next();
+  const id = req.params.id;
+  if (typeof id !== "string" || !uuidPattern.test(id)) return deny();
+  const source = kind === "maps" ? "maps m" :
+    kind === "concepts" ? "maps m JOIN concepts x ON x.map_id=m.id" :
+    kind === "links" ? "maps m JOIN links x ON x.map_id=m.id" : null;
+  if (!source) return deny();
+  const field = kind === "maps" ? "m.id" : "x.id";
+  const goal = await pool.query(
+    `SELECT 1 FROM ${source} WHERE ${field}=$1 AND m.type='GOAL' AND m.session_stage_id IS NULL`, [id],
+  );
+  // The original DELETE may have removed the item before its acknowledgement
+  // was received. operationGate verified the principal, key and request hash.
+  if (!goal.rowCount && req.method === "DELETE" && res.locals.operationKnown) return next();
+  return goal.rowCount ? next() : deny();
+});
 app.use(
   ["/api/research/sessions/:sessionId", "/api/research/stage1/sessions/:sessionId"],
   async (request, response, next) => {
@@ -2324,6 +2386,7 @@ app.get(
       }
 
       await client.query("COMMIT");
+      if (!(await admitResearcherOutput(client, response))) return;
       return response
         .status(200)
         .set("Content-Type", "application/json; charset=utf-8")
@@ -5870,6 +5933,7 @@ app.patch("/api/links/:linkId/label", async (request, response) => {
 
       const current = await getLinkForUpdate(client, linkId, mapId);
       if (!current || current.label === label) return current;
+      checkGoalValue(map, payload.expectedGoalValue, current.label);
 
       const result = await client.query<UpdatedLinkRow>(
         `
@@ -6297,6 +6361,7 @@ app.patch("/api/concepts/:conceptId/position", async (request, response) => {
 
       const current = await getConceptForUpdate(client, conceptId, mapId);
       if (!current) return null;
+      checkGoalValue(map, payload.expectedGoalValue, [current.positionX, current.positionY]);
       ensureConceptActive(current);
 
       if (current.positionX === positionX && current.positionY === positionY) {
@@ -6357,7 +6422,7 @@ app.patch("/api/concepts/:conceptId/position", async (request, response) => {
 app.patch("/api/links/:linkId/position", async (request, response) => {
  const {linkId}=request.params, body=request.body as Record<string,unknown>|undefined;
  if(!uuidPattern.test(linkId))return response.status(404).json({error:"not_found"});
- if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["labelPositionX","labelPositionY","clientTimestamp","mapId"].includes(k))||!validMapCoordinate(body.labelPositionX)||!validMapCoordinate(body.labelPositionY))return response.status(400).json({error:"invalid_link_position",message:"リンクの座標は絶対値10000000以内の数値で指定してください。"});
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["labelPositionX","labelPositionY","clientTimestamp","mapId","expectedGoalValue"].includes(k))||!validMapCoordinate(body.labelPositionX)||!validMapCoordinate(body.labelPositionY))return response.status(400).json({error:"invalid_link_position",message:"リンクの座標は絶対値10000000以内の数値で指定してください。"});
  const requestedMapId = body.mapId;
  if (requestedMapId !== undefined && (typeof requestedMapId !== "string" || !uuidPattern.test(requestedMapId))) {
    return response.status(400).json({ error: "invalid_map_id" });
@@ -6371,11 +6436,12 @@ app.patch("/api/links/:linkId/position", async (request, response) => {
    const isGoalMap = map.mapType === "GOAL";
    if (isGoalMap && (principalOf(response).role !== "researcher" ||
      requestedMapId?.toLowerCase() !== map.mapId)) return null;
-   if (!isGoalMap && requestedMapId !== undefined) return null;
+   if (!isGoalMap && (requestedMapId !== undefined || body.expectedGoalValue !== undefined)) return null;
    ensureMapIsEditable(map);
    if (!isGoalMap && !await isStage1LearnerMap(client, map.mapId)) return null;
    const row=(await client.query("SELECT label_position_x, label_position_y FROM links WHERE id=$1 AND map_id=$2 FOR UPDATE",[linkId,map.mapId])).rows[0];
    if(!row)return null;
+      checkGoalValue(map, body.expectedGoalValue, [row.label_position_x, row.label_position_y]);
    if(row.label_position_x!==labelPositionX||row.label_position_y!==labelPositionY){
     await client.query("UPDATE links SET label_position_x=$2,label_position_y=$3 WHERE id=$1 AND map_id=$4",[linkId,labelPositionX,labelPositionY,map.mapId]);
     if (!isGoalMap) {
@@ -6436,6 +6502,7 @@ app.patch("/api/concepts/:conceptId/label", async (request, response) => {
       ensureConceptActive(current);
 
       if (current.label === label) return current;
+      checkGoalValue(map, payload.expectedGoalValue, current.label);
 
       const result = await client.query<CreatedConceptRow>(
         `

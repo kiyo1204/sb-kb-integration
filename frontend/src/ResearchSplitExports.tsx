@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { ResearcherExportScope } from "./researcher-role";
+import { useContext, useEffect, useRef, useState } from "react";
 import { apiFetch, getAuthenticationRevision } from "./auth-client";
 
 const formats = {
@@ -49,7 +50,12 @@ class SplitResponseError extends Error {
 }
 
 export function ResearchSplitExports({ runId }: { runId: string }) {
-  const key = `research-parts-v2:${runId}`;
+  const scope = useContext(ResearcherExportScope);
+  const key = scope ? `research-parts-v3:${scope}:${runId}` : `research-parts-v2:${runId}`;
+  return <SplitExportPanel key={key} runId={runId} storageKey={key} />;
+}
+
+function SplitExportPanel({ runId, storageKey: key }: { runId: string; storageKey: string }) {
   const [progress, setProgress] = useState(() => restore(key));
   const [format, setFormat] = useState<Format>(progress?.format ?? "research.json");
   const [busy, setBusy] = useState(false);

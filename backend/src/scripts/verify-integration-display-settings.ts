@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST ONLY. Run on a newly created mock-db container with no migrations applied.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -140,7 +141,7 @@ try {
   const oldKey = randomUUID();
   const oldId = await transaction(async (c) => {
     const material = (await c.query("SELECT foundation_version_id FROM material_catalog_versions WHERE id=$1", [published.id])).rows[0];
-    const id = await createExperimentRunInTransaction(c, { role: "researcher" }, {
+    const id = await createExperimentRunInTransaction(c, legacyOwner, {
       requestKey: oldKey, materialVersionId: material.foundation_version_id, plannedParticipants: 2,
     });
     // Old writer shape and hash from before the new columns.
@@ -216,7 +217,7 @@ try {
   for (const values of [["kit_only", null], ["other", "uniform"], ["kit_only", "other"]]) {
     await assert.rejects(transaction(async (c) => {
       const material = (await c.query("SELECT foundation_version_id FROM material_catalog_versions WHERE id=$1", [published.id])).rows[0];
-      const id = await createExperimentRunInTransaction(c, { role: "researcher" }, {
+      const id = await createExperimentRunInTransaction(c, legacyOwner, {
         requestKey: randomUUID(), materialVersionId: material.foundation_version_id, plannedParticipants: 0,
       });
       await c.query(`INSERT INTO experiment_run_catalog

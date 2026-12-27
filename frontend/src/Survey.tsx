@@ -1,6 +1,6 @@
 import { useCommandGuard } from "./learner-commands";
 import { useEffect, useState } from "react";
-import { apiFetch, apiErrorMessage } from "./auth-client";
+import { apiFetch, apiErrorMessage, downloadApiFile } from "./auth-client";
 export type SurveyQuestion = {
   id?: string;
   kind: "TEXT" | "CHOICE" | "RATING";
@@ -454,16 +454,11 @@ function SurveyDownload({ sessionId }: { sessionId: string }) {
         onClick={() =>
           void (async () => {
             try {
-              const r = await apiFetch(
+              await downloadApiFile(
                 `/api/research/stage1/sessions/${sessionId}/survey-answers.csv`,
+                "survey-answers.csv",
+                "アンケートを取得できませんでした。",
               );
-              if (!r.ok) throw new Error(await apiErrorMessage(r, "アンケートを取得できませんでした。"));
-              const url = URL.createObjectURL(await r.blob()),
-                a = document.createElement("a");
-              a.href = url;
-              a.download = "survey-answers.csv";
-              a.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
             } catch (error) {
               setError(error instanceof Error ? error.message : "出力できませんでした。");
             }

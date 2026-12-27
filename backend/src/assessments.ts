@@ -1,3 +1,4 @@
+import { admitResearcherOutput } from "./researcher-identity.js";
 import {redactResearchOutput, respondResearchSafetyError} from "./research-output-safety.js";
 import {csvCell} from "./csv.js";
 import { operationCommitted,reliableOperation } from "./delivery-reliability.js";
@@ -246,6 +247,7 @@ export function registerAssessmentRoutes(app: Express, pool: Pool) {
       });
 
       const csv = [cols.join(","), ...(await redactResearchOutput(output,client)).map(row => cols.map(col => csvCell(row[col])).join(","))].join("\r\n") + "\r\n";
+      if (!(await admitResearcherOutput(client, res))) return;
       return res.set("Content-Type", "text/csv; charset=utf-8").set("Content-Disposition", `attachment; filename="stage1-${req.params.sessionId}-assessment-answers.csv"`).send("\uFEFF" + csv);
     } catch (err) { await client.query("ROLLBACK").catch(() => undefined); if (respondResearchSafetyError(res, err)) return; console.error("assessment_processing_failed", safeServerErrorCode(err)); return error(res, 500, "assessment_csv_failed", "CSVを出力できませんでした。"); }
     finally { client.release(); }

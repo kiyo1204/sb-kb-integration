@@ -1,3 +1,4 @@
+import { containsResearcherCredential } from "./researcher-identity.js";
 import { researchSessionEligible } from "./research-session-scope.js";
 import type { PoolClient } from "pg";
 import { isUuid } from "./delivery-reliability.js";
@@ -285,6 +286,9 @@ export async function normaliseEvent(
             labels.push(String("answer" in state ? state.answer : "value" in state ? state.value : ""));
       }
     }
+  }
+  if (status === "EXPORTED" && containsResearcherCredential(JSON.stringify([before, after, details]))) {
+    status = "REDACTED_OR_UNSUPPORTED";
   }
   if (status === "EXPORTED" && labels.length) {
     const token = process.env.RESEARCHER_API_TOKEN;

@@ -12,6 +12,8 @@ type HealthState = {
 
 type HomePageProps = {
   accessCode: string;
+  researcherRole?: "OWNER" | "RESEARCHER";
+  displayName?: string;
   accessError: string | null;
   accessMode: "signed-out" | "checking" | "researcher" | "learner";
   learnerSessionHref?: string;
@@ -26,6 +28,8 @@ function formatDate(value: string) {
 
 export default function HomePage({
   accessCode,
+  researcherRole,
+  displayName,
   accessError,
   accessMode,
   learnerSessionHref,
@@ -103,8 +107,16 @@ export default function HomePage({
       <main className="home-main">
         {accessMode === "researcher" ? (
           <section className="home-page-heading home-researcher-page-heading">
-            <h1>研究者トップ</h1>
+            <div className="home-team-heading">
+              <h1>研究者トップ</h1>
+              {researcherRole === "OWNER" && (
+                <a className="home-secondary-button" href="/research/researchers">研究者管理</a>
+              )}
+            </div>
             <p>教材と実施セッションを管理します。</p>
+            {researcherRole === "RESEARCHER" && (
+              <p className="home-collaborator"><bdi>{displayName}</bdi>（共同研究者）</p>
+            )}
           </section>
         ) : (
         <div className={`home-top-grid is-single${accessMode === "signed-out" ? " is-entry" : ""}`}>
@@ -296,7 +308,6 @@ export default function HomePage({
                     ゴールマップ・キットを管理
                   </a>
                 </section>
-
               </nav>
             </section>
           </>

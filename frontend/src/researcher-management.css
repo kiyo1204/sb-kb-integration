@@ -1,0 +1,253 @@
+/* Keep the researcher's team list readable at browser zoom above 100%. */
+body:has(.team-page) {
+  min-width: 0;
+}
+#root:has(.team-page) > .auth-toolbar button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.home-collaborator {
+  overflow-wrap: anywhere;
+}
+.home-team-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+.team-page {
+  margin: auto;
+  width: min(1140px, 100%);
+  padding: clamp(10px, 3vw, 32px);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.team-page :is(h1, h2, p, dl, dd) {
+  margin: 0;
+}
+.team-bar,
+.team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.team-bar {
+  justify-content: space-between;
+  margin: 14px 0 24px;
+}
+.team-bar p,
+.team-note,
+.team-person p,
+.team-member p,
+.team-member dt,
+#team-name-help {
+  color: var(--ink-soft);
+}
+.team-page button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 8px 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--accent-hover);
+  cursor: pointer;
+}
+.team-page button:hover:not(:disabled),
+.team-nav button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--surface-accent);
+}
+.team-page button.team-primary {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.team-page button.team-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.team-page button:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+.team-nav {
+  margin-bottom: 12px;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 12px;
+}
+.team-nav button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px var(--accent);
+}
+.team-page > p,
+.team-dialog [role="alert"] {
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  color: var(--success);
+}
+.team-page p[role="alert"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.team-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
+  background: var(--surface);
+}
+.team-list li + li {
+  border-top: 1px solid var(--line);
+}
+.team-member,
+.team-event {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 140px 224px minmax(0, 1.35fr);
+}
+.team-member dl div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+.team-member p,
+.team-member dl,
+.team-event time {
+  font-variant-numeric: tabular-nums;
+}
+.team-member dl {
+  font-size: 15px;
+}
+.team-member .team-actions {
+  justify-content: flex-end;
+}
+.team-event {
+  grid-template-columns: 160px minmax(0, 1fr) repeat(2, minmax(0, 1.25fr));
+}
+.team-state {
+  display: inline-block;
+  padding: 4px 10px;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  background: var(--info-soft);
+  color: var(--info);
+}
+.team-state[data-state="登録済み"] {
+  color: var(--success);
+  background: var(--surface-accent);
+}
+.team-state[data-state="利用停止中"] {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.team-state[data-state="招待中"] {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.team-dialog {
+  padding: clamp(12px, 3vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  width: min(32rem, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--surface);
+}
+.team-dialog::backdrop {
+  background: rgb(14 35 29 / 46%);
+}
+.team-dialog :is(h2, form > p, label, .team-actions, .team-person) {
+  margin-bottom: 16px;
+}
+.team-dialog h2:focus {
+  outline: none;
+}
+.team-dialog > p {
+  margin-bottom: 16px;
+}
+.team-dialog .team-person {
+  background: var(--surface-accent);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+.team-dialog code {
+  display: block;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--surface-muted);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.team-dialog label {
+  display: grid;
+  gap: 6px;
+  font-weight: bold;
+}
+.team-dialog input {
+  padding: 8px;
+  width: 100%;
+}
+#team-name-help {
+  font-size: 14px;
+  font-weight: normal;
+}
+.team-dialog .team-actions {
+  justify-content: flex-end;
+}
+.team-dialog form .team-actions,
+.team-dialog p:empty {
+  margin: 0;
+}
+@media (max-width: 965px) {
+  .team-member,
+  .team-event {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .team-member dl {
+    max-width: 240px;
+  }
+  .team-member .team-actions {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 610px) {
+  .team-member,
+  .team-event {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px;
+  }
+  .team-member .team-actions {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+}
+@media (max-width: 350px) {
+  .team-member dl div {
+    display: block;
+  }
+  .team-page button,
+  .team-actions {
+    width: 100%;
+  }
+  .team-member,
+  .team-event {
+    padding: 10px;
+  }
+}

@@ -1,3 +1,4 @@
+import { admitResearcherOutput } from "./researcher-identity.js";
 import { researchSessionEligible } from "./research-session-scope.js";
 import { experimentStateRows, experimentStatesCsv } from "./experiment-research.js";
 import { loadResearchTextSafety, redactResearchOutput, respondResearchSafetyError } from "./research-output-safety.js";
@@ -83,6 +84,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
       try {
         const result=await loadFiveFlowFeatures(pool,req.params.sessionId);
         if(result.kind!=="features")return res.status(result.kind==="not_found"?404:409).json({error:result.kind});
+        if (!(await admitResearcherOutput(pool, res))) return;
         if(suffix.endsWith(".csv")) {
           res.setHeader("Content-Type","text/csv; charset=utf-8");
           res.setHeader("Content-Disposition",`attachment; filename="stage1-5-${req.params.sessionId}-descriptive-features.csv"`);
@@ -157,7 +159,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
                 link_id AS "linkId", reported_by_code AS "reportedByCode", note_text AS "noteText",
                 created_at AS "createdAt"
          FROM research_reflection_notes WHERE session_id=$1::uuid ORDER BY created_at,id`,[req.params.sessionId]);
-      return res.json({
+      const analysis = {
         session: raw.session, stages: raw.stages,
         ...(raw.outputContract ? {outputContract:raw.outputContract,experiment:raw.experiment,integrationStates:raw.integrationStates,seedConcepts:raw.seedConcepts} : {}),
         features: raw.session.protocolKey === "STAGE1_4" ? deriveStage1Features(raw) : {},
@@ -172,7 +174,9 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
           "Prior/lesson origin reflects observed map stages, not genuine pre-lesson knowledge.",
           "Maps without a supported initial snapshot cannot be replayed; sequence gaps or incomplete events produce partial replay.",
         ],
-      });
+      };
+      if (!(await admitResearcherOutput(pool, res))) return;
+      return res.json(analysis);
     } catch(error) {
       if (respondResearchSafetyError(res, error)) return;
       console.error("Stage1 analysis failed", safeServerErrorCode(error));
@@ -200,6 +204,11 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
       try {
         client = await pool.connect();
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        const sendHistory = async (data: unknown) => {
+          // Discard the repeatable-read snapshot before checking revocation.
+          await client!.query("ROLLBACK");
+          if (await admitResearcherOutput(client!, res)) return res.json(data);
+        };
         const completedSession = await client.query<{ protocolKey: string; status: string }>(
           `SELECT protocol_key AS "protocolKey", status
            FROM sessions WHERE id = $1::uuid`,
@@ -275,7 +284,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
         const operation = sequenceNumber === 0 ? null : operations[sequenceNumber - 1];
         const history = historyResult.rows[0];
         if (!history) {
-          return res.json(await redactResearchOutput({
+          return await sendHistory(await redactResearchOutput({
             status: "UNAVAILABLE",
             reason: "編集開始前の初期スナップショットがありません。過去状態を推測して復元しません。",
             mapId,
@@ -287,7 +296,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
           },client));
         }
         if (history.snapshotVersion !== 1 || history.snapshot.snapshotVersion !== 1) {
-          return res.json(await redactResearchOutput({
+          return await sendHistory(await redactResearchOutput({
             status: "UNAVAILABLE",
             reason: `未対応の初期スナップショット形式です (DB version ${history.snapshotVersion})。`,
             mapId,
@@ -303,9 +312,9 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
             `SELECT legacy_count AS "legacyCount",legacy_last_id AS "legacyLastId",boundary_snapshot AS snapshot
              FROM map_history_boundaries WHERE map_id=$1::uuid`,[mapId]);
           const item=boundary.rows[0];
-          if(!item) return res.json(await redactResearchOutput({status:"PARTIAL",reason:"旧・新履歴の切替境界がありません。",mapId,mapType:map.type,sequenceNumber,operation,beforeState:null,afterState:null},client));
+          if(!item) return await sendHistory(await redactResearchOutput({status:"PARTIAL",reason:"旧・新履歴の切替境界がありません。",mapId,mapType:map.type,sequenceNumber,operation,beforeState:null,afterState:null},client));
           const checked=replayMixedMapHistory(history.snapshot,{legacyCount:Number(item.legacyCount),legacyLastId:item.legacyLastId},operationResult.rows,newResult.rows);
-          if(checked.status!=="REPLAYABLE") return res.json(await redactResearchOutput({status:"PARTIAL",reason:checked.reason,mapId,mapType:map.type,sequenceNumber,operation,beforeState:null,afterState:null},client));
+          if(checked.status!=="REPLAYABLE") return await sendHistory(await redactResearchOutput({status:"PARTIAL",reason:checked.reason,mapId,mapType:map.type,sequenceNumber,operation,beforeState:null,afterState:null},client));
         }
         const before = replayMapAt(
           history.snapshot,
@@ -314,7 +323,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
         );
         const after = replayMapAt(history.snapshot, operations, sequenceNumber);
         if (before.status !== "REPLAYABLE" || after.status !== "REPLAYABLE") {
-          return res.json(await redactResearchOutput({
+          return await sendHistory(await redactResearchOutput({
             status: "PARTIAL",
             reason:
               before.status === "PARTIAL"
@@ -330,7 +339,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
             afterState: null,
           },client));
         }
-        return res.json(await redactResearchOutput({
+        return await sendHistory(await redactResearchOutput({
           status: "REPLAYABLE",
           reason: null,
           mapId,
@@ -356,6 +365,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
       if(result.kind!=="exported") return res.status(result.kind==="not_found"?404:409).json({error:result.kind});
       if(result.value.session.protocolKey!=="SBKB_INTEGRATION_V1") return res.status(409).json({error:"wrong_protocol"});
       const body=experimentStatesCsv(experimentStateRows(result.value));
+      if (!(await admitResearcherOutput(pool, res))) return;
       return res.set("Content-Type","text/csv; charset=utf-8").set("Content-Disposition",`attachment; filename="session-${req.params.sessionId}-map-states.csv"`).send(body);
     } catch(error) { if(respondResearchSafetyError(res,error))return;return res.status(503).json({error:"research_unavailable"}); }
   });
@@ -372,6 +382,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
       const columns=["sessionId","participantCode","mapId","mapType","researchRole","sessionStageId",
         "id","sequenceNumber","operationType","relatedOperationLogId","targetType","targetId","serverTimestamp",
         "clientTimestamp","elapsedMs","before","after","historySource","eventId","schemaVersion","eventType","actorType","outcome","eventSequenceNumber","relatedEventId","relatedLegacyOperationLogId","protocolKey"];
+      if (!(await admitResearcherOutput(pool, res))) return;
       res.setHeader("Content-Type","text/csv; charset=utf-8");
       res.setHeader("Content-Disposition",`attachment; filename="stage1-${req.params.sessionId}-operations.csv"`);
       return res.send("\uFEFF"+csv(operations,columns));
@@ -397,9 +408,11 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
          ORDER BY created_at,id`,[req.params.sessionId]);
       const cols=["id","sessionId","mapId","linkId","operationLogId","snapshotSide",
         "subjectSnapshot","evaluatorCode","category","rationale","createdAt","eventId"];
+      const sanitized = await redactResearchOutput(rows.rows,pool);
+      if (!(await admitResearcherOutput(pool, res))) return;
       res.setHeader("Content-Type","text/csv; charset=utf-8");
       res.setHeader("Content-Disposition",`attachment; filename="stage1-${req.params.sessionId}-evaluations.csv"`);
-      return res.send("\uFEFF"+csv(await redactResearchOutput(rows.rows,pool),cols));
+      return res.send("\uFEFF"+csv(sanitized,cols));
     } catch(error) {
       if (respondResearchSafetyError(res, error)) return;
       console.error("Stage1 evaluation CSV failed", safeServerErrorCode(error));
@@ -421,9 +434,11 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
         [req.params.sessionId]);
       const cols=["id","sessionId","mapId","operationLogId","linkId",
         "reportedByCode","noteText","createdAt","eventId"];
+      const sanitized = await redactResearchOutput(rows.rows,pool);
+      if (!(await admitResearcherOutput(pool, res))) return;
       res.setHeader("Content-Type","text/csv; charset=utf-8");
       res.setHeader("Content-Disposition",`attachment; filename="stage1-${req.params.sessionId}-reflections.csv"`);
-      return res.send("\uFEFF"+csv(await redactResearchOutput(rows.rows,pool),cols));
+      return res.send("\uFEFF"+csv(sanitized,cols));
     } catch(error) {
       if (respondResearchSafetyError(res, error)) return;
       console.error("Stage1 reflection CSV failed", safeServerErrorCode(error));
@@ -440,6 +455,7 @@ export function registerStage1AnalysisRoutes(app: Express, pool: Pool) {
       const features=deriveStage1Features(result.value);
       const row: Record<string,unknown>={sessionId:req.params.sessionId,
         participantCode:result.value.session.participantCode,...features};
+      if (!(await admitResearcherOutput(pool, res))) return;
       res.setHeader("Content-Type","text/csv; charset=utf-8");
       res.setHeader("Content-Disposition",`attachment; filename="stage1-${req.params.sessionId}-features.csv"`);
       return res.send("\uFEFF"+csv([row],Object.keys(row)));

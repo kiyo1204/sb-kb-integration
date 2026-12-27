@@ -147,7 +147,18 @@ assert.equal(run.status, 0, run.stderr);
 assert.ok(run.stdout.includes('"convertedLegacyLogs":false'));
 const empty = JSON.parse(cli(["plan"]).stdout);
 for (const [table, count] of Object.entries(empty.counts))
-  assert.equal(count, table === '"public"."research_studies"' ? 1 : 0, table);
+  assert.equal(count, ['"public"."research_studies"', '"researcher_access"."accounts"'].includes(table) ? 1 : 0, table);
+if ('"researcher_access"."accounts"' in empty.counts) {
+  const check = new Pool({ connectionString: url });
+  try {
+    const { rows } = await check.query(
+      "SELECT role,status,credential_hash FROM researcher_access.accounts",
+    );
+    assert.deepEqual(rows, [{ role: "OWNER", status: "ACTIVE", credential_hash: null }]);
+  } finally {
+    await check.end();
+  }
+}
 console.log(
   "Mock reset protection: production/unknown/URL/confirmation/marker/active client/stale plan refused; dry run preserved data; explicit isolated reset cleared old/new/dependencies without conversion: PASS",
 );

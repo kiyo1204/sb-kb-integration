@@ -401,6 +401,38 @@ jobs:
         if: ${{ always() && steps.item64-integrated-target.outcome == 'success' }}
         run: node scripts/cleanup-run-deletion-mock.mjs
 
+      - name: Researcher management and role-specific screens (28 cases)
+        working-directory: frontend
+        run: node --import tsx scripts/verify-researcher-management.mts
+      - name: Allocate dedicated researcher test (fresh)
+        id: team-fresh
+        run: |
+          name="stage1_mock_run_delete_$(node -p 'require("node:crypto").randomBytes(4).toString("hex")')"
+          printf 'RUN_DELETION_MOCK_NAME=%s\n' "$name" >> "$GITHUB_ENV"
+      - name: Researcher accounts, permissions and exports (fresh)
+        env:
+          RESEARCHER_ACCESS_TEST_MODE: fresh
+        run: |
+          npm run db:mock --prefix backend -- create --name "$RUN_DELETION_MOCK_NAME" --mock-data-only
+          npm run db:mock --prefix backend -- researcher-access --name "$RUN_DELETION_MOCK_NAME"
+      - name: Verify and remove researcher target (fresh)
+        if: ${{ always() && steps.team-fresh.outcome == 'success' }}
+        run: node scripts/cleanup-run-deletion-mock.mjs
+      - name: Allocate dedicated researcher test (upgrade)
+        id: team-upgrade
+        run: |
+          name="stage1_mock_run_delete_$(node -p 'require("node:crypto").randomBytes(4).toString("hex")')"
+          printf 'RUN_DELETION_MOCK_NAME=%s\n' "$name" >> "$GITHUB_ENV"
+      - name: Researcher accounts, permissions and exports (upgrade)
+        env:
+          RESEARCHER_ACCESS_TEST_MODE: upgrade
+        run: |
+          npm run db:mock --prefix backend -- create --name "$RUN_DELETION_MOCK_NAME" --mock-data-only
+          npm run db:mock --prefix backend -- researcher-access --name "$RUN_DELETION_MOCK_NAME"
+      - name: Verify and remove researcher target (upgrade)
+        if: ${{ always() && steps.team-upgrade.outcome == 'success' }}
+        run: node scripts/cleanup-run-deletion-mock.mjs
+
   integration-display-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 15
