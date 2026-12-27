@@ -216,7 +216,6 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 #root .learner-board[data-kind=INTEGRATION] > .map-editor-page { bottom: 90px; }
 #root .learner-board[data-practice=true] > .map-editor-page { bottom: 142px; }
 #root .learner-board[data-practice=true] .tutorial-kit-feedback { bottom: 82px; }
-#root .learner-board:has(.tutorial-kit-feedback) .experiment-state-guidance { position: fixed; left: var(--edge); bottom: var(--edge); max-width: calc(100vw - 368px); }
 #root .learner-board .map-editor-page:has(.tutorial-kit-feedback) .tutorial-practice-description { display: none; }
 #root .learner-board .map-editor-page > .tutorial-practice-description { font-size: 13px; color: var(--muted); }
 #root .learner-board[data-practice=true][data-kind=INTEGRATION] > .map-editor-page { bottom: 153px; }
@@ -257,7 +256,6 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   #root .learner-board .tutorial-kit-feedback, #root .learner-board[data-practice=true] .tutorial-kit-feedback {
     inset: auto 7px 139px auto; max-width: calc(100vw - 82px); max-height: 23dvh; gap: 3px;
   }
-  #root .learner-board:has(.tutorial-kit-feedback) .experiment-state-guidance { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
   #root .learner-board .board-legend, #root .learner-board[data-practice=true] .board-legend {
     flex-direction: column; align-items: start; font-size: 11px; padding: 5px; gap: 4px; bottom: 10px;
   }
@@ -826,7 +824,19 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   pointer-events: none;
 }
 .kb-practice-complete > * { display: block; }
-#root .learner-board .tutorial-kit-feedback.kb-feedback-compact {
+/* The result and notices share the existing overlay column. Scrolling this
+   column leaves the canvas viewport and its coordinate system untouched. */
+#root .learner-board[data-kind=KB] > .map-editor-page:has(.kb-feedback-compact) {
+  max-height: min(42dvh, max(96px, calc(100dvh - var(--top) - var(--foot) - 2 * var(--edge))));
+  justify-content: flex-start;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#root .learner-board[data-kind=KB] .tutorial-kit-feedback.kb-feedback-compact {
+  position: relative;
+  inset: auto;
+  flex: none;
+  max-width: 100%;
   gap: 4px 10px;
   padding: 6px 8px;
   width: max-content;
@@ -865,9 +875,8 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   font-size: 14px;
 }
 @media (max-width: 480px) {
-  #root .learner-board .tutorial-kit-feedback.kb-feedback-compact {
+  #root .learner-board[data-kind=KB] .tutorial-kit-feedback.kb-feedback-compact {
     width: auto;
     max-height: max(72px, 23dvh);
-    max-width: calc(100vw - 82px);
   }
 }
