@@ -186,13 +186,18 @@ async function run(output: string, owned: string, temporary: string) {
   });
   await timed("baseline-dependencies", () =>
     npmRun("baseline-dependencies", baselineBackend, ["ci", "--no-audit", "--no-fund"]));
-  // The historical API reads the same artificial DB as the candidate. Only
-  // its mock schema validator must know the pinned post-migration fingerprint.
-  // Keep the archived API and all export comparisons unchanged.
-  copyFileSync(
-    join(backend, "src/scripts/run-deletion-mock-contract.ts"),
-    join(baselineBackend, "src/scripts/run-deletion-mock-contract.ts"),
-  );
+  // The historical API reads the same artificial DB as the candidate.
+  // Use the current mock guard and its dependencies so both APIs validate
+  // the deletion schemas and researcher_access. Keep the archived application,
+  // migrations and all export assertions unchanged.
+  for (const file of [
+    "run-deletion-mock-contract.ts",
+    "mock-db.ts",
+    "research-suite-mock-target.ts",
+    "research-event-suite-plan.ts",
+  ]) {
+    copyFileSync(join(backend, "src/scripts", file), join(baselineBackend, "src/scripts", file));
+  }
   await timed("baseline-build", () => npmRun("baseline-build", baselineBackend, ["run", "build"]));
 
   await withMock("exports", (testEnv, name) => {
