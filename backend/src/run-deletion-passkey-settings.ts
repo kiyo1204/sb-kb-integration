@@ -1,6 +1,22 @@
 import { isIP } from "node:net";
 import { isUuid } from "./delivery-reliability.js";
 
+export function runDeletionAdministration(env: NodeJS.ProcessEnv) {
+  const issuerId = env.RUN_DELETION_INITIAL_ISSUER_ID?.toLowerCase();
+  const recoveryOfficer = env.RUN_DELETION_RECOVERY_OFFICER_ID?.toLowerCase();
+  if (!isUuid(issuerId) || !isUuid(recoveryOfficer)) return null;
+
+  const administration = env.RUN_DELETION_ADMINISTRATION ?? "separate";
+  if (administration === "separate" && issuerId !== recoveryOfficer) {
+    return { administration, issuerId } as const;
+  }
+  if (administration === "single" && issuerId === recoveryOfficer &&
+      env.RUN_DELETION_SINGLE_RECOVERY === "external-admin") {
+    return { administration, issuerId } as const;
+  }
+  return null;
+}
+
 export function runDeletionPasskeySettings(env: NodeJS.ProcessEnv) {
   if (env.RUN_DELETION_PASSKEYS !== "1") return null;
   const mode = env.RUN_DELETION_PASSKEY_MODE;
@@ -47,8 +63,7 @@ export function runDeletionPasskeySettings(env: NodeJS.ProcessEnv) {
         ordinaryConnection: env.DATABASE_URL,
       } as const;
     }
-    const initialIssuer = env.RUN_DELETION_INITIAL_ISSUER_ID?.toLowerCase();
-    const recoveryOfficer = env.RUN_DELETION_RECOVERY_OFFICER_ID?.toLowerCase();
+    const administration = runDeletionAdministration(env);
     if (
       mode !== "production" ||
       env.NODE_ENV !== "production" ||
@@ -56,9 +71,7 @@ export function runDeletionPasskeySettings(env: NodeJS.ProcessEnv) {
       !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(rpID) ||
       isIP(rpID) ||
       rpID.endsWith(".localhost") ||
-      !isUuid(initialIssuer) ||
-      !isUuid(recoveryOfficer) ||
-      initialIssuer === recoveryOfficer ||
+      !administration ||
       !scoped.username ||
       decodeURIComponent(scoped.username) ===
         decodeURIComponent(regular.username)
@@ -69,7 +82,7 @@ export function runDeletionPasskeySettings(env: NodeJS.ProcessEnv) {
       rpID,
       generation,
       connectionString,
-      initialIssuer,
+      initialIssuer: administration.issuerId,
       mode,
     } as const;
   } catch {

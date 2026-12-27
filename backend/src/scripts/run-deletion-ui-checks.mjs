@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "../../../frontend/node_modules/playwright/index.mjs";
 import { expect } from "../../../frontend/node_modules/playwright/test.mjs";
 import { build, preview } from "../../../frontend/node_modules/vite/dist/node/index.js";
+import { verifyEnrollmentUi } from "./run-deletion-enrollment-ui-checks.mjs";
 import { snapshotRunDeletionData } from "./run-deletion-fixtures.ts";
 import { assertWorkbookApiConsistency, unzip } from "./research-workbook-api-checks.ts";
 
@@ -207,6 +208,16 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
       viewport: { width: 1366, height: 900 },
       args: ["--disable-extensions-except=" + extension, "--load-extension=" + extension],
     });
+    await restart(true);
+    if (globalThis.process.env.RUN_DELETION_ENROLLMENT_EVIDENCE === "1") {
+      await mkdir(join(dir, "enrollment"));
+    }
+    await verifyEnrollmentUi({
+      context, uiOrigin, pool, admin, invite, login, before, report,
+      evidence: globalThis.process.env.RUN_DELETION_ENROLLMENT_EVIDENCE === "1"
+        ? join(dir, "enrollment") : undefined,
+    });
+    await restart(false);
     let page = context.pages()[0] ?? await context.newPage();
     await login(page);
     const availability = page.waitForResponse((response) => response.url().endsWith(authPath + "availability"));
@@ -241,6 +252,8 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
     await expect(deletionEntry(page)).toHaveCount(0);
     await expect(page.getByText("完全削除は現在停止しています。")).toBeVisible();
     await pool.query("UPDATE run_deletion.control SET enabled=true");
+
+
 
     await detail(page, normalRun);
     await expect(deletionEntry(page)).toBeVisible();

@@ -23,6 +23,7 @@ import {
   snapshotRunDeletionData,
 } from "./run-deletion-fixtures.ts";
 import { requireDisposableRunDeletionState } from "./run-deletion-mock-contract.ts";
+import { recoverIssuer } from "./run-deletion-recover-issuer.ts";
 import { runDeletionPasskeySettings } from "../run-deletion-passkey-settings.ts";
 
 const mock = process.env.DATABASE_URL;
@@ -972,6 +973,119 @@ try {
   log(
     "Backup key, revocation, expiration, logout, account stop, recovery generation and audit passed",
   );
+
+  const productionSettings = {
+    NODE_ENV: "production",
+    RUN_DELETION_PASSKEYS: "1",
+    RUN_DELETION_PASSKEY_MODE: "production",
+    RUN_DELETION_PASSKEY_ORIGIN: "https://research.example.test",
+    RUN_DELETION_PASSKEY_RP_ID: "research.example.test",
+    RUN_DELETION_GENERATION: generation,
+    DATABASE_URL: "postgres://app@db.example.test/synthetic",
+    RUN_DELETION_PASSKEY_DATABASE_URL: "postgres://scoped@db.example.test/synthetic",
+    RUN_DELETION_INITIAL_ISSUER_ID: alternate,
+    RUN_DELETION_RECOVERY_OFFICER_ID: randomUUID(),
+  };
+  assert.equal(runDeletionPasskeySettings(productionSettings)?.initialIssuer, alternate);
+  const same = { ...productionSettings, RUN_DELETION_RECOVERY_OFFICER_ID: alternate };
+  assert.equal(runDeletionPasskeySettings(same), null);
+  const solo = { ...same, RUN_DELETION_ADMINISTRATION: "single" };
+  assert.equal(runDeletionPasskeySettings(solo), null);
+  solo.RUN_DELETION_SINGLE_RECOVERY = "external-admin";
+  assert.equal(runDeletionPasskeySettings(solo)?.initialIssuer, alternate);
+  assert.equal(runDeletionPasskeySettings({
+    ...solo, RUN_DELETION_RECOVERY_OFFICER_ID: randomUUID(),
+  }), null);
+
+  const issued = randomUUID();
+  await admin("SELECT run_deletion_auth.provision($1,$2)", [issued, ["HISTORY"]]);
+  const recoveryPrimary = await pageSession();
+  const recoveryBackup = await pageSession();
+  await enrollment(recoveryPrimary, issued, "PRIMARY", secret());
+  await enrollment(recoveryBackup, issued, "BACKUP", secret());
+  const keyRows = await pool.query("SELECT id,slot FROM run_deletion_auth.keys WHERE issuer_id=$1 AND revoked_at IS NULL", [issued]);
+  const lostKey = keyRows.rows.find(({ slot }) => slot === "PRIMARY").id;
+  const keepKey = keyRows.rows.find(({ slot }) => slot === "BACKUP").id;
+  const beforeRecovery = await snapshotRunDeletionData(pool);
+  const replacementCode = secret();
+  const argumentsForReplacement = { issuer: issued, generation, lostKey, permitDigest: hash(replacementCode) };
+
+  const recoveryLogin = "mock_recovery_" + randomBytes(4).toString("hex");
+  const recoveryPassword = secret();
+  const recoveryUrl = new URL(mock);
+  recoveryUrl.username = recoveryLogin;
+  recoveryUrl.password = recoveryPassword;
+  await pool.query(`CREATE ROLE ${recoveryLogin} LOGIN PASSWORD '${recoveryPassword}'`);
+  const operator = new Pool({ connectionString: recoveryUrl.toString() });
+  const apiOnly = new Pool({ connectionString: mock, options: "-c role=sbkb_run_deletion_auth_api" });
+  const recoveredCode = secret();
+  let next;
+  try {
+    await assert.rejects(recoverIssuer(apiOnly, argumentsForReplacement), { code: "42501" });
+    await pool.query(`GRANT sbkb_run_deletion_auth_admin TO ${recoveryLogin};
+      GRANT USAGE ON SCHEMA run_deletion TO ${recoveryLogin};
+      GRANT SELECT(singleton,generation), UPDATE(generation,enabled)
+        ON run_deletion.control TO ${recoveryLogin}`);
+    assert.equal((await recoverIssuer(operator, argumentsForReplacement)).slot, "PRIMARY");
+    await post("history", await grant(recoveryBackup, issued, { scope: "HISTORY" }, secret()));
+    await assert.rejects(recoverIssuer(operator, argumentsForReplacement), /replacement_requires_remaining_key/);
+    await assert.rejects(recoverIssuer(operator, {
+      ...argumentsForReplacement, lostKey: keepKey,
+    }), /replacement_requires_remaining_key/);
+    const enrolledReplacement = await pageSession();
+    const tabProof = secret();
+    const replacementChallenge = await post("challenge", {
+      issuerId: issued, scope: "ENROLL", enrollmentCode: replacementCode, tabProof,
+    });
+    assert.deepEqual(await post("verify", {
+      challengeId: replacementChallenge.challengeId,
+      tabProof,
+      response: await optionsFor(enrolledReplacement, replacementChallenge.options, true),
+    }), { registered: true });
+
+    const args = { issuer: issued, generation, permitDigest: hash(secret()) };
+    // An already-used digest forces a failure after rotation/stop/provision.
+    await assert.rejects(recoverIssuer(operator, { ...args, permitDigest: hash(replacementCode) }), { code: "23505" });
+    assert.equal((await pool.query("SELECT generation FROM run_deletion.control")).rows[0].generation, generation);
+    assert.equal((await pool.query("SELECT stopped_at FROM run_deletion_auth.issuers WHERE id=$1", [issued])).rows[0].stopped_at, null);
+
+    const requests = await Promise.allSettled([
+      recoverIssuer(operator, { ...args, permitDigest: hash(recoveredCode) }),
+      recoverIssuer(operator, { ...args, permitDigest: hash(recoveredCode) }),
+    ]);
+    const successes = requests.filter((r) => r.status === "fulfilled");
+    assert.equal(successes.length, 1);
+    assert.match(requests.find((r) => r.status === "rejected").reason.message, /stale_recovery_request/);
+    next = successes[0].value;
+    assert.equal((await pool.query("SELECT enabled FROM run_deletion.control")).rows[0].enabled, false);
+    await post("challenge", { issuerId: issued, scope: "HISTORY", tabProof: secret() }, 503);
+    const actions = await pool.query(
+      "SELECT action FROM run_deletion_auth.audit WHERE admin_role=$1 ORDER BY timestamp",
+      [recoveryLogin],
+    );
+    assert.deepEqual(actions.rows.map(({ action }) => action), ["REVOKE_KEY", "INVITE", "STOP", "PROVISION", "INVITE"]);
+    assert.deepEqual(await snapshotRunDeletionData(pool), beforeRecovery);
+  } finally {
+    await apiOnly.end();
+    await operator.end();
+    await pool.query(`DROP OWNED BY ${recoveryLogin}; DROP ROLE ${recoveryLogin}`);
+  }
+  generation = next.generation;
+  await stop();
+  await start(true);
+  await post("challenge", { issuerId: issued, scope: "HISTORY", tabProof: secret() }, 403);
+  const newPage = await pageSession();
+  const newTab = secret();
+  const challenge = await post("challenge", {
+    issuerId: next.issuer, scope: "ENROLL", tabProof: newTab, enrollmentCode: recoveredCode,
+  });
+  await post("verify", {
+    challengeId: challenge.challengeId, tabProof: newTab,
+    response: await optionsFor(newPage, challenge.options, true),
+  });
+  await post("challenge", { issuerId: next.issuer, scope: "ENROLL", tabProof: newTab, enrollmentCode: recoveredCode }, 403);
+  await post("history", await grant(newPage, next.issuer, { scope: "HISTORY" }, newTab));
+  log("Solo mode opt-in, external least-privilege recovery, rollback, replay denial and research data preservation passed");
 
   if (process.argv.includes("--ui")) {
     await browser.close();

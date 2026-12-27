@@ -24,6 +24,7 @@ import {
   saveDeletionHold,
   type Receipt,
 } from "./run-deletion-ui-evidence";
+import { runDeletionEnrollmentPath } from "./RunDeletionEnrollmentPage";
 import "./run-deletion.css";
 
 type Run = {
@@ -103,7 +104,10 @@ function useDeletionAvailability(enabled: boolean) {
 export function RunDeletionRecoveryLink({ returnHref }: { returnHref: string }) {
   const availability = useDeletionAvailability(true);
   return availability && (
-    <a className="session-secondary-button" href={recoveryHref(returnHref)}>削除結果・発行履歴の照会</a>
+    <>
+      <a className="session-secondary-button" href={recoveryHref(returnHref)}>削除結果・発行履歴の照会</a>
+      <a className="session-secondary-button" href={runDeletionEnrollmentPath}>管理用パスキー登録</a>
+    </>
   );
 }
 
