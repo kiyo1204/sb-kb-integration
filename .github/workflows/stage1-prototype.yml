@@ -457,6 +457,15 @@ jobs:
         working-directory: frontend
         run: node --import tsx scripts/verify-link-endpoints-browser.ts
 
+      - name: High-zoom endpoints and manual scroll (item 62)
+        working-directory: frontend
+        run: |
+          workspace="$(mktemp -d)"
+          trap 'rm -rf -- "$workspace"' EXIT
+          export ITEM62_OUTPUT="$workspace/results"
+          mkdir -p "$ITEM62_OUTPUT"
+          node --import tsx scripts/verify-item62.mts
+
   practice-skip-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -580,6 +589,14 @@ jobs:
           path: ${{ env.KB_FEEDBACK_OUTPUT }}/metrics.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: KB feedback and notices without overlap (84 cases)
+        working-directory: frontend
+        run: |
+          workspace="$(mktemp -d)"
+          trap 'rm -rf -- "$workspace"' EXIT
+          export KB_FEEDBACK_OUTPUT="$workspace/results"
+          node --import tsx scripts/verify-kb-notice-overlap.mts
 
   full-screen-board-regressions:
     runs-on: ubuntu-latest
