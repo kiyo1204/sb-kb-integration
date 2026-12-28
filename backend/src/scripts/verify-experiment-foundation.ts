@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST-ONLY synthetic content, not experimental materials or defaults.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,7 @@ import {
 import { createLearnerToken, storeLearnerToken } from "../access-control.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const actor = { role: "researcher" as const },
+const actor = legacyOwner,
   checks: string[] = [];
 async function kit() {
   const c = await pool.connect();

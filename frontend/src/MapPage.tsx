@@ -1,3 +1,4 @@
+import { useResearcherOwner } from "./researcher-role";
 import { useBoardBackgroundPan } from "./use-board-background-pan";
 import { conceptDeletion, linkDeletion, useMapDeletion } from "./useMapDeletion";
 import MergeReleaseDialog, { type MergeReleasePreview, type MergeReleaseSelection } from "./MergeReleaseDialog";
@@ -696,6 +697,7 @@ export default function MapPage({
   navigate?: (path:string)=>void;
   instructions?: Record<string,string>;
 }) {
+  const isOwner = useResearcherOwner();
   const [online,setOnline]=useState(navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -1683,6 +1685,30 @@ export default function MapPage({
     return { concept, matches };
   }
 
+  // Compare only the edited field so collaborators can change unrelated data.
+  function goalExpectation(kind: "concept" | "link", id: string, position = false) {
+    if (state.status !== "success" || state.map.type !== "GOAL") return {};
+    const item = kind === "concept" ? state.map.concepts.find(c => c.id === id)
+      : state.map.links.find(l => l.id === id);
+    // The connector saves its first position from the render preceding POST.
+    // A new link starts with NULL coordinates. Still reject a concurrent move.
+    if (!item && kind === "link" && position) return { expectedGoalValue: [null, null] };
+    if (!item) throw new Error("再読み込みして最新のマップを確認してください。");
+    const expectedGoalValue = !position ? item.label : "positionX" in item
+      ? [item.positionX, item.positionY] : [item.labelPositionX, item.labelPositionY];
+    return { expectedGoalValue };
+  }
+
+  const [goalConflicts, setGoalConflicts] = useState<Set<string>>(() => new Set());
+  function markGoalConflict(id: string, conflict: boolean) {
+    setGoalConflicts(previous => {
+      const next = new Set(previous);
+      if (conflict) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   async function saveConceptPosition(
     conceptId: string,
     position: ConceptPosition,
@@ -1702,6 +1728,7 @@ export default function MapPage({
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            ...goalExpectation("concept", conceptId, true),
             ...position,
             clientTimestamp: new Date().toISOString(),
           }),
@@ -1715,6 +1742,9 @@ export default function MapPage({
           const result = await recoverPosition({ conceptId, position }, stillCurrent, rejected);
           return result?.concept ?? originalPosition;
         }
+        const conflict = response.status === 409 &&
+          (await response.json().catch(() => null))?.error === "goal_edit_conflict";
+        if (conflict) markGoalConflict(conceptId, true);
         const message =
           response.status === 404
             ? `概念が見つからないため、位置を保存できませんでした。`
@@ -1846,6 +1876,7 @@ export default function MapPage({
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              ...goalExpectation("link", linkId, true),
               ...(goalMapId ? { mapId: goalMapId } : {}),
               labelPositionX: position.x,
               labelPositionY: position.y,
@@ -1854,6 +1885,8 @@ export default function MapPage({
           },
         );
         if (!r.ok) {
+          if (goalMapId && r.status === 409 && (await r.clone().json().catch(() => null))?.error === "goal_edit_conflict")
+            markGoalConflict(linkId, true);
           rejected = reconnectScope !== null && r.status === 400 &&
             (await r.json().catch(() => null))?.error === "invalid_link_position";
           throw new Error(
@@ -1910,6 +1943,7 @@ export default function MapPage({
   }
 
   function updatePendingGoalEdit(edit: GoalEdit, keep: boolean) {
+    if (!keep) markGoalConflict(edit.id, false);
     setPendingGoalEdits((current) => {
       const next = new Map(current);
       const key = goalEditKey(edit);
@@ -1973,6 +2007,7 @@ export default function MapPage({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...goalExpectation("concept", conceptId),
           label,
           clientTimestamp: new Date().toISOString(),
         }),
@@ -2527,6 +2562,7 @@ export default function MapPage({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...goalExpectation("link", link.id),
           label,
           clientTimestamp: new Date().toISOString(),
         }),
@@ -3398,6 +3434,7 @@ export default function MapPage({
   const isRegisteredGoalMap =
     state.map.type === "GOAL" && state.map.kitDefinitionId !== null;
   const isReadOnlyMap =
+    (!isLearner && !isOwner && state.map.type !== "GOAL") ||
     submissionLocked === true ||
     isReadOnlyPriorMap ||
     isReadOnlyKBMap ||
@@ -3585,6 +3622,9 @@ export default function MapPage({
               return (
                 <section key={goalEditKey(edit)} aria-label={region}>
                   <p role="alert">「{label}」の{connection ? "接続" : "位置"}を保存できませんでした。編集内容を保持しています。</p>
+                  {!connection && goalConflicts.has(edit.id) && (
+                    <p role="alert">別の画面で位置が変更されました。再試行すると、取得した位置を上書きします。相手の位置を残すには移動を取り消してください。</p>
+                  )}
                   <button type="button" disabled={editing} onClick={() => {
                     if (edit.kind === "concept-position" && concept) {
                       void saveGoalConceptPosition(edit.id, edit.position, concept);

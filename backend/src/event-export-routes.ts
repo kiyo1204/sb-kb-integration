@@ -1,3 +1,4 @@
+import { admitResearcherOutput } from "./researcher-identity.js";
 import type { Express } from "express";
 import type { Pool } from "pg";
 import { join } from "node:path";
@@ -44,6 +45,13 @@ export function registerEventExportRoutes(
     }
     try {
       const result = await service.create(filters);
+      let admitted = false;
+      try {
+        admitted = await admitResearcherOutput(pool, res);
+      } finally {
+        if (!admitted) await service.delete(result.exportId).catch(() => undefined);
+      }
+      if (!admitted) return;
       result.auditSaved = await recordAudit(
         pool,
         {
@@ -110,6 +118,7 @@ export function registerEventExportRoutes(
         void service.delete(req.params.exportId).catch(() => undefined);
         return res.status(404).json({ error: "export_expired_or_missing" });
       }
+      if (!(await admitResearcherOutput(pool, res))) return;
     } catch {
       return res.status(503).json({ error: "event_export_unavailable" });
     }

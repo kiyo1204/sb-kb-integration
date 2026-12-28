@@ -5,7 +5,12 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import type { Pool, PoolClient } from "pg";
 
-type Principal = { role: "researcher" } | { role: "learner"; sessionId: string; kitId: string; experiment?:ExperimentProof };
+import {
+  authenticateResearcher, legacyOwner, recordResearcherRequest, researcherCredential,
+  type ResearcherPrincipal,
+} from "./researcher-identity.js";
+
+type Principal = ResearcherPrincipal | { role: "learner"; sessionId: string; kitId: string; experiment?:ExperimentProof };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const configuredResearcherToken = process.env.RESEARCHER_API_TOKEN;
 if (!configuredResearcherToken || configuredResearcherToken.length < 32) {
@@ -115,7 +120,16 @@ export function accessControl(pool: Pool, scopeMode?: "observationReceipts") {
     let principal: Principal = {role:"learner",sessionId:"",kitId:""};
     if (timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(researcherHash, "hex"))) {
       if (receiptLookup) return response.status(404).json({ error: "not_found" });
-      principal = { role: "researcher" };
+      principal = legacyOwner;
+    } else if (researcherCredential.test(match[1])) {
+      if (receiptLookup) return response.status(404).json({ error: "not_found" });
+      try {
+        const researcher = await authenticateResearcher(pool, hash);
+        if (!researcher) return response.status(401).json({ error: "authentication_required" });
+        principal = researcher;
+      } catch {
+        return response.status(503).json({ error: "access_storage_unavailable" });
+      }
     } else {
       try {
         const result = await pool.query<{ id: string; kitId: string }>(
@@ -168,14 +182,24 @@ export function accessControl(pool: Pool, scopeMode?: "observationReceipts") {
       } catch (error) { if (receiptLookup) return response.status(503).json(unavailable); return next(error); }
     }
     response.locals.principal = principal;
-    const scope=principal.role==="learner"?"LEARNER:"+principal.sessionId:"RESEARCHER";
+    const scope=principal.role==="learner"?"LEARNER:"+principal.sessionId:principal.researcherRole === "OWNER" ? "RESEARCHER"
+      : "RESEARCHER:" + principal.researcherId + ":" + principal.credentialGeneration;
     const permit=async(replayAllowed?: (client:PoolClient)=>Promise<boolean>)=>{if(await operationGate(pool,request,response,scope))return;if(response.locals.reliableOperation)response.locals.reliableOperation.replayAllowed=replayAllowed;return experimentRequestContext(request,response,next);};
     const stageMapReplay=(stageId:string)=>async(client:PoolClient)=>{
       if(principal.role!=="learner")return true;
       const map=(await client.query("SELECT id FROM maps WHERE session_stage_id=$1 LIMIT 1",[stageId])).rows[0];
       return !!map&&learnerMayAccessMap(client,"maps",map.id,principal.sessionId,"POST");
     };
-    if (principal.role === "researcher") return permit();
+    if (principal.role === "researcher") {
+      try {
+        if (!(await recordResearcherRequest(pool, request, principal))) {
+          return response.status(401).json({ error: "authentication_required" });
+        }
+      } catch {
+        return response.status(503).json({ error: "access_storage_unavailable" });
+      }
+      return permit();
+    }
 
     const parts = request.path.split("/").filter(Boolean);
     const kind = parts[0];

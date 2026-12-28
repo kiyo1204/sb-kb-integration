@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST ONLY. Dedicated migrated synthetic database, real API and browser.
 import assert from "node:assert/strict";
 import { fork, spawn } from "node:child_process";
@@ -329,7 +330,7 @@ try {
       ).rows[0];
       const id = await createExperimentRunInTransaction(
         client,
-        { role: "researcher" },
+        legacyOwner,
         {
           requestKey: randomUUID(),
           materialVersionId: material.foundation_version_id,

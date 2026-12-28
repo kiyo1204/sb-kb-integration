@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 import { extractionQuery } from "../event-export-query.js";
 import { digest } from "../delivery-reliability.js";
 import { tokenHash } from "../access-control.js";
@@ -190,7 +191,7 @@ async function createTimedRunFixture(catalogVersionId: string, kbFeedbackMode = 
       "SELECT foundation_version_id FROM material_catalog_versions WHERE id=$1",
       [catalogVersionId],
     )).rows[0];
-    const runId = await createExperimentRunInTransaction(client, { role: "researcher" }, {
+    const runId = await createExperimentRunInTransaction(client, legacyOwner, {
       requestKey: randomUUID(), materialVersionId: material.foundation_version_id, plannedParticipants: 0,
     });
     await client.query(

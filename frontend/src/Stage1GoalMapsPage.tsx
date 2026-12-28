@@ -1,5 +1,6 @@
+import { useResearcherOwner } from "./researcher-role";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { apiFetch, uiText } from "./auth-client";
+import { apiFetch, getAuthenticationRevision, uiText } from "./auth-client";
 
 type GoalMap = {
   id: string;
@@ -72,6 +73,7 @@ function DeleteGoalMapDialog({ preview, busy, onCancel, onDelete, onOrganize }: 
 }
 
 export default function Stage1GoalMapsPage() {
+  const owner = useResearcherOwner();
   const [goalMaps, setGoalMaps] = useState<GoalMap[]>([]);
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(true);
@@ -298,12 +300,14 @@ export default function Stage1GoalMapsPage() {
     setTransferBusy(true);
     setError(null);
     try {
+      const revision = getAuthenticationRevision();
       const response = await apiFetch(`/api/research/goal-maps/${encodeURIComponent(mapId)}/export`);
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { message?: string } | null;
         throw new Error(payload?.message ?? "JSONを書き出せませんでした。");
       }
       const blob = await response.blob();
+      if (revision !== getAuthenticationRevision()) return;
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -455,10 +459,10 @@ export default function Stage1GoalMapsPage() {
                 <button type="button" className="home-refresh-button" disabled={transferBusy} onClick={() => void exportGoalMap(map.id)}>
                   JSONを書き出す
                 </button>
-                <button type="button" className="home-refresh-button" disabled={transferBusy}
+                {owner && <button type="button" className="home-refresh-button" disabled={transferBusy}
                   onClick={(event) => void previewDeletion(map.id, event.currentTarget)}>
                   {map.kitDefinitionId ? "削除できるか確認" : "下書きを削除"}
-                </button>
+                </button>}
                 {map.kitDefinitionId && (copySourceId === map.id ? (
                   <form className="goal-map-create-form" onSubmit={(event) => void copyGoalMap(event, map.id)}>
                     <label htmlFor={`copy-title-${map.id}`}>コピーのゴールマップ名</label>

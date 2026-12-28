@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST ONLY. New disposable DB; no learner flow or real participants.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -454,7 +455,7 @@ try {
   );
   const bare = await registerExperimentSession(
     pool,
-    { role: "researcher" },
+    legacyOwner,
     {
       requestKey: randomUUID(),
       runId: run.id,

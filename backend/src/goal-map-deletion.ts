@@ -67,7 +67,7 @@ async function readDeletionState(client: PoolClient, mapId: string, deleting: bo
   );
   const { rows: [references] } = await client.query<{
     kit: boolean; experiment: boolean; research: boolean; blocked: boolean;
-    receipt_keys: string[]; receipt_stamp: string;
+    receipts: { scope: string; key: string }[]; receipt_stamp: string;
   }>(
     BLOCKED_GOAL_MAP_DELETE,
     [mapId, conceptIds, linkIds, [mapId, ...conceptIds, ...linkIds, ...history.target_ids]],
@@ -83,7 +83,7 @@ async function readDeletionState(client: PoolClient, mapId: string, deleting: bo
   const signature = createHash("sha256").update(JSON.stringify([
     "goal-map-delete", map.title, savedGoalMapSignature(mapId, concepts, links), history.stamp, references.receipt_stamp,
   ])).digest("hex");
-  return { kind: "ready", receiptKeys: references.receipt_keys, preview: {
+  return { kind: "ready", receipts: references.receipts, preview: {
     id: mapId,
     title: map.title ?? "ゴールマップ",
     conceptCount: concepts.length,
@@ -98,7 +98,7 @@ async function readDeletionState(client: PoolClient, mapId: string, deleting: bo
 // Other receipts mentioning the draft or its graph continue to block deletion.
 const BLOCKED_GOAL_MAP_DELETE = `
   WITH own_edit_receipts AS (
-    SELECT r.operation_key, r.xmin::text AS version
+    SELECT r.principal_scope, r.operation_key, r.xmin::text AS version
     FROM operation_receipts r
     CROSS JOIN LATERAL (
       SELECT CASE WHEN jsonb_typeof(r.result) = 'object' THEN
@@ -107,7 +107,7 @@ const BLOCKED_GOAL_MAP_DELETE = `
           THEN r.result->'link' ELSE r.result END
         ELSE '{}'::jsonb END AS graph
     ) payload
-    WHERE r.principal_scope = 'RESEARCHER' AND r.request_hash ~ '^[a-f0-9]{64}$'
+    WHERE (r.principal_scope = 'RESEARCHER' OR r.principal_scope ~ '^RESEARCHER:[0-9a-f-]{36}:[0-9]+$') AND r.request_hash ~ '^[a-f0-9]{64}$'
       AND jsonb_typeof(payload.graph) = 'object'
       AND payload.graph->>'id' = ANY($4::text[]) AND payload.graph->>'id' <> $1::text
       AND (
@@ -154,19 +154,24 @@ const BLOCKED_GOAL_MAP_DELETE = `
     OR EXISTS(SELECT 1 FROM link_provenance
       WHERE source_link_id=ANY($3::uuid[]) OR target_link_id=ANY($3::uuid[]))
     OR EXISTS(SELECT 1 FROM operation_receipts r WHERE NOT EXISTS (
-      SELECT 1 FROM own_edit_receipts own WHERE r.principal_scope='RESEARCHER' AND r.operation_key=own.operation_key
+      SELECT 1 FROM own_edit_receipts own WHERE r.principal_scope=own.principal_scope AND r.operation_key=own.operation_key
     ) AND EXISTS(
       SELECT 1 FROM unnest($4::text[]) AS item(id)
       WHERE strpos(lower(r.result::text),item.id)>0 OR strpos(lower(r.principal_scope),item.id)>0
     ))) AS blocked,
-    (SELECT COALESCE(array_agg(operation_key ORDER BY operation_key),'{}') FROM own_edit_receipts) AS receipt_keys,
-    (SELECT COALESCE(string_agg(operation_key::text || ':' || version, ',' ORDER BY operation_key),'') FROM own_edit_receipts) AS receipt_stamp
+    (SELECT COALESCE(jsonb_agg(jsonb_build_object('scope',principal_scope,'key',operation_key)
+      ORDER BY principal_scope,operation_key),'[]'::jsonb) FROM own_edit_receipts) AS receipts,
+    (SELECT COALESCE(string_agg(principal_scope || ':' || operation_key::text || ':' || version, ',' ORDER BY principal_scope,operation_key),'') FROM own_edit_receipts) AS receipt_stamp
 `;
 
 export function registerGoalMapDeletionRoutes(app: Express, pool: Pool) {
   async function handle(request: Request, response: Response) {
     const id = request.params.mapId;
-    if (principalOf(response).role !== "researcher" || !isUuid(id)) {
+    const actor = principalOf(response);
+    if (actor.role === "researcher" && actor.researcherRole !== "OWNER") {
+      return response.status(403).json({ error: "forbidden" });
+    }
+    if (actor.role !== "researcher" || !isUuid(id)) {
       return response.status(404).json({ error: "not_found", message: "ゴールマップが見つかりません。" });
     }
     const deleting = request.method === "DELETE";
@@ -190,8 +195,9 @@ export function registerGoalMapDeletionRoutes(app: Express, pool: Pool) {
       if (state.kind === "ready" && deleting && !stale) {
         // Prevent replay from returning the former graph after its deletion.
         await client.query(
-          "DELETE FROM operation_receipts WHERE principal_scope='RESEARCHER' AND operation_key=ANY($1::uuid[])",
-          [state.receiptKeys],
+          `DELETE FROM operation_receipts r USING jsonb_to_recordset($1::jsonb) AS captured(scope text,key uuid)
+           WHERE r.principal_scope=captured.scope AND r.operation_key=captured.key`,
+          [JSON.stringify(state.receipts)],
         );
         await client.query("DELETE FROM map_operation_logs WHERE map_id=$1", [mapId]);
         await client.query("DELETE FROM maps WHERE id=$1", [mapId]);

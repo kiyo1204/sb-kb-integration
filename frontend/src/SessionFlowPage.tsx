@@ -1,3 +1,4 @@
+import { useResearcherOwner } from "./researcher-role";
 import { CommandContext, useCommandGuard, usePracticeSkipCommand } from "./learner-commands";
 import { capturePracticeSkipScope, isPracticeSkipScopeCurrent, practiceSkipStorageProblem, type PracticeSkipScope } from "./practice-skip";
 import {Survey,ResearchSurvey} from "./Survey";
@@ -138,6 +139,8 @@ function SessionDashboard({
   navigate: (path:string)=>void;
   instructions?: Record<string,string>;
 }) {
+  const owner = useResearcherOwner();
+  const canAdvance = isLearner || owner;
   const [flow, setFlow] = useState<SessionFlow | null>(null);
   const [serverOffset, setServerOffset] = useState(0);
   const [clock, setClock] = useState(() => performance.now());
@@ -726,7 +729,8 @@ function SessionDashboard({
           <p className="session-id">セッション ID: {flow.session.id}</p>
         )}
 
-        {flow.session.status === "NOT_STARTED" && (
+        {!canAdvance && <p>共同研究者は活動状況を確認できます。参加者に代わって活動を進めることはできません。</p>}
+        {canAdvance && flow.session.status === "NOT_STARTED" && (
           <div className="session-current-panel">
             <h2>{flow.session.protocolKey === "SBKB_INTEGRATION_V1" ? "活動の案内" : "セッションを開始してください"}</h2>
             {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && <p>
@@ -775,7 +779,7 @@ function SessionDashboard({
           </div>
         )}
 
-        {flow.session.status === "IN_PROGRESS" && current && (
+        {canAdvance && flow.session.status === "IN_PROGRESS" && current && (
           <div className="session-current-panel">
             <p className="session-current-label">現在の活動</p>
             {!(isLearner && current.stageType === "SURVEY") && <h2>{label(current)}</h2>}
@@ -874,7 +878,7 @@ function SessionDashboard({
             )}
           </div>
         )}
-        {requestedStageBlocked && (
+        {canAdvance && requestedStageBlocked && (
           <div className="session-error" role="alert">
             <strong>この活動にはまだ進めません。</strong>
             <p>{current ? `現在は「${label(current)}」です。先に完了してください。` : "セッションを開始して、順番に進めてください。"}</p>

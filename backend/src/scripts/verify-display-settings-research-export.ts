@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST ONLY: starts two APIs on the same guarded, fresh artificial database.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -211,7 +212,7 @@ try {
   let missing: string;
   try {
     await c.query("BEGIN");
-    missing = await createExperimentRunInTransaction(c, { role: "researcher" }, {
+    missing = await createExperimentRunInTransaction(c, legacyOwner, {
       requestKey: randomUUID(), materialVersionId: foundation, plannedParticipants: 0,
     });
     await c.query("COMMIT");

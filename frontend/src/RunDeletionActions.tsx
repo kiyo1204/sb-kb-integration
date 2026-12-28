@@ -25,6 +25,7 @@ import {
   type Receipt,
 } from "./run-deletion-ui-evidence";
 import { runDeletionEnrollmentPath } from "./RunDeletionEnrollmentPage";
+import { useResearcherOwner } from "./researcher-role";
 import "./run-deletion.css";
 
 type Run = {
@@ -89,16 +90,17 @@ function matchesPreview(proof: PreviewTarget, run: Run, usedRuns: boolean) {
 }
 
 function useDeletionAvailability(enabled: boolean) {
+  const owner = useResearcherOwner();
   const [availability, setAvailability] = useState<{ deletion: boolean; usedRuns?: boolean } | null>(null);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !owner) return;
     const controller = new AbortController();
     void runDeletionAvailability(controller.signal)
       .then((value) => { if (!controller.signal.aborted) setAvailability(value); })
       .catch(() => { /* The server must confirm availability. */ });
     return () => controller.abort();
-  }, [enabled]);
-  return availability;
+  }, [enabled, owner]);
+  return owner ? availability : null;
 }
 
 export function RunDeletionRecoveryLink({ returnHref }: { returnHref: string }) {

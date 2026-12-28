@@ -10,6 +10,7 @@ import {
   getAuthenticationRevision,
   setAccessToken,
 } from "./auth-client";
+import ResearcherManagementPage from "./ResearcherManagementPage";
 import HomePage from "./HomePage";
 import MapPage from "./MapPage";
 import SessionFlowPage from "./SessionFlowPage";
@@ -21,11 +22,27 @@ import ExperimentRunsPage from "./ExperimentRunsPage";
 import ExperimentParticipantsPage from "./ExperimentParticipantsPage";
 import { RunDeletionRecoveryPage } from "./RunDeletionActions";
 import RunDeletionEnrollmentPage, { runDeletionEnrollmentPath } from "./RunDeletionEnrollmentPage";
+import { ResearcherExportScope, ResearcherOwner } from "./researcher-role";
 import ExperimentLearnerGate from "./ExperimentLearnerGate";
-type UIPrincipal = {runState?:string;role?:string;sessionId?:string;protocolKey?:string;flowMode?:string;flowAvailable?:boolean};
+type UIPrincipal = {
+  displayName?: string;
+  researcherId?: string;
+  credentialGeneration?: number;
+  researcherRole?: "OWNER" | "RESEARCHER";
+  runState?: string;
+  role?: string;
+  sessionId?: string;
+  protocolKey?: string;
+  flowMode?: string;
+  flowAvailable?: boolean;
+};
+
+const individualCode = /^r67_[A-Za-z0-9_-]{43}$/;
+const invalidResearcherCode = "このアクセスコードは使えません。主管理者に確認し、新しいアクセスコードでログインしてください。";
 
 export default function App() {
   const [token, updateToken] = useState(getAccessToken);
+  const [accessCheck, retryAccessCheck] = useState(0);
   const pendingSignIn = useRef<AbortController | null>(null);
   const validatedToken = useRef<string | null>(null);
   const [entry, setEntry] = useState("");
@@ -40,6 +57,11 @@ export default function App() {
     let active = true;
     apiFetch("/api/me")
       .then(async (response) => {
+        if (response.status === 401 && individualCode.test(token) && active && getAccessToken() === token) {
+          void clearAccessToken();
+          updateToken(null);
+          setAuthError(invalidResearcherCode);
+        }
         if (!response.ok) throw new Error("Access code is no longer valid");
         return (await response.json()) as UIPrincipal;
       })
@@ -62,7 +84,34 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, accessCheck]);
+
+  // A suspended collaborator must sign in again, including in restored tabs.
+  // Ignore late refusals from an earlier authentication revision.
+  useEffect(() => {
+    if (!token || principal?.researcherRole !== "RESEARCHER") return;
+    const revision = getAuthenticationRevision();
+    function expired() {
+      if (revision !== getAuthenticationRevision()) return;
+      validatedToken.current = null;
+      void clearAccessToken();
+      setPrincipal(null);
+      updateToken(null);
+      setAuthError(invalidResearcherCode);
+    }
+    function recheck() {
+      if (!document.hidden && revision === getAuthenticationRevision())
+        void apiFetch("/api/me").catch(() => undefined);
+    }
+    window.addEventListener("researcher-auth-expired", expired);
+    window.addEventListener("pageshow", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      window.removeEventListener("researcher-auth-expired", expired);
+      window.removeEventListener("pageshow", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+  }, [token, principal?.researcherRole]);
 
   function renderHomePage() {
     const accessMode = !token
@@ -77,6 +126,8 @@ export default function App() {
     return (
       <HomePage
         accessCode={entry}
+        researcherRole={principal?.researcherRole}
+        displayName={principal?.displayName}
         accessError={authError}
         accessMode={accessMode}
         learnerSessionHref={
@@ -162,6 +213,23 @@ export default function App() {
     });
   }
 
+  // A temporary /me failure must not open the shared export panel with
+  // the legacy administrator's receipt key.
+  if (!principal && individualCode.test(token)) {
+    return (
+      <main className="page">
+        <section className="status-card">
+          <h1>研究者の登録状況を確認できません</h1>
+          <p>通信状態を確認して、もう一度お試しください。</p>
+          <button className="home-primary-button" onClick={() => {
+            setPrincipal(undefined);
+            retryAccessCheck(attempt => attempt + 1);
+          }}>再確認</button>
+          <button className="home-secondary-button" onClick={switchAccessCode}>アクセスコードを切り替える</button>
+        </section>
+      </main>
+    );
+  }
   if (principal?.protocolKey === "SBKB_INTEGRATION_V1") {
     return (
       <LearnerCommands key={token} onSwitch={() => {
@@ -177,6 +245,11 @@ export default function App() {
       </LearnerCommands>
     );
   }
+  // Pre-upgrade servers returned only { role: "researcher" } for the sole
+  // administrator. Retain those existing controls but require an explicit
+  // OWNER response to expose researcher management.
+  const owner = principal?.role === "researcher" && (principal.researcherRole === "OWNER" ||
+    (principal.researcherRole === undefined && principal.researcherId === undefined));
   return (
     <>
       <div
@@ -189,11 +262,18 @@ export default function App() {
           アクセスコードを切り替える
         </button>
       </div>
-      <AuthenticatedApp
-        homePage={renderHomePage()}
-        principalRole={principal?.role}
-        learnerSessionId={principal?.role === "learner" ? principal.sessionId : undefined}
-      />
+      <ResearcherOwner.Provider value={owner}>
+        <ResearcherExportScope.Provider value={principal?.researcherRole === "RESEARCHER"
+          ? principal.researcherId + ":" + principal.credentialGeneration : ""}>
+          <AuthenticatedApp
+            homePage={renderHomePage()}
+            principalRole={principal?.role}
+            canManageResearch={owner}
+            canManageResearchers={owner && principal?.researcherRole === "OWNER"}
+            learnerSessionId={principal?.role === "learner" ? principal.sessionId : undefined}
+          />
+        </ResearcherExportScope.Provider>
+      </ResearcherOwner.Provider>
     </>
   );
 }
@@ -201,20 +281,29 @@ export default function App() {
 function AuthenticatedApp({
   homePage,
   principalRole,
+  canManageResearch,
+  canManageResearchers,
   learnerSessionId,
 }: {
   homePage: ReactNode;
   principalRole?: string;
+  canManageResearch: boolean;
+  canManageResearchers: boolean;
   learnerSessionId?: string;
 }) {
+  if (/^\/research\/researchers\/?$/.test(window.location.pathname)) {
+    return canManageResearchers ? <ResearcherManagementPage /> : <OwnerOnlyNotice />;
+  }
   const r05Route=window.location.pathname.match(/^\/research\/materials\/([a-f0-9-]{36})\/test\/?$/i);
   if(r05Route)return <ResearcherOnly><R05Page versionId={r05Route[1]}/></ResearcherOnly>;
   const materialRoute = window.location.pathname.match(/^\/research\/materials(?:\/([a-f0-9-]{36}))?\/?$/i);
   if (materialRoute) return <ResearcherOnly><MaterialsPage versionId={materialRoute[1]} /></ResearcherOnly>;
   const runDetail = window.location.pathname.match(/^\/research\/experiment-runs\/([a-f0-9-]{36})\/?$/i);
   const deletionResults = /^\/research\/experiment-runs\/deletion-results(?:\/([0-9a-f-]+))?\/?$/i.exec(window.location.pathname);
+  if (deletionResults && !canManageResearch) return <OwnerOnlyNotice />;
   if (deletionResults) return <ResearcherOnly><RunDeletionRecoveryPage runId={deletionResults[1]} /></ResearcherOnly>;
   if (window.location.pathname.replace(/\/$/, "") === runDeletionEnrollmentPath) {
+    if (!canManageResearch) return <OwnerOnlyNotice />;
     return <ResearcherOnly><RunDeletionEnrollmentPage /></ResearcherOnly>;
   }
   if (runDetail) return <ResearcherOnly><ExperimentParticipantsPage runId={runDetail[1]}/></ResearcherOnly>;
@@ -284,6 +373,18 @@ function ResearcherOnly({ children }: { children: ReactNode }) {
     );
   if (!authorized) return <RouteNotFound />;
   return <>{children}</>;
+}
+
+function OwnerOnlyNotice() {
+  return (
+    <main className="page">
+      <section className="status-card">
+        <h1>主管理者専用のページです</h1>
+        <p>この操作が必要なときは、主管理者にご相談ください。</p>
+        <a href="/">トップへ戻る</a>
+      </section>
+    </main>
+  );
 }
 
 function RouteNotFound() {

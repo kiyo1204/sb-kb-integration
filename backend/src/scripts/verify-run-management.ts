@@ -1,3 +1,4 @@
+import { legacyOwner } from "../researcher-identity.js";
 // TEST ONLY synthetic fixtures. Internal registration below tests the already
 // existing storage service; no participant-registration API is introduced.
 import assert from "node:assert/strict";
@@ -210,7 +211,7 @@ try {
   await call(root, "POST", { ...input, name: "TEST ONLY changed" }, 409, key);
   await audit("CREATE", null, 409, "run_request_conflict");
   // A historical foundation-only run retains an actual duration and cannot be adopted.
-  const standaloneMaterial = await publishMaterialVersion(pool, { role: "researcher" }, {
+  const standaloneMaterial = await publishMaterialVersion(pool, legacyOwner, {
     requestKey: randomUUID(),
     title: "TEST ONLY standalone version",
     videoRef: body.videoRef,
@@ -222,7 +223,7 @@ try {
     integrationSeconds: 601,
   });
   const standaloneKey = randomUUID();
-  const standalone = await createExperimentRun(pool, { role: "researcher" }, {
+  const standalone = await createExperimentRun(pool, legacyOwner, {
     requestKey: standaloneKey,
     materialVersionId: standaloneMaterial,
     plannedParticipants: 1,
@@ -390,7 +391,7 @@ try {
   for (let n = 0; n < 2; n++)
     await registerExperimentSession(
       pool,
-      { role: "researcher" },
+      legacyOwner,
       {
         requestKey: randomUUID(),
         runId: created.id,

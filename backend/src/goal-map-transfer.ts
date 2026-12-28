@@ -1,3 +1,4 @@
+import { admitResearcherOutput } from "./researcher-identity.js";
 import type { Express, Response } from "express";
 import type { Pool } from "pg";
 import { principalOf } from "./access-control.js";
@@ -194,6 +195,7 @@ export function registerGoalMapTransferRoutes(app: Express, pool: Pool) {
             "goal_map_export_invalid",
             "ゴールマップをJSON形式にできませんでした。",
           );
+        if (!(await admitResearcherOutput(pool, response))) return;
         const filename = `goal-map-${mapId}.json`;
         response.setHeader("Content-Type", "application/json; charset=utf-8");
         response.setHeader(

@@ -70,6 +70,7 @@ export function parse(args: string[]) {
       "run-deletion",
       "run-deletion-passkeys",
       "run-deletion-ui",
+      "researcher-access",
       "practice-skip",
       "board-draft",
       "scale",
@@ -274,16 +275,25 @@ async function guard(c: PoolClient, m: Manifest) {
     )
   ).rows;
   const namespaces = new Set(schemas.map(({ nspname }) => nspname));
-  if (schemas.some(({ nspname }) => nspname !== "run_deletion" && nspname !== "run_deletion_auth") ||
+  if (schemas.some(({ nspname }) => nspname !== "run_deletion" && nspname !== "run_deletion_auth" && nspname !== "researcher_access") ||
       (namespaces.has("run_deletion_auth") && !namespaces.has("run_deletion")))
     throw new Error("unexpected_database_schema");
+  if (namespaces.has("researcher_access")) {
+    const { rows } = await c.query<{ name: string }>(
+      `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname='researcher_access' AND c.relkind NOT IN ('i','S') ORDER BY 1`,
+    );
+    if (rows.map(({ name }) => name).join(",") !== "accounts,audit,invitations") {
+      throw new Error("unexpected_database_schema");
+    }
+  }
   if (namespaces.has("run_deletion")) await verifyRunDeletionMockContract(c);
   if (namespaces.has("run_deletion_auth")) await verifyRunDeletionAuthMockContract(c);
 }
 async function tables(c: PoolClient) {
   const rows = (
     await c.query(
-      "SELECT schemaname,tablename FROM pg_tables WHERE schemaname IN('public','research_identity') AND tablename<>'pgmigrations' ORDER BY schemaname,tablename",
+      "SELECT schemaname,tablename FROM pg_tables WHERE schemaname IN('public','research_identity','researcher_access') AND tablename<>'pgmigrations' ORDER BY schemaname,tablename",
     )
   ).rows;
   return rows.map((x) => quote(x.schemaname) + "." + quote(x.tablename));
@@ -332,6 +342,7 @@ function child(script: string, url: string, password: string) {
     "run-deletion": "test:run-deletion",
     "run-deletion-passkeys": "test:run-deletion-passkeys",
     "run-deletion-ui": "test:run-deletion-ui",
+    "researcher-access": "test:researcher-access",
     "practice-skip": "test:practice-skip",
     "board-draft": "test:board-draft-real",
     scale: "test:event-scale",
@@ -397,7 +408,7 @@ export async function main(args: string[]) {
   let released = false;
   try {
     await guard(c, manifest);
-    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "run-deletion-passkeys", "run-deletion-ui", "practice-skip", "board-draft", "scale", "serve"].includes(action)) {
+    if (["migrate", "seed", "check", "verify-v3-stream", "verify-v3-lease", "verify-receipt-lookup", "safety", "suite", "duration-modes", "run-deletion", "run-deletion-passkeys", "run-deletion-ui", "researcher-access", "practice-skip", "board-draft", "scale", "serve"].includes(action)) {
       c.release();
       released = true;
       await pool.end();
@@ -440,6 +451,10 @@ export async function main(args: string[]) {
         await c.query(
           "INSERT INTO research_studies(id) VALUES('11111111-1111-4111-8111-111111111119')",
         );
+      if (ts.includes('"researcher_access"."accounts"')) {
+        await c.query(`INSERT INTO researcher_access.accounts(id,role,display_name)
+          VALUES ('00000000-0000-4000-8000-000000000001','OWNER','主管理者')`);
+      }
       const cache = join(home, name, "exports");
       const info = await lstat(cache).catch(() => null);
       if (info?.isSymbolicLink()) throw new Error("unsafe_mock_cache");

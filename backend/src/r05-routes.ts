@@ -21,7 +21,9 @@ export function registerR05Routes(app: Express, pool: Pool) {
   const handle =
     (work: (q: Request, r: Response) => Promise<unknown>) =>
     async (q: Request, r: Response) => {
-      if (principalOf(r).role !== "researcher")
+      const actor = principalOf(r);
+      if (actor.role !== "researcher" ||
+          (actor.researcherRole !== "OWNER" && (q.method === "DELETE" || q.path.toLowerCase().replace(/\/$/, "").endsWith("/deletion-preview"))))
         return r.status(403).json({ error: "forbidden" });
       if (!isUuid(q.params.version as string))
         return r.status(404).json({ error: "not_found" });

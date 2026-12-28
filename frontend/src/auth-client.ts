@@ -181,6 +181,9 @@ export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     headers.set("X-Experiment-Generation", String(experimentClient.generation));
   }
   return reliableFetch(input, { ...init, headers }).then(async (response) => {
+    if (response.status === 401 && token?.startsWith("r67_") && current()) {
+      window.dispatchEvent(new Event("researcher-auth-expired"));
+    }
     if (response.status === 409) {
       const code = (await response.clone().json().catch(() => null))?.error;
       if (code === "experiment_client_stale" && experimentClient && current() && !isExperimentClientStale()) {
@@ -214,13 +217,15 @@ export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   });
 }
 
-export async function downloadApiFile(path: string, filename?: string) {
+export async function downloadApiFile(path: string, filename?: string, fallback = "ファイルを取得できませんでした。") {
+  const revision = getAuthenticationRevision();
   const response = await apiFetch(path);
   if (!response.ok)
     throw new Error(
-      await apiErrorMessage(response, "ファイルを取得できませんでした。"),
+      await apiErrorMessage(response, fallback),
     );
   const blob = await response.blob();
+  if (revision !== getAuthenticationRevision()) return;
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
