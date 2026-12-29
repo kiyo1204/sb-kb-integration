@@ -4980,7 +4980,7 @@ function MapEditorShell({
       )}
       {submitFeedback && (!clientStale || submitFeedback.confirmed) && (
         <p
-          className={`map-editor-submit-feedback is-${submitFeedback.type}`}
+          className={`map-editor-submit-feedback is-${submitFeedback.type}${isLearner && submitFeedback.confirmed ? " learner-submission-receipt" : ""}${isLearner && submitFeedback.needsVerification ? " learner-submission-verification" : ""}`}
           role={submitFeedback.type === "error" ? "alert" : "status"}
           aria-live="polite"
         >
@@ -5128,7 +5128,7 @@ function MapEditorShell({
       {reconnectionNotice && <p role="status">{reconnectionNotice}</p>}
       {submissionConfirmed &&
         !(reserveIntegrationDeadlineLayout && map.status === "SUBMITTED") && (
-        <p className="map-editor-read-only" role="status">
+        <p className={`map-editor-read-only${isLearner ? " learner-submission-receipt" : ""}`} role="status">
           提出済みの{submittedMapName}です。内容は読み取り専用です。
         </p>
       )}
@@ -6079,6 +6079,48 @@ export function ConceptCanvas({
   } | null>(null);
   const canvasSectionRef = useRef<HTMLElement>(null);
   const canvasViewportRef = useRef<HTMLDivElement>(null);
+  // The feedback is a separate overlay. Reserve scroll room in the palette
+  // when the actual visible feedback crosses its lower rows.
+  const paletteHasFeedback = Boolean(kitFeedback);
+  useLayoutEffect(() => {
+    if (!boardCanvas || mapType !== "KB" || !learnerPalette || !materialsOpen || !paletteHasFeedback) return;
+    const canvas = canvasSectionRef.current;
+    const palette = paletteRef.current;
+    const groups = palette?.querySelector<HTMLElement>(".kit-palette-groups");
+    const slot = palette?.closest<HTMLElement>(".canvas-palette-slot");
+    const feedback = canvas?.querySelector<HTMLElement>(".kb-feedback-compact");
+    const notices = feedback?.closest<HTMLElement>(".map-editor-page");
+    if (!groups || !slot || !feedback || !notices) return;
+
+    const updateClearance = () => {
+      const list = groups.getBoundingClientRect();
+      const visible = slot.getBoundingClientRect();
+      const result = feedback.getBoundingClientRect();
+      const column = notices.getBoundingClientRect();
+      const top = Math.max(result.top, column.top);
+      const bottom = Math.min(result.bottom, column.bottom);
+      const overlaps = list.right > result.left && list.left < result.right &&
+        Math.min(list.bottom, visible.bottom, bottom) > Math.max(list.top, visible.top, top);
+      if (overlaps && getComputedStyle(groups).overflowY === "auto") {
+        groups.style.setProperty("--kb-palette-clearance", `${Math.ceil(list.bottom - top + 4)}px`);
+      } else {
+        groups.style.removeProperty("--kb-palette-clearance");
+      }
+    };
+    updateClearance();
+    const observer = new ResizeObserver(updateClearance);
+    for (const element of [slot, groups, feedback, notices]) observer.observe(element);
+    window.addEventListener("resize", updateClearance);
+    slot.addEventListener("scroll", updateClearance);
+    notices.addEventListener("scroll", updateClearance);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateClearance);
+      slot.removeEventListener("scroll", updateClearance);
+      notices.removeEventListener("scroll", updateClearance);
+      groups.style.removeProperty("--kb-palette-clearance");
+    };
+  }, [boardCanvas, mapType, learnerPalette, materialsOpen, paletteHasFeedback]);
   const sbDrawerScroll = useRef<{ before: number; revealed: number } | null>(null);
   useLayoutEffect(() => {
     const viewport = canvasViewportRef.current;
@@ -8080,8 +8122,9 @@ export function ConceptCanvas({
       } as React.CSSProperties : undefined}
     >
       <div className={integrationKbReference ? "integration-materials" : "canvas-palette-slot"}
-        role={integrationKbReference ? "region" : undefined}
-        aria-label={integrationKbReference ? "統合に使う資料" : undefined}>
+        role={integrationKbReference || (boardCanvas && mapType === "KB") ? "region" : undefined}
+        aria-label={integrationKbReference ? "統合に使う資料" : boardCanvas && mapType === "KB" ? "キットを表示する領域" : undefined}
+        tabIndex={boardCanvas && mapType === "KB" ? 0 : undefined}>
         {integrationKbReference && !boardCanvas && (
           <div className="integration-materials-heading">
             <button type="button" className="session-secondary-button integration-materials-toggle"

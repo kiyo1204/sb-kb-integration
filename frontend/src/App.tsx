@@ -12,6 +12,7 @@ import {
 } from "./auth-client";
 import ResearcherManagementPage from "./ResearcherManagementPage";
 import HomePage from "./HomePage";
+import { AccessScreen, type AccessIssue } from "./AccessScreen";
 import MapPage from "./MapPage";
 import SessionFlowPage from "./SessionFlowPage";
 import Stage1AnalysisPage from "./Stage1AnalysisPage";
@@ -22,7 +23,7 @@ import ExperimentRunsPage from "./ExperimentRunsPage";
 import ExperimentParticipantsPage from "./ExperimentParticipantsPage";
 import { RunDeletionRecoveryPage } from "./RunDeletionActions";
 import RunDeletionEnrollmentPage, { runDeletionEnrollmentPath } from "./RunDeletionEnrollmentPage";
-import { ResearcherExportScope, ResearcherOwner } from "./researcher-role";
+import { ResearcherExportScope, ResearcherManagementAccess, ResearcherOwner } from "./researcher-role";
 import ExperimentLearnerGate from "./ExperimentLearnerGate";
 type UIPrincipal = {
   displayName?: string;
@@ -46,7 +47,8 @@ export default function App() {
   const pendingSignIn = useRef<AbortController | null>(null);
   const validatedToken = useRef<string | null>(null);
   const [entry, setEntry] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [accessIssue, setAccessIssue] = useState<AccessIssue | null>(null);
+  const [accessCodeSwitched, setAccessCodeSwitched] = useState(false);
   const [deletionRevocationMessage, setDeletionRevocationMessage] = useState("");
   const [principal, setPrincipal] = useState<
     UIPrincipal | null | undefined
@@ -60,7 +62,7 @@ export default function App() {
         if (response.status === 401 && individualCode.test(token) && active && getAccessToken() === token) {
           void clearAccessToken();
           updateToken(null);
-          setAuthError(invalidResearcherCode);
+          setAccessIssue({ kind: "unavailable", message: invalidResearcherCode });
         }
         if (!response.ok) throw new Error("Access code is no longer valid");
         return (await response.json()) as UIPrincipal;
@@ -97,7 +99,7 @@ export default function App() {
       void clearAccessToken();
       setPrincipal(null);
       updateToken(null);
-      setAuthError(invalidResearcherCode);
+      setAccessIssue({ kind: "unavailable", message: invalidResearcherCode });
     }
     function recheck() {
       if (!document.hidden && revision === getAuthenticationRevision())
@@ -128,7 +130,9 @@ export default function App() {
         accessCode={entry}
         researcherRole={principal?.researcherRole}
         displayName={principal?.displayName}
-        accessError={authError}
+        accessIssue={accessIssue}
+        accessCodeSwitched={accessCodeSwitched}
+        revocationMessage={deletionRevocationMessage}
         accessMode={accessMode}
         learnerSessionHref={
           principal?.role === "learner" && principal.sessionId
@@ -138,6 +142,7 @@ export default function App() {
         onAccessCodeChange={(value) => {
           pendingSignIn.current?.abort();
           setEntry(value);
+          setAccessIssue(null);
         }}
         onAccessCodeSubmit={signIn}
       />
@@ -151,17 +156,30 @@ export default function App() {
     pendingSignIn.current?.abort();
     const controller = new AbortController();
     pendingSignIn.current = controller;
+    let connectionFailed = false;
     const nextPrincipal = await fetch("/api/me", {
       headers: { Authorization: `Bearer ${candidate}` },
       signal: controller.signal,
     })
-      .then(async response => response.ok ? (await response.json() as UIPrincipal) : null)
+      .catch(() => {
+        connectionFailed = true;
+        return null;
+      })
+      .then(async (response) => {
+        if (!response?.ok) {
+          connectionFailed ||= response !== null && response.status >= 500;
+          return null;
+        }
+        return (await response.json()) as UIPrincipal;
+      })
       .catch(() => null);
     if (pendingSignIn.current !== controller) return;
     pendingSignIn.current = null;
     if (controller.signal.aborted) return;
     if (nextPrincipal?.role !== "learner" && nextPrincipal?.role !== "researcher") {
-      setAuthError("コードを確認できませんでした。再入力してください。");
+      setAccessIssue(connectionFailed
+        ? { kind: "connection", message: "通信が復旧してから、もう一度お試しください。" }
+        : { kind: "invalid", message: "コードを確認できませんでした。再入力してください。" });
       return;
     }
     // The entered code is already validated. The effect checks only restored codes.
@@ -170,7 +188,8 @@ export default function App() {
     setAccessToken(candidate);
     updateToken(candidate);
     setEntry("");
-    setAuthError(null);
+    setAccessIssue(null);
+    setAccessCodeSwitched(false);
     setDeletionRevocationMessage("");
     if (nextPrincipal.role === "learner" && nextPrincipal.sessionId && nextPrincipal.flowAvailable !== false && nextPrincipal.protocolKey !== "SBKB_INTEGRATION_V1") {
       window.location.assign(`/sessions/${nextPrincipal.sessionId}`);
@@ -184,23 +203,15 @@ export default function App() {
       (!token || (principal && principal.protocolKey !== "SBKB_INTEGRATION_V1"))) {
     return <TutorialPage returnHref={principal?.role === "learner" && principal.sessionId ? `/sessions/${principal.sessionId}` : "/"} />;
   }
-  if (!token) {
-    return <>
-      {renderHomePage()}
-      {deletionRevocationMessage && <p role="status" className="run-deletion-logout-status">{deletionRevocationMessage}</p>}
-    </>;
-  }
-  if (principal === undefined) {
-    return (
-      <main className="page">
-        <p role="status">アクセスを確認しています…</p>
-      </main>
-    );
-  }
+  if (!token) return renderHomePage();
+  if (principal === undefined) return <AccessCheckingScreen />;
+
   function switchAccessCode() {
     pendingSignIn.current?.abort();
     validatedToken.current = null;
-    setAuthError(null);
+    setEntry("");
+    setAccessIssue(null);
+    setAccessCodeSwitched(true);
     setDeletionRevocationMessage("");
     const revocation = clearAccessToken();
     const revision = getAuthenticationRevision();
@@ -217,17 +228,16 @@ export default function App() {
   // the legacy administrator's receipt key.
   if (!principal && individualCode.test(token)) {
     return (
-      <main className="page">
-        <section className="status-card">
-          <h1>研究者の登録状況を確認できません</h1>
-          <p>通信状態を確認して、もう一度お試しください。</p>
-          <button className="home-primary-button" onClick={() => {
+      <AccessScreen title="研究者の登録状況を確認できません">
+        <p className="access-description" role="alert">通信状態を確認して、もう一度お試しください。</p>
+        <div className="access-actions">
+          <button className="home-primary-button" type="button" onClick={() => {
             setPrincipal(undefined);
             retryAccessCheck(attempt => attempt + 1);
           }}>再確認</button>
-          <button className="home-secondary-button" onClick={switchAccessCode}>アクセスコードを切り替える</button>
-        </section>
-      </main>
+          <button className="home-secondary-button" type="button" onClick={switchAccessCode}>アクセスコードを切り替える</button>
+        </div>
+      </AccessScreen>
     );
   }
   if (principal?.protocolKey === "SBKB_INTEGRATION_V1") {
@@ -250,6 +260,7 @@ export default function App() {
   // OWNER response to expose researcher management.
   const owner = principal?.role === "researcher" && (principal.researcherRole === "OWNER" ||
     (principal.researcherRole === undefined && principal.researcherId === undefined));
+  const canManageResearchers = owner && principal?.researcherRole === "OWNER";
   return (
     <>
       <div
@@ -263,16 +274,18 @@ export default function App() {
         </button>
       </div>
       <ResearcherOwner.Provider value={owner}>
-        <ResearcherExportScope.Provider value={principal?.researcherRole === "RESEARCHER"
-          ? principal.researcherId + ":" + principal.credentialGeneration : ""}>
-          <AuthenticatedApp
-            homePage={renderHomePage()}
-            principalRole={principal?.role}
-            canManageResearch={owner}
-            canManageResearchers={owner && principal?.researcherRole === "OWNER"}
-            learnerSessionId={principal?.role === "learner" ? principal.sessionId : undefined}
-          />
-        </ResearcherExportScope.Provider>
+        <ResearcherManagementAccess.Provider value={canManageResearchers}>
+          <ResearcherExportScope.Provider value={principal?.researcherRole === "RESEARCHER"
+            ? principal.researcherId + ":" + principal.credentialGeneration : ""}>
+            <AuthenticatedApp
+              homePage={renderHomePage()}
+              principalRole={principal?.role}
+              canManageResearch={owner}
+              canManageResearchers={canManageResearchers}
+              learnerSessionId={principal?.role === "learner" ? principal.sessionId : undefined}
+            />
+          </ResearcherExportScope.Provider>
+        </ResearcherManagementAccess.Provider>
       </ResearcherOwner.Provider>
     </>
   );
@@ -365,25 +378,27 @@ function ResearcherOnly({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  if (authorized === null)
-    return (
-      <main className="page">
-        <p role="status">アクセスを確認しています…</p>
-      </main>
-    );
+  if (authorized === null) return <AccessCheckingScreen />;
   if (!authorized) return <RouteNotFound />;
   return <>{children}</>;
 }
 
+function AccessCheckingScreen() {
+  return (
+    <AccessScreen title="アクセスコードを確認します">
+      <p className="access-description" role="status">アクセスを確認しています…</p>
+    </AccessScreen>
+  );
+}
+
 function OwnerOnlyNotice() {
   return (
-    <main className="page">
-      <section className="status-card">
-        <h1>主管理者専用のページです</h1>
-        <p>この操作が必要なときは、主管理者にご相談ください。</p>
-        <a href="/">トップへ戻る</a>
-      </section>
-    </main>
+    <AccessScreen title="主管理者専用のページです">
+      <p className="access-description">この操作が必要なときは、主管理者にご相談ください。</p>
+      <div className="access-actions">
+        <a className="home-primary-button" href="/">トップへ戻る</a>
+      </div>
+    </AccessScreen>
   );
 }
 

@@ -6,12 +6,12 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   --foot: 142px;
   --rail: 100px;
   --panel: min(352px, 38vw);
-  --green: #225f4c;
-  --muted: #546863;
-  --line: #d2deda;
-  --shadow: 0 3px 14px #1a333118;
+  --green: var(--map-ui-primary);
+  --muted: var(--map-ui-muted);
+  --line: var(--map-ui-border);
+  --shadow: 0 2px 8px #1a333110;
   position: fixed; inset: 0; height: 100dvh; z-index: 3;
-  background: #f6f8f9; color: #20312e;
+  background: var(--map-ui-canvas); color: var(--map-ui-ink);
   text-align: left;
 }
 #root .learner-board :is(.map-editor-header,.map-editor-workspace:not([hidden]),.map-editor-canvas-column,.concept-canvas-section.has-toolbar-zoom) {
@@ -29,7 +29,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   width: 100%; height: 100dvh; min-height: 0; max-height: none; max-width: none;
   box-sizing: border-box; padding: var(--top) var(--edge) var(--foot) var(--rail);
   margin: 0; border: none; border-radius: 0;
-  background: radial-gradient(#cddbd8 1px,transparent 1.2px) 0 0 / 24px 24px, #f6f8f9;
+  background: radial-gradient(var(--map-ui-grid) 1px,transparent 1.2px) 0 0 / 24px 24px, var(--map-ui-canvas);
   overflow-anchor: none; scroll-padding: var(--top) 20px var(--foot) var(--rail);
 }
 #root .learner-board .has-toolbar-zoom > .concept-canvas-viewport > .concept-canvas {
@@ -54,18 +54,18 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   .tutorial-kit-feedback), #root .board-steps {
   position: fixed; display: flex; align-items: center; flex-wrap: nowrap; gap: 8px;
   box-sizing: border-box; margin: 0; padding: 8px; width: max-content; min-width: 0; max-width: none; height: auto; min-height: 0;
-  z-index: 3; border: 1px solid var(--line); border-radius: 15px; background: #fff;
-  box-shadow: var(--shadow); color: #20312e;
+  z-index: 3; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+  box-shadow: var(--shadow); color: var(--map-ui-ink);
 }
 #root .learner-board :is(.map-editor-title,.tutorial-map-heading) {
   top: var(--edge); left: var(--edge); padding: 9px 14px; min-height: 60px;
 }
 #root .learner-board :is(.map-editor-title,.tutorial-map-heading) h1 {
-  font-size: 19px; line-height: 1.25; color: #20312e; margin: 0; white-space: nowrap;
+  font-size: 19px; font-weight: 700; line-height: 1.25; color: var(--map-ui-ink); margin: 0; white-space: nowrap;
 }
 #root .learner-board .tutorial-map-heading::after {
   content: "練習"; background: #e6f3ec; color: var(--green); font-size: 14px; font-weight: 700;
-  padding: 5px 9px; border-radius: 8px;
+  padding: 5px 9px; border-radius: 6px;
 }
 #root .learner-board .map-editor-header-actions {
   top: var(--edge); right: var(--edge); justify-content: flex-end; flex-direction: row;
@@ -76,7 +76,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 }
 #root .learner-board .map-editor-save-status:not(.is-error) { color: var(--green); }
 #root .learner-board .map-editor-title .map-editor-save-status { border-left: 1px solid var(--line); padding-left: 12px; }
-#root .learner-board .board-home { display: grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 10px; }
+#root .learner-board .board-home { display: grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 6px; }
 #root .learner-board .board-mark { flex: none; }
 #root .learner-board .board-home:hover { outline: 2px solid #86b3a3; }
 #root .learner-board .map-editor-header-actions > .map-editor-back-link { order: -3; font-size: 13px; color: var(--muted); }
@@ -89,18 +89,18 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 #root .learner-board .experiment-task-instructions p {
   position: fixed; inset: var(--top) auto auto 50%; transform: translateX(-50%); z-index: 8;
   max-height: 48dvh; width: min(450px,88vw); background: white; padding: 18px;
-  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); overflow: auto;
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); overflow: auto;
 }
 #root .learner-board :is(.map-editor-header-actions > button,.kit-feedback-actions button,.board-tools button,
   .map-editor-history-actions button,.concept-canvas-view-controls button) {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 44px; min-width: 44px; width: auto; margin: 0; padding: 8px 13px; gap: 4px;
-  font-size: 15px; font-weight: 600; line-height: 1.25; color: #20312e;
-  border: 1px solid var(--line); border-radius: 9px; background: white; cursor: pointer;
+  font-size: 15px; font-weight: 600; line-height: 1.25; color: var(--map-ui-ink);
+  border: 1px solid var(--line); border-radius: 6px; background: white; cursor: pointer;
   white-space: nowrap;
 }
 #root .learner-board button:not(:disabled):hover { box-shadow: inset 0 0 0 2px #69ad93; }
-#root .learner-board :is(button,summary,a):focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+#root .learner-board :is(button,summary,a):focus-visible { outline: 3px solid var(--map-ui-focus); outline-offset: 2px; }
 #root .learner-board :is(.map-editor-header-actions > button[aria-expanded=true],.board-tools button[aria-expanded=true]) {
   background: #e6f3ec; color: var(--green); border-color: #b4cfc4;
 }
@@ -108,7 +108,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   background: var(--green); color: white; border-color: var(--green);
 }
 #root .learner-board :is(.map-editor-header-actions,.board-tools) button:disabled {
-  background: #f1f4f3; color: #66756e; border-color: transparent; opacity: 1; cursor: not-allowed;
+  background: var(--map-ui-disabled-bg); color: var(--map-ui-disabled-ink); border-color: transparent; opacity: 1; cursor: not-allowed;
 }
 #root .learner-board .board-tools {
   top: 50%; left: var(--edge); transform: translateY(-50%); flex-direction: column;
@@ -182,7 +182,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 }
 #root .learner-board .tutorial-task-progress li[aria-current=step] { border-color: #8cbfad; color: var(--green); font-weight: 700; background: #e6f3ec; }
 #root .learner-board .tutorial-task-progress progress { accent-color: var(--green); width: 100%; height: 9px; }
-#root .board-steps { --edge: clamp(7px, 1.1vw, 16px); --line: #d2deda; --shadow: 0 3px 14px #1a333118; inset: auto auto var(--edge) var(--edge); display: block; z-index: 5; max-width: min(390px,90vw); max-height: 68dvh; overflow: auto; }
+#root .board-steps { --edge: clamp(7px, 1.1vw, 16px); --line: var(--map-ui-border); --shadow: 0 2px 8px #1a333110; inset: auto auto var(--edge) var(--edge); display: block; z-index: 5; max-width: min(390px,90vw); max-height: 68dvh; overflow: auto; }
 #root .board-steps summary { padding: 8px; font-weight: bold; cursor: pointer; color: #225f4c; }
 #root .board-steps .tutorial-navigation { position: static; display: block; width: 100%; margin: 0; padding: 12px; }
 #root .board-steps :is(.tutorial-controls,.tutorial-stage-progress) { display: flex; gap: 8px; flex-direction: column; align-items: stretch; }
@@ -191,7 +191,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   .map-editor-link-creation-status,.canvas-connection-area:has(p),.map-editor-deadline-notices,.canvas-feedback,.map-editor-inline-feedback) {
   position: relative; z-index: 1; display: block; margin: 0; padding: 8px 12px; width: fit-content; max-width: 100%;
   min-height: 0; max-height: 16dvh; overflow: auto; font-size: 14px;
-  border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: var(--shadow);
+  border: 1px solid var(--line); border-radius: 6px; background: #fff; box-shadow: var(--shadow);
 }
 #root .learner-board .canvas-connection-area:not(:has(p)),
 #root .learner-board .map-editor-deadline-notices:not(:has([role=alert],[role=status]:not([aria-hidden=true]),button)),
@@ -219,7 +219,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 #root .learner-board .map-editor-page:has(.tutorial-kit-feedback) .tutorial-practice-description { display: none; }
 #root .learner-board .map-editor-page > .tutorial-practice-description { font-size: 13px; color: var(--muted); }
 #root .learner-board[data-practice=true][data-kind=INTEGRATION] > .map-editor-page { bottom: 153px; }
-#root .learner-board .board-submit-confirm { max-width: min(92vw,430px); border-radius: 18px; border: 1px solid var(--line); padding: 26px; }
+#root .learner-board .board-submit-confirm { max-width: min(92vw,430px); border-radius: 10px; border: 1px solid var(--line); padding: 26px; }
 #root .learner-board .board-submit-confirm::backdrop { background: #0c201f52; }
 #root .learner-board .board-submit-confirm form { display: flex; gap: 12px; justify-content: flex-end; }
 @media (max-width: 1150px) {
@@ -296,17 +296,17 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   max-height: calc(100dvh - 16px);
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid #b4c7c0;
-  border-radius: 14px;
+  border: 1px solid var(--map-ui-border);
+  border-radius: 8px;
   background: #fff;
-  box-shadow: 0 6px 24px #1a33312e;
+  box-shadow: 0 4px 16px #1a333124;
   box-sizing: border-box;
 }
 #root:has(.learner-board) .learner-commands form {
   background: #fff;
 }
 #root:has(.learner-board) .learner-commands :focus-visible {
-  outline: 3px solid #2563eb;
+  outline: 3px solid var(--map-ui-focus);
   outline-offset: 2px;
 }
 
@@ -808,21 +808,6 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   overflow: visible;
 }
 
-/* Keep the full-screen canvas geometry when a KB result appears. */
-#root .learner-board[data-practice=true][data-kind=KB] .map-editor-page > .kb-practice-complete {
-  position: fixed;
-  inset: 50% auto auto 50%;
-  translate: -50% -50%;
-  z-index: 6;
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  max-height: 75dvh;
-  box-sizing: border-box;
-  padding: 10px 12px;
-  font-size: 16px;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
 .kb-practice-complete > * { display: block; }
 /* The result and notices share the existing overlay column. Scrolling this
    column leaves the canvas viewport and its coordinate system untouched. */
@@ -854,6 +839,7 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
 #root .learner-board .kb-feedback-compact .kit-feedback-result-heading {
   min-height: 32px;
   padding: 3px 7px;
+  border-radius: 6px;
 }
 #root .learner-board .kb-feedback-compact .kit-feedback-counts {
   background: transparent;
@@ -878,5 +864,312 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
   #root .learner-board[data-kind=KB] .tutorial-kit-feedback.kb-feedback-compact {
     width: auto;
     max-height: max(72px, 23dvh);
+  }
+}
+
+
+/* H presentation tokens for map surfaces only. Geometry and graph-state colors stay in their existing rules. */
+#root :is(.learner-board, .board-steps, .map-editor-page, .map-page, .map-study-preview,
+  .map-deletion-dialog, .merge-release-dialog, .goal-map-page),
+#root:has(.learner-board) .learner-commands {
+  --map-ui-canvas: #f6f8f9;
+  --map-ui-grid: #cddbd8;
+  --map-ui-ink: #20312e;
+  --map-ui-muted: #546863;
+  --map-ui-border: #d2deda;
+  --map-ui-primary: #225f4c;
+  --map-ui-focus: #2563eb;
+  --map-ui-disabled-bg: #f1f4f3;
+  --map-ui-disabled-ink: #66756e;
+}
+
+#root :is(.map-editor-page.is-goal, .goal-map-page) {
+  --map-ui-primary: #41664d;
+  --map-ui-ink: #1e293b;
+  --map-ui-border: #c7d2c9;
+}
+
+#root .goal-map-page {
+  background: #f2f5f1;
+}
+
+#root .map-editor-page:not(.is-goal) .map-editor-canvas-column > .is-map-editor-canvas,
+#root .map-study-preview > .is-map-editor-canvas {
+  --map-canvas-bg: var(--map-ui-canvas);
+  --map-grid: var(--map-ui-grid);
+}
+
+#root :is(.map-editor-page.is-goal, .map-page, .map-study-preview) .concept-canvas-viewport {
+  border-radius: 8px;
+}
+
+#root .map-editor-page.is-goal .map-editor-canvas-column > .is-map-editor-canvas {
+  --map-canvas-bg: #f8fafc;
+  --map-grid: #d5dee8;
+}
+
+#root :is(.learner-board, .map-editor-page, .map-page, .map-study-preview) .concept-canvas .concept-node {
+  border-radius: 6px;
+}
+
+#root :is(.learner-board, .map-editor-page, .map-page, .map-study-preview) .concept-canvas .link-connector {
+  border-radius: 7px;
+}
+
+#root :is(.map-editor-page, .map-page) :is(.map-editor-drawer, .integration-concept-merge, .goal-kit-registration) {
+  border-radius: 8px;
+}
+
+#root .learner-board :is(.map-editor-drawer, .integration-concept-merge, .kit-palette, .integration-materials) :is(h2, h3) {
+  font-weight: 700;
+  color: var(--map-ui-ink);
+}
+
+#root :is(.map-editor-page, .board-steps, .goal-map-page) :is(
+  .map-editor-drawer, .integration-concept-merge, .kit-palette-search, .goal-map-create-control
+) :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  border-radius: 6px;
+}
+
+#root .learner-board .kit-palette.learner-kit-palette .kit-palette-part {
+  border-radius: 5px;
+}
+
+#root .learner-board .kit-palette.learner-kit-palette .kit-palette-part[data-part-state="使用済み"] {
+  background: #edf0ef;
+  border-color: #b9c5bf;
+}
+
+#root .learner-board :is(.map-editor-history-actions, .concept-canvas-view-controls, .map-editor-drawer-actions) button:disabled {
+  background: var(--map-ui-disabled-bg);
+  color: var(--map-ui-disabled-ink);
+}
+
+#root .learner-board :is(.map-editor-drawer-form, .integration-concept-merge) button[type="submit"]:enabled,
+#root .learner-board .board-submit-confirm button.session-primary-button:enabled,
+#root :is(.map-editor-page.is-goal, .goal-map-page) button.home-primary-button:not(.is-danger):enabled {
+  background: var(--map-ui-primary);
+  border-color: var(--map-ui-primary);
+  color: #fff;
+}
+
+#root .goal-map-page :is(.goal-map-create-card, .goal-map-list-section, .goal-map-list-item) {
+  border-radius: 8px;
+  border-color: #dbe2dc;
+  box-shadow: none;
+}
+
+#root .goal-map-page .goal-map-open-link {
+  border-radius: 6px;
+}
+
+#root .goal-map-page .goal-map-list-heading {
+  background: #edf3ee;
+  border-radius: 4px;
+}
+
+#root .goal-map-page :is(.goal-map-list-heading h2, .goal-map-create-card h2, .goal-map-list-item h3),
+#root .map-editor-page.is-goal :is(.map-editor-title h1, .goal-kit-registration h2) {
+  color: var(--map-ui-ink);
+  font-weight: 700;
+}
+
+#root :is(.map-deletion-dialog, .merge-release-dialog, .goal-map-delete-dialog, .board-submit-confirm) {
+  border-radius: 10px;
+  border-color: var(--map-ui-border);
+  color: var(--map-ui-ink);
+}
+
+#root :is(.map-deletion-dialog, .merge-release-dialog, .goal-map-delete-dialog, .board-submit-confirm) :is(button, select, input) {
+  border-radius: 6px;
+}
+
+#root :is(.map-deletion-dialog, .merge-release-dialog, .goal-map-delete-dialog, .board-submit-confirm) :is(button, select, input):focus-visible {
+  outline: 3px solid var(--map-ui-focus);
+  outline-offset: 2px;
+}
+
+#root .merge-release-dialog .map-editor-drawer-actions button:last-child:enabled {
+  background: var(--map-ui-primary);
+  border-color: var(--map-ui-primary);
+  color: #fff;
+}
+
+#root .learner-board[data-kind=KB] .learner-kit-palette .kit-palette-groups {
+  padding-block-end: calc(4px + var(--kb-palette-clearance, 0px));
+  scroll-padding-block-end: calc(4px + var(--kb-palette-clearance, 0px));
+}
+#root .learner-board[data-panel=tasks] .kb-practice-finish {
+  position: fixed;
+  inset: var(--top) var(--edge) auto auto;
+  z-index: 4;
+  width: min(320px, calc(100vw - 2 * var(--edge)));
+  max-height: max(44px, calc(100dvh - var(--top) - 72px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+@media (max-width: 270px) {
+  #root .learner-board[data-panel=tasks] .kb-practice-finish {
+    max-height: max(44px, calc(100dvh - var(--top) - 106px));
+  }
+  #root .learner-practice-steps[data-kb-completed]:not([open]) { max-height: 44px; }
+  #root .learner-practice-steps[data-kb-completed]:not([open]) > summary {
+    line-height: 1.15;
+    padding-block: 3px;
+  }
+}
+#root .learner-board[data-practice=true][data-kind=KB] .kb-practice-finish > .kb-practice-complete {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  z-index: 6;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: 75dvh;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+#root .learner-board[data-panel=tasks][data-kind=KB] .kb-practice-finish > :is(.kb-practice-complete, .tutorial-task-progress) {
+  position: static;
+  translate: none;
+  display: block;
+  margin: 0;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  box-shadow: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+#root .learner-board[data-panel=tasks][data-kind=KB] .kb-practice-finish > .tutorial-task-progress { border: 0; }
+#root .learner-board[data-panel=tasks][data-kind=KB] .kb-practice-finish > .kb-practice-complete {
+  border-bottom: 1px solid var(--line);
+}
+
+#root .map-editor-page.is-goal .map-editor-header { min-height: 44px; gap: 8px; padding-block: 4px; }
+#root .map-editor-page.is-goal .map-editor-title h1 { margin-block: 4px; }
+#root .map-editor-page.is-goal .goal-kit-registration {
+  margin-block: 6px 8px; padding: 8px 12px; column-gap: 14px; row-gap: 6px;
+}
+#root :is(.goal-map-page, .map-editor-page.is-goal) :is(.goal-map-page-heading, .goal-map-create-card, .goal-kit-registration) p:not(.home-card-kicker, .eyebrow) {
+  color: var(--ink-soft);
+}
+@media (max-width: 768px) {
+  body:has(#root :is(.goal-map-page, .map-editor-page.is-goal)) { min-width: 0; }
+  #root :is(.goal-map-page, .map-editor-page.is-goal) {
+    min-width: 0; max-width: 100%; padding-inline: clamp(6px, 3vw, 14px);
+    overflow-wrap: anywhere;
+  }
+  #root :is(.goal-map-page, .map-editor-page.is-goal) :is(
+    .map-editor-title, .map-editor-header, .map-editor-header-actions, .map-editor-tools,
+    .map-editor-workspace, .is-map-editor-canvas, .map-editor-canvas-column, .goal-map-create-card,
+    .goal-map-create-control, .goal-map-create-form, .goal-kit-registration, .goal-kit-registration form,
+    .goal-map-list-item > *, .goal-map-list-heading > *, input, select, button, a
+  ) { min-inline-size: 0; max-inline-size: 100%; white-space: normal; }
+  #root .map-editor-page.is-goal :is(.map-editor-title, .map-editor-header, .map-editor-tools) { flex-wrap: wrap; }
+  #root .map-editor-page.is-goal .map-editor-workspace { grid-template-columns: minmax(0, 1fr); }
+  #root .map-editor-page.is-goal .concept-canvas-viewport { max-inline-size: 100%; }
+  #root .goal-map-page .goal-map-list-heading { flex-wrap: wrap; }
+}
+
+/* At short effective viewport sizes, use two distinct scroll areas. The
+   search and instructions scroll with the parts so they cannot consume
+   the entire list height. Only the overlays participate in this layout. */
+@media (width <= 365px) and (height <= 700px), (width > 365px) and (height <= 480px) {
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    --kb-review-bottom: var(--foot);
+    --kb-review-height: calc(100dvh - var(--top) - var(--kb-review-bottom));
+    --kb-review-palette-height: var(--kb-review-height);
+    --kb-review-palette-width: min(352px, 44vw);
+    --kb-review-notice-top: var(--top);
+    --kb-review-notice-height: var(--kb-review-height);
+    --kb-review-notice-left: var(--rail);
+    --kb-review-notice-width: calc(100% - var(--rail) - var(--kb-review-palette-width) - 2 * var(--edge));
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .has-toolbar-zoom > .canvas-palette-slot {
+    inset: var(--top) var(--edge) auto auto;
+    width: var(--kb-review-palette-width);
+    max-height: max(44px, var(--kb-review-palette-height));
+    padding: 4px;
+    overflow: auto;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .canvas-palette-slot:focus-visible {
+    outline: 3px solid var(--map-ui-focus);
+    outline-offset: -3px;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .kit-palette.learner-kit-palette {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .kit-palette-groups {
+    overflow: visible;
+    padding: 4px 8px;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials]:not(:has(.kb-feedback-compact)) {
+    --kb-review-palette-height: var(--kb-review-height);
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] > .map-editor-page:has(.kb-feedback-compact) {
+    inset: var(--kb-review-notice-top) auto auto var(--kb-review-notice-left);
+    width: var(--kb-review-notice-width);
+    max-height: max(44px, var(--kb-review-notice-height));
+    align-items: stretch;
+    scroll-padding: 4px;
+    scrollbar-width: thin;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .tutorial-kit-feedback.kb-feedback-compact {
+    width: auto;
+    min-width: 0;
+    max-height: none;
+    flex-wrap: wrap;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (width > 365px) and (height <= 480px) {
+  #root .learner-board[data-kind=KB][data-panel=materials]:not(:has(.kb-feedback-compact)) {
+    --kb-review-palette-width: var(--panel);
+  }
+}
+
+@media (width <= 365px) and (height <= 700px) {
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    --kb-review-palette-width: calc(100vw - 2 * var(--edge));
+    --kb-review-notice-left: var(--edge);
+    --kb-review-notice-width: var(--kb-review-palette-width);
+    --kb-review-notice-height: clamp(58px, calc(var(--kb-review-height) * .34), 128px);
+    /* Leave reachable canvas between the two overlays for a part drag. */
+    --kb-review-canvas-gap: clamp(24px, calc(var(--kb-review-height) * .11), 80px);
+    --kb-review-palette-height: min(225px, calc(var(--kb-review-height) - var(--kb-review-notice-height) - var(--kb-review-canvas-gap)));
+    --kb-review-notice-top: calc(100dvh - var(--kb-review-bottom) - var(--kb-review-notice-height));
+  }
+}
+
+@media (width <= 270px) {
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    /* The extreme-width board has one 50px row of view controls at the foot. */
+    --kb-review-bottom: 58px;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .has-toolbar-zoom .kit-palette-groups {
+    padding-inline: 4px;
+  }
+
+  #root .learner-board[data-kind=KB][data-panel=materials] .has-toolbar-zoom .learner-kit-palette .kit-palette-part {
+    padding-inline: 7px;
   }
 }

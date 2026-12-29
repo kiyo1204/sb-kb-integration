@@ -1,6 +1,7 @@
 /* Non-map pages share the map screens' type scale. */
 .home-page.is-signed-out,
 .session-page.is-learner.learner-non-map,
+.learner-status-screen,
 .researcher-non-map {
   font-family: var(--font-japanese);
   font-size: 16px;
@@ -59,9 +60,9 @@
 .session-page.is-learner.learner-non-map > .session-card {
   display: grid;
   gap: 16px;
-  width: min(976px, calc(100% - 48px));
+  width: min(520px, calc(100% - 48px));
   max-width: none;
-  margin: 24px auto 0;
+  margin: clamp(28px, 8vh, 78px) auto 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -75,10 +76,9 @@
 .learner-non-map .session-card > :is(.session-current-panel, .session-stage-list, section[aria-label="P08 完了・待機"]) {
   min-width: 0;
   margin: 0;
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .learner-non-map .session-card :is(h2, h3) { font-size: 17px; line-height: 1.5; }
@@ -137,7 +137,7 @@
   .home-page.is-signed-out .home-header-inner,
   .learner-screen-header { padding-inline: 16px; }
   .home-page.is-signed-out .home-entry-card,
-  .learner-non-map .session-card > :is(.session-current-panel, .session-stage-list, section[aria-label="P08 完了・待機"]) { padding: 16px; }
+  .learner-non-map .session-practice-card { padding: 12px; }
   .session-page.is-learner.learner-non-map > .session-card,
   .session-page.is-learner.learner-non-map.is-study-comparison > .session-card { width: calc(100% - 32px); }
   .learner-survey-actions { display: grid; justify-items: start; }
@@ -160,4 +160,166 @@
 }
 .learner-survey .learner-survey-actions .session-secondary-button:hover:not(:disabled) {
   background: var(--accent-soft);
+}
+
+/* The learner's next step stays in one column. Only video and map
+   comparisons need a wider content area. */
+.session-page.is-learner.learner-non-map.is-learner-lesson > .session-card {
+  width: min(820px, calc(100% - 32px));
+  margin-top: clamp(20px, 4vh, 48px);
+}
+
+.learner-non-map .session-current-panel > :is(h2, h3),
+.learner-completion > h2 {
+  margin: 0 0 8px;
+}
+
+.learner-non-map .session-current-panel > section[aria-label="P04 課題説明"] {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.learner-non-map .session-current-panel > section[aria-label="P04 課題説明"] > h3 {
+  margin: 0 0 6px;
+}
+
+.learner-non-map .session-current-panel > section[aria-label="P04 課題説明"] > p,
+.learner-non-map .session-practice-card p {
+  margin-bottom: 0;
+}
+
+.learner-non-map .session-practice-card {
+  align-items: start;
+  margin: 14px 0;
+}
+
+.session-page.is-learner.learner-non-map :is(.session-primary-button, .session-secondary-button),
+.learner-status-screen .session-primary-button {
+  min-height: 44px;
+  min-width: min(144px, 100%);
+  max-width: 100%;
+  white-space: normal;
+}
+
+.learner-non-map .stage1-video-player {
+  display: block;
+  width: 100%;
+  max-height: min(54svh, 462px);
+  margin-bottom: 12px;
+  border-color: var(--line);
+  background: var(--surface-accent);
+}
+
+.learner-non-map .stage1-confirm-video {
+  min-height: 44px;
+  align-items: center;
+}
+
+.learner-status-screen {
+  display: block;
+  width: 100%;
+  min-height: 100svh;
+  margin: 0;
+  padding: 0 0 24px;
+  color: var(--ink);
+  background: var(--page-bg);
+}
+
+.learner-status-screen > .learner-status-content,
+.learner-non-map > .learner-flow-loading {
+  box-sizing: border-box;
+  width: min(520px, calc(100% - 32px));
+  margin: clamp(28px, 8vh, 78px) auto 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.learner-status-screen .learner-status-content > h1 {
+  margin: 0 0 12px;
+  font-size: 24px;
+  line-height: 1.5;
+}
+
+.learner-status-content > p {
+  margin: 0 0 12px;
+  color: var(--ink-soft);
+}
+
+.learner-status-content > p[role="alert"] {
+  color: var(--danger);
+}
+
+.learner-status-content[data-tone="warning"] > h1 {
+  color: var(--danger);
+}
+
+.learner-status-identifier,
+.learner-status-details {
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.learner-status-details {
+  margin-top: 14px;
+}
+
+.learner-status-details > summary {
+  display: list-item;
+  width: fit-content;
+  min-height: 36px;
+  color: var(--accent-hover);
+  cursor: pointer;
+}
+
+.learner-status-details > p {
+  margin: 4px 0 0;
+}
+
+.learner-status-screen :is(a, button, summary):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Color treatment only. Canvas, notification columns, and thresholds remain
+   controlled by MapBoard and map-board.css. */
+#root .learner-board .map-editor-page > .learner-submission-receipt {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: var(--line);
+}
+
+#root .learner-board .map-editor-page > .learner-submission-verification {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--line);
+}
+
+#root .learner-board[data-practice=true][data-kind=KB] .map-editor-page > .learner-practice-wait {
+  color: var(--ink);
+  background: var(--success-soft);
+  border-color: var(--line);
+}
+
+.learner-practice-steps .tutorial-navigation :is(h2, p) {
+  margin-block: 0 8px;
+}
+
+/* Browser zoom can bring the learner viewport below the legacy page minimum. */
+body:has(.learner-non-map, .learner-status-screen,
+  .learner-submission-receipt, .learner-submission-verification) {
+  min-width: 0;
+}
+
+@media (max-width: 360px) {
+  .map-editor-page.is-learner:has(.learner-submission-receipt) .map-editor-back-link {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

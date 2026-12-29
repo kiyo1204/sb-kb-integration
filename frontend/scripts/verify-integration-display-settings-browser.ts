@@ -80,7 +80,12 @@ try {
     const { runs } = await response.json();
     const created = runs.filter((run: { name: string }) => run.name === name);
     assert.equal(created.length, 1);
-    await page.goto(origin + path + "/" + created[0].id);
+    const createdId = created[0].id;
+    await page.waitForURL((url) => url.pathname === "/" + path &&
+      url.searchParams.get("kind") === "rehearsal" &&
+      url.searchParams.get("created") === createdId);
+    await expect(page.locator('[data-run-id="' + createdId + '"]')).toBeVisible();
+    await page.goto(origin + path + "/" + createdId);
     const section = page.getByRole("region", { name: "統合マップの設定" });
     await expect(section.getByText("キットのみ", { exact: true })).toBeVisible();
     await expect(section.getByText("KB由来のノードを色分けする", { exact: true })).toBeVisible();

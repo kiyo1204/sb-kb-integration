@@ -519,14 +519,19 @@ try {
   await expect(
     other.getByRole("heading", { name: "研究者の登録状況を確認できません" }),
   ).toBeVisible();
-  await expect(
-    other.getByRole("heading", { name: "実施一覧", exact: true }),
-  ).toHaveCount(0);
+  const runsHeading = other.getByRole("heading", {
+    name: "実施管理 / 実施一覧",
+    exact: true,
+    level: 1,
+  });
+  await expect(runsHeading).toHaveCount(0);
   unavailable = false;
   await button(other, "再確認").click();
+  await expect(runsHeading).toBeVisible();
   await expect(
-    other.getByRole("heading", { name: "実施一覧", exact: true }),
-  ).toBeVisible();
+    other.getByRole("navigation", { name: "研究者メニュー", exact: true })
+      .getByRole("link", { name: "実施一覧", exact: true }),
+  ).toHaveAttribute("aria-current", "location");
   await expect(
     other.getByRole("link", { name: /削除結果|パスキー/ }),
   ).toHaveCount(0);

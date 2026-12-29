@@ -3,6 +3,7 @@ import { CommandContext, useCommandGuard, usePracticeSkipCommand } from "./learn
 import { capturePracticeSkipScope, isPracticeSkipScopeCurrent, practiceSkipStorageProblem, type PracticeSkipScope } from "./practice-skip";
 import {Survey,ResearchSurvey} from "./Survey";
 import TutorialPage from "./TutorialPage";
+import { LearnerScreenHeader, LearnerStatusScreen } from "./LearnerScreen";
 import CompletedSessionMaps from "./CompletedSessionMaps";
 import { integrationDisplayInvalidMessage, readIntegrationDisplaySettings, type IntegrationDisplaySettingsFields } from "./integration-display-settings";
 import { hasCompletedPracticeProgress } from "./practice-completion";
@@ -610,7 +611,11 @@ function SessionDashboard({
   });
 
   if (practiceBlocked) {
-    return <main className="page session-page"><section className="session-card" role="alert"><h1>利用状態を確認できません</h1><p>練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p></section></main>;
+    return (
+      <LearnerStatusScreen title="利用状態を確認できません" tone="warning">
+        <p role="alert">練習を中断しました。認証・実施状態・利用画面を研究者に確認してください。</p>
+      </LearnerStatusScreen>
+    );
   }
   if (practicing) {
     let integrationDisplaySettings;
@@ -660,14 +665,16 @@ function SessionDashboard({
   }
   if (loading) {
     return (
-      <main className={`page session-page${isLearner ? " is-learner" : ""}`}>
-        <p role="status">セッションを読み込んでいます…</p>
+      <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}`}>
+        {isLearner && <LearnerScreenHeader />}
+        <p className={isLearner ? "learner-flow-loading" : undefined} role="status">セッションを読み込んでいます…</p>
       </main>
     );
   }
   if (!flow) {
     return (
-      <main className={`page session-page${isLearner ? " is-learner" : ""}`}>
+      <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}`}>
+        {isLearner && <LearnerScreenHeader />}
         <section className="session-card" role="alert">
           <h1>セッションを開けません</h1>
           <p>{error ?? "セッションが見つかりません。"}</p>
@@ -708,8 +715,13 @@ function SessionDashboard({
   const integrationCompletionLabel = flow.nextStage
     ? `${label(flow.nextStage)}に進む`
     : "活動を終了する";
-  const learnerTitle = flow.session.status === "COMPLETED" ? "セッション完了"
-    : current?.stageType === "SURVEY" ? "アンケート" : "学習活動";
+  const learnerTitle = conciseLearnerFlow && flow.session.status === "COMPLETED" ? "セッション完了"
+    : current?.stageType === "SURVEY" ? "アンケート"
+    : current?.stageType === "PRE_ASSESSMENT" ? "事前評価"
+    : current?.stageType === "POST_ASSESSMENT" ? "事後評価"
+    : "学習の進行";
+  const isLessonScreen = isLearner && current?.stageType === "LESSON";
+  const isPracticeIntro = conciseLearnerFlow && flow.session.status === "NOT_STARTED";
   const hasActivityControls = ["STAGE1_6","STAGE1_5","SBKB_INTEGRATION_V1"].includes(flow.session.protocolKey) && (current?.stageType === "SELF_STUDY" || current?.stageType === "INTEGRATION_MAP");
   const timed = hasActivityControls && !(current?.stageType === "INTEGRATION_MAP" && manualIntegration);
   const remaining = timed && current?.startedAt && flow.session.groupActivitySeconds !== null
@@ -717,14 +729,14 @@ function SessionDashboard({
   const waitingForActivityDeadline = flow.session.protocolKey !== "SBKB_INTEGRATION_V1" && remaining !== 0;
 
   return (
-    <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
-      {isLearner && <header className="learner-screen-header"><strong>SB・KB統合システム</strong><span>学習者</span></header>}
+    <main className={`page session-page${isLearner ? " is-learner learner-non-map" : ""}${isLessonScreen ? " is-learner-lesson" : ""}${isLearner && timed && current?.stageType === "SELF_STUDY" && current.status === "IN_PROGRESS" && flow.session.studyGroup === "CONTROL" ? " is-study-comparison" : ""}`}>
+      {isLearner && <LearnerScreenHeader />}
       <section
         className="session-card"
         aria-labelledby={conciseLearnerFlow ? undefined : "session-title"}
         aria-label={conciseLearnerFlow ? "学習活動" : undefined}
       >
-        <h1 id="session-title">{isLearner && (conciseLearnerFlow || current?.stageType === "SURVEY") ? learnerTitle : "学習・再構成フロー"}</h1>
+        <h1 id="session-title">{isLearner ? learnerTitle : "学習・再構成フロー"}</h1>
         {!isLearner && (
           <p className="session-id">セッション ID: {flow.session.id}</p>
         )}
@@ -750,7 +762,7 @@ function SessionDashboard({
                     {practiceSkipped ? "練習を開くと省略を取り消し、保存済みの練習を再開できます。" : "Scratch-Build、Kit-Build、統合マップの練習をすべて完了するとセッションを開始できます。"}
                   </p>
                 </div>
-                <button type="button" className="session-secondary-button" onClick={() => {
+                <button type="button" className={isPracticeIntro && !practiceSkipped && !practiceCompleted ? "session-primary-button" : "session-secondary-button"} onClick={() => {
                   setPracticeWaiver(null);
                   setPracticeConnectionUncertain(true);
                   setPracticing(true);
@@ -857,7 +869,7 @@ function SessionDashboard({
           </div>
         )}
 
-        {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.status === "COMPLETED" && <section aria-label="P08 完了・待機"><h2>活動が完了しました</h2><p>研究者の指示をお待ちください。</p>{isLearner && <CompletedSessionMaps sessionId={sessionId} integrationNodeColorMode={flow.session.integrationNodeColorMode} />}</section>}
+        {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.status === "COMPLETED" && <section className={isLearner ? "learner-completion" : undefined} aria-label="P08 完了・待機"><h2>活動が完了しました</h2><p>研究者の指示をお待ちください。</p>{isLearner && <CompletedSessionMaps sessionId={sessionId} integrationNodeColorMode={flow.session.integrationNodeColorMode} />}</section>}
         {flow.session.status === "IN_PROGRESS" && !current && (
           <div className="session-current-panel"><h2>全活動が完了しています</h2></div>
         )}

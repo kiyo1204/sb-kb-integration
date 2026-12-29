@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { newClientId } from "./client-identity";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, uiText } from "./auth-client";
@@ -143,7 +144,7 @@ function useWrite() {
 function Header({ editing = false }: { editing?: boolean }) {
   return (
     <header className="materials-header">
-      <h1>教材管理{editing ? " / 教材を編集" : " / 教材一覧"}</h1>
+      <h1>{editing ? "教材管理 / 教材を編集" : "教材一覧"}</h1>
     </header>
   );
 }
@@ -212,11 +213,11 @@ function MaterialList() {
   const series = [...new Set(versions?.map((v) => v.seriesId))];
   return (
     <main className="materials-page researcher-non-map material-catalog-page">
+      <ResearchNavigation current="教材管理" />
       <Header />
       <div className="materials-content">
         <div className="material-summary">
           <div>
-            <h2>教材一覧</h2>
             <p>教材系列ごとに、下書きと完成済み版を確認できます。</p>
           </div>
           <button
@@ -453,6 +454,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
   if (!version)
     return (
       <main className="materials-page material-catalog-page">
+      <ResearchNavigation current="教材管理" />
         <Header editing />
         <div className="materials-content">
           {error ? (
@@ -498,6 +500,7 @@ function MaterialEditor({ versionId }: { versionId: string }) {
   }
   return (
     <main className="materials-page material-catalog-page">
+      <ResearchNavigation current="教材管理" />
       <Header editing />
       <div className="materials-content">
         <section className="material-summary">

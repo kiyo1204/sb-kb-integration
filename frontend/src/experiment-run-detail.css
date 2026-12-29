@@ -39,7 +39,7 @@ body:has(#root > .experiment-run-detail, #root > .run-deletion-recovery) {
 }
 .experiment-run-detail .run-detail-id { overflow-wrap: anywhere; }
 .experiment-run-detail .material-table-scroll:focus-visible { outline-offset: -3px; }
-.experiment-run-detail :is(.material-panel > h2, .participant-stat span) { overflow-wrap: anywhere; }
+.experiment-run-detail :is(.material-panel > h2, .participant-stat dt) { overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   #root:has(> .experiment-run-detail, > .run-deletion-recovery)

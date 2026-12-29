@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { integrationDeadlineLabel } from "./integration-deadline-label";
 import { researchCodeLabel, researchCodeLabels, researchDateTime } from "./research-display-labels";
 import "./experiment-research.css";
@@ -271,6 +272,7 @@ export default function Stage1AnalysisPage({sessionId}:{sessionId:string}) {
   return (
     <main className={`page stage1-analysis-page${data?.session.protocolKey==="SBKB_INTEGRATION_V1"?" experiment-analysis":""}`}>
       <section className="session-card stage1-analysis-header">
+        {data?.session.protocolKey === "SBKB_INTEGRATION_V1" && <ResearchNavigation current="実施一覧" />}
         <div className="stage1-analysis-heading">
           <p className="eyebrow">研究者用 / 参加者別記録</p>
           <h1>{data?.experiment ? "参加者別の保存マップ・履歴" : "再構成行動の分析"}</h1>

@@ -4,6 +4,7 @@ import {
   RunDeletionRequestError,
 } from "./run-deletion-passkey-client";
 import "./run-deletion.css";
+import "./research-operations.css";
 
 const runListPath = "/research/experiment-runs";
 export const runDeletionEnrollmentPath = runListPath + "/passkey-registration";
@@ -81,11 +82,16 @@ export default function RunDeletionEnrollmentPage() {
   }
 
   return (
-    <main className="materials-page researcher-non-map">
+    <main className="materials-page researcher-non-map passkey-enrollment-page">
       <div className="materials-content">
         <h1>管理用パスキー登録</h1>
         <section className="material-panel material-main" aria-label="実施管理用パスキーの登録">
+          <h2>認証器ごとの登録</h2>
           <p>管理担当が本人確認を済ませた発行者向けの画面です。</p>
+          <dl className="passkey-roles">
+            <div><dt>主認証器</dt><dd>管理操作に使う認証器</dd></div>
+            <div><dt>予備認証器</dt><dd>主認証器を使えないときの認証器</dd></div>
+          </dl>
           <p id="enrollment-help">
             発行者IDと、登録する認証器用に受け取った登録許可を入力します。
             主認証器と予備認証器にはそれぞれ別の許可が必要です。

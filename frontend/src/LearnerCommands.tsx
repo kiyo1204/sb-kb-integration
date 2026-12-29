@@ -324,6 +324,7 @@ function CommandEntry({
       {open && (
         <div ref={entryPanel} popover="manual" className="learner-commands">
           <form
+            aria-label="コマンド入力"
             onSubmit={(event) => {
               event.preventDefault();
               void confirm();
@@ -363,11 +364,12 @@ function CommandEntry({
                 }}
               />
             </label>
-            <button type="submit" disabled={!canConfirm || practiceDialogOpen}>
+            <button type="submit" className="session-primary-button" disabled={!canConfirm || practiceDialogOpen}>
               確認へ進む
             </button>
             <button
               type="button"
+              className="session-secondary-button"
               disabled={map?.busy || practiceDialogOpen}
               onClick={close}
             >

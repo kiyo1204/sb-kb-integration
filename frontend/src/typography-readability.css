@@ -178,7 +178,7 @@ dialog.goal-map-delete-dialog :is(dt, dd, code) {
   color: #000;
 }
 
-#root > .goal-map-page .goal-map-page-heading .eyebrow {
+#root .goal-map-page .goal-map-page-heading .eyebrow {
   color: #000;
 }
 
