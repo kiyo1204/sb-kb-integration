@@ -65,21 +65,81 @@ try {
       }
       return ok({ database: true, logSaved: true });
     });
+    let lastHistory: unknown[] = [];
+    async function stableLayout(name: string) {
+      // Sample in the browser so that the assertion uses the exact frame that settled.
+      const probe = await page.evaluateHandle(({ submitted, count }) => {
+        const start = performance.now();
+        let previous = "";
+        let frames = 0;
+        let fontsReady = false;
+        void document.fonts.ready.then(() => { fontsReady = true; });
+        const history: unknown[] = [];
+        const visible = (element?: HTMLElement | null) => !!element &&
+          element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          element.offsetWidth > 0 && element.offsetHeight > 0;
+        function sample() {
+          const card = document.querySelector<HTMLElement>(".session-card");
+          const view = document.querySelector<HTMLElement>(".map-study-preview .concept-canvas-viewport");
+          const canvas = view?.querySelector<HTMLElement>(".concept-canvas");
+          const nodes = Array.from(canvas?.querySelectorAll<HTMLElement>(".concept-node") ?? []);
+          const rect = (element?: HTMLElement | null) => {
+            const box = element?.getBoundingClientRect();
+            return box ? { width: box.width, height: box.height } : null;
+          };
+          const choices = Array.from(document.querySelectorAll(".completed-map-list > ul > li"),
+            item => item.getBoundingClientRect().top);
+          // These fixtures have no saved link positions. ConceptCanvas initially
+          // reserves 150px per node until ResizeObserver reports its border box.
+          // offsetHeight rounds to integer CSS pixels, unlike the inline height.
+          const measuredHeight = Math.max(560, ...nodes.map(node =>
+            parseFloat(node.style.top) + node.offsetHeight + 100));
+          const height = parseFloat(canvas?.style.height ?? "");
+          const scale = Number(canvas?.style.getPropertyValue("--reference-fit-zoom"));
+          const ready = visible(card) && fontsReady && document.fonts.status === "loaded" &&
+            (!submitted || (visible(view) && visible(canvas) && nodes.length === count &&
+              nodes.every(visible) && scale > 0 && Math.abs(height - measuredHeight) < 1));
+          const geometry = {
+            effective: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
+            card: rect(card), view: rect(view), canvas: rect(canvas), scale, height, measuredHeight,
+            nodes: nodes.map(rect), row: Math.max(0, ...choices) - (choices[0] ?? 0),
+          };
+          const key = JSON.stringify(geometry);
+          frames = ready ? (key === previous ? frames + 1 : 1) : 0;
+          const ms = Math.round(performance.now() - start);
+          if (previous !== key || frames === 1 || frames === 3) {
+            if (history.length >= 24) history.splice(1, 1);
+            history.push({ ms, ready, ...geometry });
+          }
+          previous = key;
+          if (frames < 3) return false;
+          const rounded = (box: ReturnType<typeof rect>) => box &&
+            ({ width: Math.round(box.width), height: Math.round(box.height) });
+          return {
+            effective: geometry.effective, overflow: geometry.overflow, card: rounded(geometry.card),
+            view: rounded(geometry.view), node: rounded(geometry.nodes[0]), row: geometry.row,
+            settledMs: ms, scale, canvas: geometry.canvas, history,
+          };
+        }
+        return { sample, history };
+      }, { submitted: name.startsWith("submitted-"), count: concepts.length });
+      try {
+        const result = await page.waitForFunction(p => p.sample(), probe, { polling: "raf", timeout: 5000 });
+        const stats = await result.jsonValue();
+        assert.ok(stats);
+        const { history, ...measurement } = stats;
+        lastHistory = history;
+        return { ...measurement, first: history[0] };
+      } catch (error) {
+        lastHistory = await probe.evaluate(p => p.history);
+        console.error("Layout did not settle:", name);
+        throw error;
+      } finally {
+        await probe.dispose();
+      }
+    }
     async function snapshot(name: string) {
-      await page.evaluate(() => document.fonts.ready);
-      const stats = await page.evaluate(() => {
-        const box = (selector: string) => {
-          const node = document.querySelector(selector);
-          const rect = node?.getBoundingClientRect();
-          return rect ? { width: Math.round(rect.width), height: Math.round(rect.height) } : null;
-        };
-        return {
-          effective: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth,
-          card: box(".session-card"), view: box(".concept-canvas-viewport"), node: box(".concept-node"),
-          row: Math.max(0, ...Array.from(document.querySelectorAll(".completed-map-list > ul > li"),
-            item => item.getBoundingClientRect().top)) - (document.querySelector(".completed-map-list > ul > li")?.getBoundingClientRect().top ?? 0),
-        };
-      });
+      const stats = await stableLayout(name);
       console.log(JSON.stringify({name, width, zoom, ...stats}));
       if (!measured) {
         assert.ok(stats.overflow <= 1, `${name}: ${width}/${zoom} horizontal overflow ${stats.overflow}`);
@@ -95,57 +155,69 @@ try {
       if (process.env.REVIEW_CAPTURE && [320, 390, 1366, 1920].includes(width) && [1, 2].includes(zoom))
         await page.screenshot({ path: `${process.env.REVIEW_CAPTURE}-${name}-${width}-${zoom * 100}.png`, fullPage: true });
     }
-    await page.goto(base);
-    await page.evaluate(() => sessionStorage.setItem("stage1-access-token", "TEST_ONLY_SYNTHETIC_CODE_1234567890"));
-    await page.goto(new URL("sessions/" + sid, base).href);
-    await page.getByText("活動の案内", { exact: true }).waitFor({timeout:6500}).catch(async e=>{console.log(await page.locator("body").innerText());throw e});
-    await page.waitForFunction(([physical, factor]) => Math.abs(devicePixelRatio - factor) < 0.03 && Math.abs(innerWidth - physical / factor) < 1.1, [width, zoom]);
-    await snapshot("intro");
-    completed = true;
-    await page.reload();
-    await page.getByRole("button", { name: "Scratch-Buildを開く" }).waitFor();
-    await snapshot("complete");
-    await page.getByRole("button", { name: "Scratch-Buildを開く" }).click();
-    const preview = page.locator(".map-study-preview");
-    await preview.locator(".concept-node").first().waitFor();
-    await snapshot("submitted-PRIOR");
-    await preview.getByRole("button", { name: /を拡大/ }).click();
-    await expect(preview.getByText("110%")).toBeVisible();
-    await preview.getByText("全体表示").click();
-    await expect(preview.getByText("100%")).toBeVisible();
-    for (const [name, type] of [["Kit-Build", "KB"], ["統合マップ", "INTEGRATION"]]) {
-      await page.getByRole("button", { name: name + "を開く" }).click();
-      await expect(page.getByRole("region", { name: name + "（読み取り専用）" })).toBeVisible();
-      await expect(preview.locator(".concept-node")).toHaveCount(6);
-      await expect(preview.getByRole("button", { name: /追加|編集|削除|提出/ })).toHaveCount(0);
-      await snapshot("submitted-" + type);
-    }
-    if (!measured && width === 1366 && zoom === 1) {
-      useLargeKitMap = true;
-      await page.getByRole("button", { name: "Kit-Buildを開く" }).click();
-      await expect(page.getByRole("region", { name: "Kit-Build（読み取り専用）" })).toBeVisible();
-      const viewport = preview.locator(".concept-canvas-viewport");
-      const handle = preview.locator(".link-connector-handle.is-source").first();
-      await expect(preview.locator(".concept-node").last()).toHaveCSS("left", "1478px");
-      const height = await viewport.evaluate(node => node.getBoundingClientRect().height);
-      const initial = await handle.evaluate(node => node.getBoundingClientRect().width);
+    async function review() {
+      await page.goto(base);
+      await page.evaluate(() => sessionStorage.setItem("stage1-access-token", "TEST_ONLY_SYNTHETIC_CODE_1234567890"));
+      await page.goto(new URL("sessions/" + sid, base).href);
+      await page.getByText("活動の案内", { exact: true }).waitFor({timeout:6500}).catch(async e=>{console.log(await page.locator("body").innerText());throw e});
+      await page.waitForFunction(([physical, factor]) => Math.abs(devicePixelRatio - factor) < 0.03 && Math.abs(innerWidth - physical / factor) < 1.1, [width, zoom]);
+      await snapshot("intro");
+      completed = true;
+      await page.reload();
+      await page.getByRole("button", { name: "Scratch-Buildを開く" }).waitFor();
+      await snapshot("complete");
+      await page.getByRole("button", { name: "Scratch-Buildを開く" }).click();
+      const preview = page.locator(".map-study-preview");
+      await snapshot("submitted-PRIOR");
+      await preview.locator(".concept-node").first().waitFor();
       await preview.getByRole("button", { name: /を拡大/ }).click();
-      assert.ok(await handle.evaluate(node => node.getBoundingClientRect().width) > initial * 1.05);
-      await preview.getByRole("button", { name: /を縮小/ }).click();
-      await preview.getByRole("button", { name: /を縮小/ }).click();
-      assert.ok(await handle.evaluate(node => node.getBoundingClientRect().width) < initial * 0.95);
-      await preview.getByRole("button", { name: "全体表示", exact: true }).click();
-      const restored = await handle.evaluate(node => node.getBoundingClientRect().width);
-      assert.ok(Math.abs(restored - initial) < 0.5, "Fit reset restores the initial endpoint size");
-      assert.ok(Math.abs(await viewport.evaluate(node => node.getBoundingClientRect().height) - height) < 0.5,
-        "Map zoom leaves the submitted map viewport height unchanged");
+      await expect(preview.getByText("110%")).toBeVisible();
+      await preview.getByText("全体表示").click();
+      await expect(preview.getByText("100%")).toBeVisible();
+      for (const [name, type] of [["Kit-Build", "KB"], ["統合マップ", "INTEGRATION"]]) {
+        await page.getByRole("button", { name: name + "を開く" }).click();
+        await expect(page.getByRole("region", { name: name + "（読み取り専用）" })).toBeVisible();
+        await expect(preview.locator(".concept-node")).toHaveCount(6);
+        await expect(preview.getByRole("button", { name: /追加|編集|削除|提出/ })).toHaveCount(0);
+        await snapshot("submitted-" + type);
+      }
+      if (!measured && width === 1366 && zoom === 1) {
+        useLargeKitMap = true;
+        await page.getByRole("button", { name: "Kit-Buildを開く" }).click();
+        await expect(page.getByRole("region", { name: "Kit-Build（読み取り専用）" })).toBeVisible();
+        const viewport = preview.locator(".concept-canvas-viewport");
+        const handle = preview.locator(".link-connector-handle.is-source").first();
+        await expect(preview.locator(".concept-node").last()).toHaveCSS("left", "1478px");
+        await stableLayout("submitted-large-KB");
+        const height = await viewport.evaluate(node => node.getBoundingClientRect().height);
+        const initial = await handle.evaluate(node => node.getBoundingClientRect().width);
+        await preview.getByRole("button", { name: /を拡大/ }).click();
+        assert.ok(await handle.evaluate(node => node.getBoundingClientRect().width) > initial * 1.05);
+        await preview.getByRole("button", { name: /を縮小/ }).click();
+        await preview.getByRole("button", { name: /を縮小/ }).click();
+        assert.ok(await handle.evaluate(node => node.getBoundingClientRect().width) < initial * 0.95);
+        await preview.getByRole("button", { name: "全体表示", exact: true }).click();
+        const restored = await handle.evaluate(node => node.getBoundingClientRect().width);
+        assert.ok(Math.abs(restored - initial) < 0.5, "Fit reset restores the initial endpoint size");
+        assert.ok(Math.abs(await viewport.evaluate(node => node.getBoundingClientRect().height) - height) < 0.5,
+          "Map zoom leaves the submitted map viewport height unchanged");
+      }
+      assert.deepEqual(writes, []);
     }
-    assert.deepEqual(writes, []);
+    try {
+      await review();
+    } catch (error) {
+      console.error("Layout history:", width, zoom, JSON.stringify(lastHistory));
+      const dir = await mkdtemp(join(process.env.RUNNER_TEMP ?? tmpdir(), "review-failure-"));
+      const path = join(dir, 'width-' + width + '-' + zoom + '.png');
+      await page.screenshot({ path, timeout: 5000 }).catch(e => console.error(e));
+      console.error("Failure screenshot:", path);
+      throw error;
+    }
     await page.close();
   }
 } finally {
   await browser.close();
-  if ("close" in server) await server.close();
-  else await new Promise<void>(resolve => server.httpServer.close(() => resolve()));
+  await server.close();
   await rm(profile, { recursive: true, force: true });
 }
