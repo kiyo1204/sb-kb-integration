@@ -9,6 +9,7 @@ import {
 } from "./auth-client";
 import SessionFlowPage from "./SessionFlowPage";
 import MapPage from "./MapPage";
+import { LearnerStatusScreen } from "./LearnerScreen";
 import "./experiment-learner.css";
 import {
   experimentAccessIssue,
@@ -238,13 +239,10 @@ export default function ExperimentLearnerPage({
         </p>
       )}
       {issue ? (
-        <section
-          className="session-card"
-          aria-labelledby="experiment-access-heading"
+        <LearnerStatusScreen
+          title={tabCollision ? "この画面は別タブで利用中です" : experimentAccessCopy[issue].title}
+          tone={issue === "waiting" ? "neutral" : "warning"}
         >
-          <h1 id="experiment-access-heading">
-            {tabCollision ? "この画面は別タブで利用中です" : experimentAccessCopy[issue].title}
-          </h1>
           {issue === "waiting" && (
             <p>コードの確認と、この画面の端末登録は完了しています。</p>
           )}
@@ -261,11 +259,13 @@ export default function ExperimentLearnerPage({
             </p>
           )}
           {clientId && (
-            <p>
+            <p className="learner-status-identifier">
               画面識別子：<code>{clientId}</code>
             </p>
           )}
           <button
+            type="button"
+            className="session-primary-button"
             disabled={busy || tabCollision}
             onClick={() => {
               const owner = ownerRef.current;
@@ -293,9 +293,11 @@ export default function ExperimentLearnerPage({
           {issue === "conflict" && (
             <p>未同期Mapは別画面へ自動移送・適用しません。</p>
           )}
-        </section>
+        </LearnerStatusScreen>
       ) : !material ? (
-        <p>接続状態を確認しています…</p>
+        <LearnerStatusScreen title="接続状態を確認しています">
+          <p role="status">確認が終わるまでお待ちください。</p>
+        </LearnerStatusScreen>
       ) : map ? (
         <MapPage
           key={map[1]}

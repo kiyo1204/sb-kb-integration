@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { useResearcherOwner } from "./researcher-role";
 import { newClientId, SecureRandomUnavailableError } from "./client-identity";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -478,6 +479,7 @@ export default function R05Page({ versionId }: { versionId: string }) {
         <h1>R05：教材テスト実行</h1>
         <a href={"/research/materials/" + versionId}>教材へ戻る</a>
       </header>
+      <ResearchNavigation current="教材管理" />
       <div className="materials-content">
         <p className="session-card r05-intro">
           研究者専用のテストです。マップ・履歴は研究データと分離して保存します。参加者の実施・コードは作成しません。中断・画面を閉じた後の再開はできません。

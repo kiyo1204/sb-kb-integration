@@ -157,6 +157,8 @@ export default function TutorialPage({
   const currentIndex = practiceSteps.findIndex((step) => step.mode === mode);
   const nextStep = practiceSteps[currentIndex + 1];
   const currentCompleted = completedSteps.includes(mode);
+  const practicePosition = `${currentIndex + 1} / ${practiceSteps.length}`;
+  const kbCompleted = mode === "KB" && currentCompleted;
   const allCompleted = practiceSteps.every((step) => completedSteps.includes(step.mode));
   useCommandGuard(command => command === "skip-practice" && (storageNotice || allCompleted) ? "練習の保存・完了状態を確認してください。" : null);
   const canOpen = (index: number) =>
@@ -232,7 +234,12 @@ export default function TutorialPage({
           </div>
         ))}
       </section>
-      <details key={mode} className="board-steps"><summary>練習の進行 {currentIndex + 1} / {practiceSteps.length}{currentCompleted ? " ✓" : ""}</summary>
+      <details key={mode} className="board-steps learner-practice-steps" data-kb-completed={kbCompleted || undefined}>
+      <summary>
+        {kbCompleted
+          ? <>練習順<br />{practicePosition} ✓</>
+          : <>練習の進行 {practicePosition}{currentCompleted ? " ✓" : ""}</>}
+      </summary>
       <section className="tutorial-navigation" aria-labelledby="tutorial-navigation-heading">
         <h2 id="tutorial-navigation-heading">操作の練習</h2>
         {finishError && <p role="alert">{finishError}</p>}
@@ -282,7 +289,7 @@ export default function TutorialPage({
 
         <div className="tutorial-stage-progress" aria-label="練習の進行">
           <p role="status">
-            {currentIndex + 1} / {practiceSteps.length}
+            現在の練習：{practicePosition}
             {!currentCompleted && retainedTasks[mode].length > 0 &&
               "：次へ進むには、現在のマップで練習を完了してください。"}
           </p>
@@ -1127,6 +1134,16 @@ function KitPracticeCanvas({
     }
   }, [status]);
 
+  const taskProgress = (
+    <PracticeTaskProgress tasks={photosynthesisPracticeTasks.map((task) => ({
+      ...task,
+      // A past check may describe a different graph or an incomplete match.
+      achieved: task.key === "kit.judge" ? currentMatch || previousCompletion
+        : task.key === "kit.place" ? allPartsPlaced || (previousCompletion && achievements.has(task.key)) : submitted,
+      completed: task.key === "kit.place" ? allPartsPlaced
+        : task.key === "kit.judge" ? currentMatch : submitted,
+    }))} />
+  );
   return (
     <>
       <div className="map-editor-page is-experiment is-kb is-learner tutorial-map-editor">
@@ -1158,21 +1175,16 @@ function KitPracticeCanvas({
             <button type="button" className="session-primary-button" disabled={!ready} onClick={finalizePractice}>最終提出</button>
           </form>
         </dialog>
-        {submitted && (
-          <p className="kb-practice-complete" role="status">
-            <strong>KB練習が完了しました。</strong>
-            <span>実験者の合図があるまでお待ちください</span>
-          </p>
-        )}
         {previousCompletion && <p role="status">以前の課題で練習を完了しています。再提出は不要です。</p>}
-        <PracticeTaskProgress tasks={photosynthesisPracticeTasks.map((task) => ({
-          ...task,
-          // A past check may describe a different graph or an incomplete match.
-          achieved: task.key === "kit.judge" ? currentMatch || previousCompletion
-            : task.key === "kit.place" ? allPartsPlaced || (previousCompletion && achievements.has(task.key)) : submitted,
-          completed: task.key === "kit.place" ? allPartsPlaced
-            : task.key === "kit.judge" ? currentMatch : submitted,
-        }))} />
+        {submitted ? (
+          <div className="kb-practice-finish">
+            <p className="kb-practice-complete learner-practice-wait" role="status">
+              <strong>KB練習が完了しました。</strong>
+              <span>実験者の合図があるまでお待ちください</span>
+            </p>
+            {taskProgress}
+          </div>
+        ) : taskProgress}
         {storageMessage && <p role="alert">{storageMessage}{(status === "unavailable" || status === "write-error") && <button type="button" ref={submitRetryRef} onClick={retry}>保存を再確認</button>}</p>}
         {checking && <p role="status">確認中…</p>}
         {error && <p role="alert">{error}</p>}

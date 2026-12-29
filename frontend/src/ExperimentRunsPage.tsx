@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { RunResearchSelection } from "./RunResearchSelection";
 import { RunDeletionRecoveryLink } from "./RunDeletionActions";
 import { integrationDeadlineLabel } from "./integration-deadline-label";
@@ -184,6 +185,7 @@ function CreateRun() {
   }
   return (
     <main className="materials-page researcher-non-map">
+      <ResearchNavigation current="実施一覧" />
       <Header create />
       <div className="materials-content">
         <div className="material-summary">
@@ -515,11 +517,11 @@ function RunList() {
   const canClear = location.query !== "" || location.state !== "all";
   return (
     <main className="materials-page researcher-non-map">
+      <ResearchNavigation current="実施一覧" />
       <Header create={false} />
       <div className="materials-content">
         <div className="material-summary">
           <div>
-            <h2>実施一覧</h2>
             <p>教材版を固定した実施を確認できます。</p>
           </div>
           <div className="material-actions">
@@ -630,6 +632,7 @@ function RunList() {
                         role="row"
                         data-run-id={r.id}
                         key={r.id}
+                        data-state={r.state}
                         className={r.id === created ? "is-new-run" : ""}
                       >
                         <td role="cell"><span className="run-mobile-label" aria-hidden="true">実施名</span><div>{r.name}<br /><span className="material-muted">{runListLabels[r.runKind]}</span>{showHidden && <><br /><code>{r.id}</code></>}</div></td>

@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { integrationDeadlineLabel } from "./integration-deadline-label";
 import {
   integrationDisplayInvalidMessage,
@@ -167,6 +168,7 @@ export default function ExperimentParticipantsPage({
     [issued, setIssued] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const keys = useRef(new Map<string, string>());
+  const participantLabel = useRef<HTMLInputElement>(null);
   const codeTrigger = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (busy || issued || !codeTrigger.current) return;
@@ -242,7 +244,7 @@ export default function ExperimentParticipantsPage({
       if (register) setLabel("");
       if (r.withdrawn) setWithdrawSessionId("");
       if (r.issuedCode) {
-        codeTrigger.current = trigger instanceof HTMLElement ? trigger : null;
+        codeTrigger.current = register ? participantLabel.current : trigger instanceof HTMLElement ? trigger : null;
         setIssued(r.issuedCode);
       }
       setNotice(
@@ -301,6 +303,7 @@ export default function ExperimentParticipantsPage({
     participants.length === 0 && withdrawals.length === 0;
   return (
     <main className="materials-page experiment-run-detail">
+      <ResearchNavigation current="実施一覧" />
       <header className="materials-header">
         <h1>実施管理 / 実施詳細</h1>
       </header>
@@ -319,7 +322,7 @@ export default function ExperimentParticipantsPage({
         {deleted && <p role="status">この実施の完全削除が成立しました。</p>}
         {r && (
           <>
-            <section className="material-summary">
+            <section className="material-summary" data-state={r.state}>
               <div>
                 <h2>{r.name}</h2>
                 <p className="run-detail-id">実施ID <code>{runId}</code></p>
@@ -410,7 +413,18 @@ export default function ExperimentParticipantsPage({
                   ? "模擬検証専用です。合成データだけを使用してください。開始には参加者セッションが1人以上必要です。"
                   : "学習者向け機能は現在利用できません。管理者に利用設定の確認を依頼してください。"}
             </p>
-            <div className="participant-summary-grid">
+            <nav className="daily-jumps" aria-label="実施詳細内の移動">
+              <a href="#daily-participants">参加者と進行</a>
+              <a href="#participant-label" onClick={(event) => {
+                const input = participantLabel.current;
+                if (!input || input.disabled || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                input.scrollIntoView({ block: "center" });
+                input.focus({ preventScroll: true });
+              }}>参加者を登録</a>
+              <a href="#research-export-title">研究用出力</a>
+            </nav>
+            <dl className="participant-summary-grid" aria-label="参加者の状況">
               {[
                 ["参加予定", r.plannedParticipants],
                 ["登録セッション", participants.length],
@@ -427,18 +441,79 @@ export default function ExperimentParticipantsPage({
                   participants.filter((p) => p.status === "COMPLETED").length,
                 ],
               ].map(([name, value]) => (
-                <section className="material-panel participant-stat" key={name}>
-                  <span>{name}</span>
-                  <strong>{value}</strong>
-                </section>
+                <div className="participant-stat" key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
               ))}
-            </div>
+            </dl>
+            <section className="material-panel material-series">
+              <h2 id="daily-participants">参加者セッション一覧</h2>
+              <form className="participant-register" onSubmit={register}>
+                <label htmlFor="participant-label">
+                  参加者ラベル（仮名）
+                  <input
+                    id="participant-label"
+                    ref={participantLabel}
+                    maxLength={64}
+                    required
+                    disabled={busy}
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="session-primary-button"
+                  disabled={busy || r.hidden || r.state === "ENDED" || !label.trim()}
+                >
+                  {view?.flowMode === "enabled" ? "＋ 参加者セッション・利用コードを追加" : "＋ 参加者セッション・検証用コードを追加"}
+                </button>
+              </form>
+              <p className="material-muted">
+                予定人数は登録上限ではありません。コード平文は一覧に保存・再表示しません。学習者の操作中のマップは表示しません。
+              </p>
+              {participants.length === 0 ? (
+                <p className="daily-empty">参加者セッションはまだありません。</p>
+              ) : (
+                <div className="material-table-scroll" role="region" aria-label="参加者一覧の表" tabIndex={0}>
+                  <table className="participants-table">
+                    <thead>
+                      <tr>
+                        <th>参加者</th>
+                        <th>活動（現在／終了時）</th>
+                        <th>完了活動数</th>
+                        <th>参加者状態</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {participants.map((p) => (
+                        <ParticipantRow
+                          key={p.id}
+                          p={p}
+                          runId={runId}
+                          busy={busy}
+                          enabled={view?.flowMode === "enabled"}
+                          ended={r.state === "ENDED"}
+                          perform={perform}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p className="participant-data-scope">
+                この一覧は取得時点の参加者セッションの状態、特定できた進行中の活動、完了活動数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みマップ・履歴は各参加者のリンクから確認してください。
+              </p>
+            </section>
             <section className="material-panel material-series researcher-non-map research-export-panel" aria-labelledby="research-export-title">
               <h2 id="research-export-title">研究用出力</h2>
               <p>表示中の{runListLabels[r.runKind]}だけを出力します。登録を取り消した参加者は含みません。</p>
+              <ResearchSplitExports key={runId} runId={runId} />
+              <h3>一括取得</h3>
               <p className="research-export-actions" role="group" aria-label="研究用出力">
                 <button
-                  className="session-primary-button"
+                  className="session-secondary-button"
                   type="button"
                   onClick={() =>
                     void downloadApiFile(
@@ -503,67 +578,8 @@ export default function ExperimentParticipantsPage({
                   操作ログ（閲覧用）
                 </button>
               </p>
-              <ResearchSplitExports key={runId} runId={runId} />
             </section>
             <SubmittedMapExports key={[runId, r.state, participants.length, withdrawals.length].join(":")} runId={runId} runKind={r.runKind} />
-            <section className="material-panel material-series">
-              <h2>参加者セッション一覧</h2>
-              <form className="participant-register" onSubmit={register}>
-                <label htmlFor="participant-label">
-                  参加者ラベル（仮名）
-                  <input
-                    id="participant-label"
-                    maxLength={64}
-                    required
-                    disabled={busy}
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                  />
-                </label>
-                <button
-                  className="session-primary-button"
-                  disabled={busy || r.hidden || r.state === "ENDED" || !label.trim()}
-                >
-                  {view?.flowMode === "enabled" ? "＋ 参加者セッション・利用コードを追加" : "＋ 参加者セッション・検証用コードを追加"}
-                </button>
-              </form>
-              <p className="material-muted">
-                予定人数は登録上限ではありません。コード平文は一覧に保存・再表示しません。学習者の操作中のマップは表示しません。
-              </p>
-              {participants.length === 0 ? (
-                <p>参加者セッションはまだありません。</p>
-              ) : (
-                <div className="material-table-scroll" role="region" aria-label="参加者一覧の表" tabIndex={0}>
-                  <table className="participants-table">
-                    <thead>
-                      <tr>
-                        <th>参加者</th>
-                        <th>活動（現在／終了時）</th>
-                        <th>完了活動数</th>
-                        <th>参加者状態</th>
-                        <th>操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {participants.map((p) => (
-                        <ParticipantRow
-                          key={p.id}
-                          p={p}
-                          runId={runId}
-                          busy={busy}
-                          enabled={view?.flowMode === "enabled"}
-                          ended={r.state === "ENDED"}
-                          perform={perform}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              <p className="participant-data-scope">
-                この一覧は取得時点の参加者セッションの状態、特定できた進行中の活動、完了活動数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みマップ・履歴は各参加者のリンクから確認してください。
-              </p>
-            </section>
             <section className="material-panel material-series" aria-labelledby="experiment-session-delete-heading">
               <h2 id="experiment-session-delete-heading">セッションの削除</h2>
               <p className="material-muted">

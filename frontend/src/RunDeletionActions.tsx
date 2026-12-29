@@ -27,6 +27,7 @@ import {
 import { runDeletionEnrollmentPath } from "./RunDeletionEnrollmentPage";
 import { useResearcherOwner } from "./researcher-role";
 import "./run-deletion.css";
+import "./research-operations.css";
 
 type Run = {
   id: string;
@@ -183,8 +184,8 @@ export default function RunDeletionActions({
   const canStart = !recoveryOnly && availability.deletion && (eligible || usedEligible) && run?.id === target &&
     hold === null && !serverPending;
   return (
-    <section className="material-panel run-deletion" aria-labelledby="run-deletion-heading">
-      <h2 id="run-deletion-heading">実施の削除</h2>
+    <section className="material-panel run-deletion run-deletion-panel" aria-labelledby="run-deletion-heading">
+      <h2 id="run-deletion-heading">{recoveryOnly ? "照会する受付" : "実施の削除"}</h2>
       {recoveryOnly
         ? <p>対象の実施IDを指定するか、権限付きの発行履歴から実施を選んでください。</p>
         : <p>非表示にした実施は記録が残り、一覧に戻せます。一度非表示にした実施は復元後も完全削除できません。</p>}
@@ -199,7 +200,10 @@ export default function RunDeletionActions({
           pattern={runDeletionUuid.source.replaceAll("a-f", "a-fA-F")} autoComplete="off" spellCheck={false} /></label>
         <div className="run-deletion-actions"><button type="submit">対象を指定</button></div>
       </form>}
-      {(hold || serverPending) && <p role="status">{unknownResult}</p>}
+      {(hold || serverPending) && <div className="run-deletion-uncertain" role="status">
+        <strong>完全削除の結果を確認できません</strong>
+        <p>{unknownResult}</p>
+      </div>}
       {(eligible || usedEligible) && hold === undefined && <p>ブラウザーで受付を保持できないため、完全削除を開始できません。</p>}
       {run && (
         <details>
@@ -223,7 +227,7 @@ export default function RunDeletionActions({
       )}
       {!availability.deletion && <p>完全削除は現在停止しています。</p>}
       <div className="run-deletion-actions">
-        {canStart && <button ref={deleteEntry} type="button" onClick={() => setDialog("delete")}>完全削除の確認</button>}
+        {canStart && <button ref={deleteEntry} type="button" className="run-deletion-entry" onClick={() => setDialog("delete")}>完全削除の確認</button>}
         <button ref={recoveryEntry} type="button" onClick={() => setDialog("recovery")}>削除結果・発行履歴の照会</button>
       </div>
       {dialog && (
@@ -508,6 +512,7 @@ function DeletionDialog({
 
   return (
     <dialog ref={modal} className="run-deletion run-deletion-dialog" aria-labelledby="run-deletion-title"
+      data-view={confirmed ? "result" : recovery ? "recovery" : "delete"}
       onCancel={(event) => { event.preventDefault(); close(); }}>
       <h2 id="run-deletion-title">{confirmed ? "削除結果" : recovery ? "削除結果・発行履歴の照会" : "実施の完全削除を確認"}</h2>
       <dl className="run-deletion-facts">
@@ -556,7 +561,7 @@ function DeletionDialog({
         </div>
       ) : (
         <div className="run-deletion-fields">
-          <p>完全削除は取り消せません。理由を選び、表示された実施名を入力してください。</p>
+          <p className="run-deletion-warning">完全削除は取り消せません。理由を選び、表示された実施名を入力してください。</p>
           {usedRuns
             ? <p>対象実施に固有の研究データも完全削除されます。固定教材版、共有教材、他の実施のデータは保持されます。</p>
             : <p>固定教材版、共有教材、他の実施や研究データは保持されます。</p>}

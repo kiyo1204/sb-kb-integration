@@ -178,6 +178,21 @@ async function installApiFixture(
         runState: scenario === "ended" ? "ENDED" : "PREPARING",
       });
     }
+    if (scenario === "researcher-populated" && path === "/api/research/experiment-runs") {
+      return json(route, {
+        runs: [{
+          id: "00000000-0000-4000-8000-000000000011",
+          name: "人工の進行中実施",
+          runKind: "normal",
+          state: "RUNNING",
+          createdAt: "2025-01-01T00:00:00Z",
+          materialTitle: "人工教材",
+          materialVersion: 1,
+          registeredSessions: 2,
+          plannedParticipants: 5,
+        }],
+      });
+    }
     if (path === "/api/health") return json(route, { database: true });
     if (path === "/api/experiment-status")
       return json(route, {
@@ -4011,21 +4026,23 @@ try {
     await homePage.goto(vite.resolvedUrls!.local[0]!);
     await homePage.getByRole("heading", { name: "研究者トップ" }).waitFor();
     assert.equal(await homePage.getByLabel("アクセスコード").count(), 0);
-    assert.equal(await homePage.locator(".home-research-primary-grid .home-workflow-card").count(), 2);
-    assert.equal(await homePage.getByRole("heading", { name: "教材を管理" }).count(), 1);
-    assert.equal(await homePage.getByRole("heading", { name: "実施を管理" }).count(), 1);
-    assert.equal(await homePage.getByRole("heading", { name: "実施の結果を確認" }).count(), 1);
+    const navigation = homePage.getByRole("navigation", { name: "研究者メニュー", exact: true });
+    const runs = homePage.getByRole("region", { name: "実施状況", exact: true });
+    await runs.getByRole("heading", { name: "人工の進行中実施", exact: true }).waitFor();
+    assert.equal(await runs.getByRole("heading", { name: "最近の実施", exact: true }).count(), 1);
+    assert.equal(await runs.getByText("登録 2人 ／ 予定 5人", { exact: true }).count(), 1);
+    assert.equal(
+      await runs.getByRole("link", { name: /参加者の進行を見る/ }).getAttribute("href"),
+      "/research/experiment-runs/00000000-0000-4000-8000-000000000011",
+    );
+    assert.equal(await homePage.locator(".home-workflow-card").count(), 0);
     assert.equal(await homePage.getByRole("heading", { name: "システム状態", exact: true }).count(), 1);
     assert.equal(
-      await homePage
-        .getByRole("link", { name: /教材管理を開く/ })
-        .getAttribute("href"),
+      await navigation.getByRole("link", { name: "教材管理", exact: true }).getAttribute("href"),
       "/research/materials",
     );
     assert.equal(
-      await homePage
-        .getByRole("link", { name: /実施一覧を開く/ })
-        .getAttribute("href"),
+      await navigation.getByRole("link", { name: "実施一覧", exact: true }).getAttribute("href"),
       "/research/experiment-runs",
     );
     // Researcher home exposes only the current management workflow.

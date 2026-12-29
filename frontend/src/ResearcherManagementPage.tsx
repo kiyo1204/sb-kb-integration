@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, getAuthenticationRevision } from "./auth-client";
 import "./researcher-management.css";
@@ -175,12 +176,13 @@ export default function ResearcherManagementPage() {
     }
   }
   return (
+    <div className="researcher-nav-frame">
+      <ResearchNavigation current="研究者管理" />
     <main className="team-page">
-      <a href="/">← 研究者トップへ</a>
+      <nav aria-label="現在の場所" className="team-breadcrumb"><a href="/">研究者トップ</a><span aria-current="page">研究者管理</span></nav>
       <header className="team-bar">
         <div>
           <h1>研究者管理</h1>
-          <p>共同研究者と教材・実施・研究データを共有します。</p>
         </div>
         <button
           className="team-primary"
@@ -234,6 +236,9 @@ export default function ResearcherManagementPage() {
         <section aria-label="管理操作履歴">
           <p className="team-note">新しい操作から表示します（日本時間）。</p>
           {!audit.entries.length && <p>管理操作の履歴はありません。</p>}
+          <div aria-hidden="true" className="team-column-head team-audit-columns">
+            <span>日時</span><span>操作</span><span>対象</span><span>操作した人</span>
+          </div>
           <ol className="team-list">
             {audit.entries.map((item) => (
               <li className="team-event" key={item.cursor}>
@@ -268,6 +273,9 @@ export default function ResearcherManagementPage() {
           <p className="team-note">
             日時は日本時間です。登録日時は一覧への追加時刻、最終利用は約1分ごとの記録です。
           </p>
+          <div aria-hidden="true" className="team-column-head team-member-columns">
+            <span>表示名</span><span>権限</span><span>利用状況</span><span>最終利用</span><span>操作</span>
+          </div>
           <ul className="team-list">
             {members.map((person) => {
               const owner = person.role === "OWNER";
@@ -294,9 +302,10 @@ export default function ResearcherManagementPage() {
                       <h2>
                         <bdi>{person.displayName}</bdi>
                       </h2>
-                      <p>{owner ? "主管理者（自分）" : "共同研究者"}</p>
+                      <p className="team-registered">登録日時 {timestamp(person.createdAt)}</p>
                     </div>
-                    <div>
+                    <p className="team-role">{owner ? "主管理者（自分）" : "共同研究者"}</p>
+                    <div className="team-status">
                       <span className="team-state" data-state={state}>
                         {state}
                       </span>
@@ -310,10 +319,6 @@ export default function ResearcherManagementPage() {
                     </div>
                     <dl>
                       <div>
-                        <dt>登録日時</dt>
-                        <dd>{timestamp(person.createdAt)}</dd>
-                      </div>
-                      <div>
                         <dt>最終利用</dt>
                         <dd>
                           {person.lastUsedAt
@@ -322,8 +327,8 @@ export default function ResearcherManagementPage() {
                         </dd>
                       </div>
                     </dl>
-                    {!owner && (
-                      <div className="team-actions">
+                    {owner ? <span className="team-no-action" aria-label="操作なし">—</span> : (
+                      <div className="team-actions team-member-actions">
                         {stopped ? (
                           <button
                             disabled={disabled}
@@ -380,8 +385,16 @@ export default function ResearcherManagementPage() {
           </ul>
         </section>
       )}
+      <details className="team-policy">
+        <summary>共同研究者の権限</summary>
+        <dl>
+          <div><dt>共同研究者が使える機能</dt><dd>教材・実施・研究データ</dd></div>
+          <div><dt>主管理者専用の操作</dt><dd>研究者管理・実施の完全削除・管理用パスキー</dd></div>
+        </dl>
+      </details>
       {action && <ManagementDialog action={action} now={now} finish={finish} />}
     </main>
+    </div>
   );
 }
 
@@ -542,6 +555,7 @@ function ManagementDialog({
   return (
     <dialog
       className="team-dialog"
+      data-risk={dangerous && !notice ? "danger" : undefined}
       ref={dialog}
       aria-labelledby="team-dialog-title"
       onCancel={(event) => {
@@ -656,6 +670,9 @@ function ManagementDialog({
           )}
           <p>{explanation}</p>
           {busy && <p role="status">操作を確認しています…</p>}
+          {!target && (
+            <p className="team-dialog-role"><span>権限</span><strong>共同研究者</strong></p>
+          )}
           <div className="team-actions">
             <button type="button" disabled={busy} onClick={close}>
               キャンセル

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, getAuthenticationRevision } from "./auth-client";
 import { runListLabels, type RunKind } from "./experiment-run-list-location";
+import "./research-operations.css";
 
 type Target = { id: string; name: string; runKind: RunKind };
 type Entry = { id: string; runId: string; runKind: RunKind; status: string };
@@ -213,17 +214,22 @@ export function RunResearchSelection({ runs }: { runs: Target[] }) {
               </li>
             ))}
           </ul>
-          <button
-            type="button"
-            className="session-secondary-button"
-            disabled={busy || !counts.length}
-            onClick={() => void request(true)}
-          >
-            選択した実施の研究イベントをZIPで保存
-          </button>
-          <p className="material-muted">
-            ZIPには出力時点のイベントが入ります。マップ画像は各実施の詳細から保存できます。
-          </p>
+          <div className="research-event-zip">
+            <div>
+              <h3>研究イベントZIP</h3>
+              <p className="material-muted">
+                ZIPには出力時点のイベントが入ります。マップ画像は各実施の詳細から保存できます。
+              </p>
+            </div>
+            <button
+              type="button"
+              className="session-secondary-button"
+              disabled={busy || !counts.length}
+              onClick={() => void request(true)}
+            >
+              選択した実施の研究イベントをZIPで保存
+            </button>
+          </div>
         </>
       )}
       {busy && <p role="status">選択した実施のデータを取得中です。</p>}

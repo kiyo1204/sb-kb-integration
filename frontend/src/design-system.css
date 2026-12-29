@@ -11,6 +11,7 @@
   --font-japanese: "Noto Sans JP", "Yu Gothic UI", sans-serif;
   --focus-ring: #1d4ed8;
   --page-bg: #f2f5f1;
+  --app-header-bg: #214b3b;
   --surface: #fff;
   --surface-muted: #f7f9f7;
   --surface-accent: #edf3ee;
@@ -149,6 +150,199 @@ textarea:focus {
 .home-page {
   min-height: 100vh;
 }
+
+/* Access screens opt in so compact widths do not change canvas geometry. */
+body:has(> #root > .access-screen) {
+  min-width: 0;
+}
+
+.access-screen {
+  min-width: 0;
+  min-height: 100vh;
+  background: var(--page-bg);
+  color: var(--ink);
+  font-family: var(--font-japanese);
+  overflow-wrap: anywhere;
+}
+
+.access-header,
+.home-page.is-researcher > .home-header {
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--app-header-bg);
+  color: var(--surface);
+}
+
+.access-header {
+  display: flex;
+  min-height: 67px;
+  align-items: center;
+  padding: 12px var(--access-header-inset, 40px);
+}
+
+.access-header p {
+  margin: 0;
+  color: inherit;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.home-page.is-researcher > .home-header .home-brand {
+  color: var(--surface);
+}
+
+.access-main {
+  width: min(520px, calc(100% - 2 * var(--access-inset, 24px)));
+  margin-inline: auto;
+  padding-block: 89px 36px;
+}
+
+.access-main > h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 30px;
+  line-height: 1.34;
+}
+
+.access-description {
+  margin: 16px 0 0;
+  color: var(--ink-soft);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.access-main .home-access-form {
+  margin-top: 24px;
+}
+
+.access-main .home-access-form > label {
+  font-size: 14px;
+}
+
+.access-main .home-access-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.access-main #home-access-code {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.access-main .home-access-control input::placeholder {
+  color: #424a45;
+  opacity: 1;
+}
+
+.access-main :is(.home-primary-button, .home-secondary-button) {
+  min-height: 44px;
+  margin: 0;
+  border-radius: var(--radius-sm);
+  font-size: 16px;
+  text-align: center;
+  white-space: normal;
+}
+
+.access-main .home-access-control .home-primary-button {
+  width: 100%;
+}
+
+.access-main .home-primary-button:disabled {
+  border-color: var(--line-strong);
+  background: var(--surface-accent);
+  color: var(--ink-soft);
+  cursor: wait;
+  opacity: 1;
+}
+
+.access-main .home-access-control input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.access-main :is(input, button, a):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.access-screen .access-notice {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-accent);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.access-notice p {
+  margin: 4px 0 0;
+}
+
+.access-screen .access-notice[data-tone="warning"] {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.access-screen .access-notice[data-tone="danger"] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.access-actions > .home-primary-button {
+  min-width: min(200px, 100%);
+}
+
+.access-screen .home-development-note {
+  margin-top: 20px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  text-align: start;
+  line-height: 1.55;
+}
+
+@media (min-width: 761px) {
+  #root:has(> .home-page.is-researcher:not(:has(.daily-navigation)), > .access-screen) {
+    position: relative;
+  }
+
+  #root:has(> .home-page.is-researcher:not(:has(.daily-navigation)), > .access-screen) > .auth-toolbar.is-researcher {
+    position: absolute;
+    z-index: 2;
+    inset-block-start: 15px;
+    inset-inline-end: 24px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+}
+
+@media (max-width: 600px) {
+  .access-screen {
+    --access-inset: clamp(12px, 7.5vw, 24px);
+    --access-header-inset: var(--access-inset);
+  }
+
+  .access-main {
+    padding-block-start: 57px;
+  }
+
+  .access-main > h1 {
+    font-size: 25px;
+  }
+
+  .access-actions > :is(button, a) {
+    width: 100%;
+  }
+}
+
 
 .home-header {
   border-color: var(--line);

@@ -255,7 +255,14 @@ async function testMode(browser, mode) {
       const signal = (tab) => tab.waitForResponse((response) => response.url().endsWith(partPath(scenario)));
       const begin = (tab) => tab.getByRole("button", { name: "分割取得を開始" });
       const resume = (tab) => tab.getByRole("button", { name: "11番から取得・再試行" });
-      const shown = (tab) => expect(tab.getByText(/受信・照合済み 10人/)).toBeVisible({ timeout: 12000 });
+      const shown = (tab) => {
+        const receivedCount = tab
+          .locator('dl[aria-label="取得の進捗"] > div')
+          .filter({ has: tab.locator("dt").filter({ hasText: /^受信・照合済み$/ }) })
+          .locator("dd")
+          .and(tab.getByText("10人", { exact: true }));
+        return expect(receivedCount).toBeVisible({ timeout: 12000 });
+      };
       let releaseRequest;
       const held = new Promise((resolve) => { releaseRequest = resolve; });
       let requestStarted;

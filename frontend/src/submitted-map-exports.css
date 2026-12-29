@@ -113,3 +113,22 @@
 .submitted-map-selection label { flex: 1 1 16rem; max-inline-size: 28rem; }
 .submitted-map-selection select { inline-size: 100%; min-inline-size: 0; }
 .submitted-map-card { padding: clamp(8px, 3vw, 14px); }
+
+.submitted-map-exports .submitted-map-selection {
+  padding-block: .65rem;
+  border-block: 1px solid var(--line);
+}
+.submitted-map-exports .submitted-map-card {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.submitted-map-exports :is([role="status"], [role="alert"]) {
+  padding-inline: .65rem;
+  border-inline-start: 3px solid var(--line-strong);
+}
+.submitted-map-exports [role="alert"] { border-inline-start-color: var(--danger); }
+.submitted-map-exports :is(.submitted-map-actions, .submitted-map-switch, .submitted-map-selection) > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}

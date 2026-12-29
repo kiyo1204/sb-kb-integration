@@ -8,9 +8,9 @@
   box-sizing: border-box;
   padding: 0;
   overflow: auto;
-  border: 1px solid #b4c7c0;
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
 }
 .learner-commands form {
   box-sizing: border-box;
@@ -22,8 +22,8 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 12px;
-  background: #f3f6f9;
-  color: #000;
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .learner-commands label {
@@ -42,12 +42,29 @@
 
 .learner-commands button,
 .learner-commands input {
-  min-height: 40px;
+  min-height: 44px;
+  max-width: 100%;
 }
 
 .learner-commands [role="alert"] {
   flex-basis: 100%;
   margin: 0;
   text-align: center;
-  color: #79352e;
+  color: var(--danger);
+}
+
+.learner-commands :is(button, input):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .learner-commands form {
+    justify-content: flex-start;
+  }
+
+  .learner-commands label {
+    display: grid;
+    flex-basis: 100%;
+  }
 }

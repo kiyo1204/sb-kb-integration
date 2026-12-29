@@ -1,6 +1,7 @@
 import { ResearcherExportScope } from "./researcher-role";
 import { useContext, useEffect, useRef, useState } from "react";
 import { apiFetch, getAuthenticationRevision } from "./auth-client";
+import "./research-operations.css";
 
 const formats = {
   "research.json": "研究用JSON",
@@ -240,10 +241,10 @@ function SplitExportPanel({ runId, storageKey: key }: { runId: string; storageKe
   return (
     <details className="research-split-exports">
       <summary>分割出力</summary>
-      <p>一括出力が上限に達したときは、参加者の登録順に分けて取得できます。受信・照合済みの表示は、端末への保存完了を示すものではありません。</p>
+      <p className="research-split-note">参加者の登録順に分けて取得します。一括取得が上限に達した場合や、途中から再開する場合に使います。</p>
       {!progress ? (
-        <div className="research-export-actions">
-          <label>出力形式{" "}
+        <div className="research-export-actions research-split-controls">
+          <label>出力形式
             <select value={format} disabled={busy} onChange={(event) => setFormat(event.target.value as Format)}>
               {Object.entries(formats).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
@@ -254,9 +255,19 @@ function SplitExportPanel({ runId, storageKey: key }: { runId: string; storageKe
         </div>
       ) : (
         <>
-          <p>{formats[progress.format]} · 対象 {progress.total}人 · 受信・照合済み {received}人 · 未受信 {progress.total - received}人</p>
-          {received > 0 && <p>受信・照合済みの範囲 {progress.receipts.map(({ first, last }) => first === last ? first : `${first}–${last}`).join("、")}</p>}
-          <div className="research-export-actions">
+          <dl className="research-split-progress" aria-label="取得の進捗">
+            <div><dt>形式</dt><dd>{formats[progress.format]}</dd></div>
+            <div><dt>対象</dt><dd>{progress.total}人</dd></div>
+            <div><dt>受信・照合済み</dt><dd>{received}人</dd></div>
+            <div><dt>未受信</dt><dd>{progress.total - received}人</dd></div>
+          </dl>
+          {received > 0 && (
+            <div className="research-split-receipts">
+              <p>受信・照合済みの範囲 {progress.receipts.map(({ first, last }) => first === last ? first : `${first}–${last}`).join("、")}</p>
+              <p><strong>端末への保存は未確認</strong>。保存先でファイルを確認してください。</p>
+            </div>
+          )}
+          <div className="research-export-actions research-split-controls">
             {received < progress.total && <button className="session-secondary-button" type="button" disabled={busy || changed} onClick={() => void execute("next")}>
               {received + 1}番から取得・再試行
             </button>}
@@ -265,7 +276,7 @@ function SplitExportPanel({ runId, storageKey: key }: { runId: string; storageKe
             </button>}
             <button className="session-secondary-button" type="button" disabled={busy} onClick={() => void execute("reset")}>取得計画を作り直す</button>
           </div>
-          {received > 0 && <div className="research-export-actions">
+          {received > 0 && <div className="research-export-actions research-split-controls research-split-repeat">
             <label>保存できなかった範囲{" "}
               <select value={retryFirst ?? ""} disabled={busy || changed} onChange={(event) => setRetryFirst(Number(event.target.value) || undefined)}>
                 <option value="">選択してください</option>
@@ -276,10 +287,10 @@ function SplitExportPanel({ runId, storageKey: key }: { runId: string; storageKe
           </div>}
         </>
       )}
-      <p role="status">{busy ? "対象とファイルを確認中…" : message}</p>
-      {largeHistoryOrdinal !== undefined && <details>
+      <p className="research-split-message" role="status">{busy ? "対象とファイルを確認中…" : message}</p>
+      {largeHistoryOrdinal !== undefined && <details className="research-split-large-history">
         <summary>端末用ツールで大量履歴を取得する</summary>
-        <p>端末用ツールで状態・履歴・イベントを分けて取得し、全範囲の照合後に4形式を作成します。手順は操作マニュアルを確認してください。</p>
+        <p>端末用ツールは状態・履歴・イベントを分けて取得します。中断した場合は、同じ保存先から未取得分を再開できます。SHA-256で全範囲を照合した後、端末で4形式を組み立てます。手順は操作マニュアルを確認してください。</p>
         <p>実施ID <code>{runId}</code> · 対象 {largeHistoryOrdinal}番</p>
       </details>}
     </details>

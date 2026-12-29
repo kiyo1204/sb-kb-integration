@@ -1,3 +1,4 @@
+import { ResearchNavigation } from "./ResearchNavigation";
 import { useResearcherOwner } from "./researcher-role";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { apiFetch, getAuthenticationRevision, uiText } from "./auth-client";
@@ -324,6 +325,8 @@ export default function Stage1GoalMapsPage() {
   }
 
   return (
+    <div className="researcher-nav-frame">
+      <ResearchNavigation current="ゴールマップ" />
     <main className="goal-map-page researcher-non-map">
       <header className="goal-map-page-heading">
         <div>
@@ -497,5 +500,6 @@ export default function Stage1GoalMapsPage() {
         )}
       </section>
     </main>
+    </div>
   );
 }

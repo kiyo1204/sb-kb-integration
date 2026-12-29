@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch, getAuthenticationRevision } from "./auth-client";
+import { LearnerStatusScreen } from "./LearnerScreen";
 export default function ExperimentEndBoundary({
   children,
   initialEnded = false,
@@ -43,17 +44,10 @@ export default function ExperimentEndBoundary({
     };
   }, []);
   return ended ? (
-    <main className="page learner-experiment-ended">
-      <section className="session-card">
-        <h1>実施は終了しました</h1>
-        <p>
-          研究者が実施を終了しました。学習操作と保存済みマップの閲覧は利用できません。研究者の指示を待ってください。
-        </p>
-        <p>
-          未送信データを送信済みとして扱ったり、自動削除したりはしていません。
-        </p>
-      </section>
-    </main>
+    <LearnerStatusScreen title="実施は終了しました" className="learner-experiment-ended">
+      <p>学習操作と保存済みマップの閲覧は利用できません。研究者の指示を待ってください。</p>
+      <p>未送信のデータは、送信済みにならず、この画面から自動で削除されることもありません。</p>
+    </LearnerStatusScreen>
   ) : (
     children
   );
