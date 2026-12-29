@@ -242,6 +242,16 @@ jobs:
           node --import tsx scripts/verify-map-deletion-confirmation-browser.ts
           node -e 'const rows=require(process.env.MAP_DELETION_OUTPUT+"/results.json"); if(rows.filter(row=>Number.isFinite(row.measuredZoom)).length!==9 || !rows.some(row=>row.deletes===3 && row.rejected===1 && row.successful===2 && row.submitRequestsDuringDeletion===0 && row.noEditAfterSubmission===true)) process.exit(1);'
 
+      - name: Map editor dismissal across practice and live (item 69)
+        working-directory: frontend
+        run: |
+          unset EDITOR_BASELINE EDITOR_MODE EDITOR_CAPTURE EDITOR_VIDEO
+          directory="$(mktemp -d "$RUNNER_TEMP/item69-editor-XXXXXX")"
+          trap 'rm -rf -- "$directory"' EXIT
+          export EDITOR_DIST="$directory/site"
+          npm run build -- --outDir "$EDITOR_DIST"
+          node --import tsx scripts/verify-editor-dismiss.ts
+
   submission-result-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -776,6 +786,16 @@ jobs:
           export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
           export BOARD_NARROW_DRAFT_OUTPUT="$directory/results"
           node --import tsx scripts/verify-board-narrow-draft-browser.ts
+
+      - name: Learner progress and submitted map width at browser zoom (item 69)
+        working-directory: frontend
+        run: |
+          unset REVIEW_MEASURE_BASELINE REVIEW_CAPTURE
+          directory="$(mktemp -d "$RUNNER_TEMP/item69-width-XXXXXX")"
+          trap 'rm -rf -- "$directory"' EXIT
+          export REVIEW_DIST="$directory/site"
+          npm run build -- --outDir "$REVIEW_DIST"
+          node --import tsx scripts/verify-learner-review-width.ts
 
   board-coordinate-regressions:
     runs-on: ubuntu-latest

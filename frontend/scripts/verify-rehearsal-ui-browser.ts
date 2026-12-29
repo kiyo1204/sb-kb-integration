@@ -2080,7 +2080,7 @@ try {
     assert.equal(await activeTutorialPanel.locator(".link-connector.is-selected").evaluate((element) =>
       getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
     const labels = await activeTutorialPanel.locator(".concept-node h3").allInnerTexts();
-    await expect(kbDrawer.locator(".link-label-fixed")).toHaveText("行う");
+    await expect(kbDrawer.locator(".link-label-fixed")).toHaveText("選択中のリンク：行う");
     await expect(kbDrawer.locator(".map-editor-drawer-hint")).toHaveText(labels.join(" → "));
     await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を編集", "向きを反転", "パレットに戻す"]);
     await tutorialPage.screenshot({ path: join(directory, `item35-practice-kb-link-drawer-${width}.png`), fullPage: true });

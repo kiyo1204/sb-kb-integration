@@ -31,7 +31,9 @@ async function capture(page: Page, name: string, width: number) {
   }));
   assert.ok(box.width <= width, name + " horizontal overflow");
   assert.ok(box.font.includes("Noto Sans JP"), name + " font");
-  assert.equal(box.heading, "24px");
+  // The adopted AccessScreen has its own title size, independent of session headings.
+  const expectedHeading = name === "01-access" ? (width <= 600 ? "25px" : "30px") : "24px";
+  assert.equal(box.heading, expectedHeading, name + " heading size");
   await page.screenshot({ path: join(captures, name + "-" + width + ".png"), fullPage: true });
 }
 

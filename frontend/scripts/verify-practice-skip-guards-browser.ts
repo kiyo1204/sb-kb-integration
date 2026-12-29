@@ -122,7 +122,10 @@ try {
   await panel.getByRole("button", { name: "編集を閉じる" }).focus();
   await blocked("node-name-edit", editBlocked);
   assert.equal(await conceptName.inputValue(), "未確定の名称");
+  // Finish the guarded edit without raising a separate discard confirmation.
+  await conceptName.fill("人工概念B");
   await panel.getByRole("button", { name: "編集を閉じる" }).click();
+  await conceptName.waitFor({ state: "detached" });
   const position = await secondNode.boundingBox();
   assert.ok(position);
   await page.mouse.move(position.x + 30, position.y + 30);
