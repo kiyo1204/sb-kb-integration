@@ -1,3 +1,5 @@
+import { confirmDiscardPartName, useDismissMapEditor } from "./useDismissMapEditor";
+import { LinkEditorFields } from "./KitPartActions";
 import { useResearcherOwner } from "./researcher-role";
 import { useBoardBackgroundPan } from "./use-board-background-pan";
 import { conceptDeletion, linkDeletion, useMapDeletion } from "./useMapDeletion";
@@ -15,7 +17,7 @@ import {
   type IntegrationNodeColorMode,
 } from "./integration-display-settings";
 import { HistoryReason, LearnerMapActions, LearnerMapViewActions } from "./LearnerMapControls";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { KitLinkEditorFields, KitPartActions, LinkReconnectionStatus } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
 import SbLinkEditorDrawer from "./SbLinkEditorDrawer";
@@ -4199,7 +4201,9 @@ function MapEditorShell({
       ? map.links.find((link) => link.id === drawer.linkId)
       : undefined;
   const sbLinkEditor = isLearner && map.type === "PRIOR" && map.sessionProtocolKey === "SBKB_INTEGRATION_V1";
-  function discardSbLinkName() {
+  function discardEditName() {
+    if (isLearner && activeConcept) return confirmDiscardPartName(activeConcept.label, conceptLabel);
+    if (isLearner && map.type === "INTEGRATION" && activeLink) return confirmDiscardPartName(activeLink.label, linkLabel);
     return !sbLinkEditor || !activeLink || confirmDiscardSbLinkName(activeLink.label, linkLabel);
   }
   const conceptDisplayLabelsById =
@@ -4261,7 +4265,7 @@ function MapEditorShell({
       setReconnectionNotice("接続編集中のリンクを完成または取消してから、別の接続を編集してください。");
       return;
     }
-    if (!discardSbLinkName()) return;
+    if (!discardEditName()) return;
     const draft: ReconnectionDraft = { id: link.id, mapId: map.id, original: { ...link }, originalPosition: { ...position }, context: captureObservationContext(map.sessionId ?? "", true),
       kind: "reconnect", kitLinkItemId: link.kitLinkItemId ?? null, label: link.label,
       position, sourceConceptId: null, targetConceptId: null, saving: false, error: null };
@@ -4372,7 +4376,11 @@ function MapEditorShell({
   }
 
   function cancelDrawer() {
-    if (clientStale || drawerSaving || !discardSbLinkName()) return false;
+    if (clientStale || drawerSaving || !discardEditName()) return false;
+    return finishCancellation();
+  }
+
+  function finishCancellation() {
     if (drawerFeedback?.type !== "success") {
       const cancellation =
         drawer.kind === "add-concept"
@@ -4395,23 +4403,24 @@ function MapEditorShell({
 
   function beforeOpenMerge() {
     if (drawer.kind === "closed") return true;
+    if (clientStale || drawerSaving) return false;
     const hasUnsavedInput = drawer.kind === "add-concept" ? conceptLabel !== ""
       : drawer.kind === "add-link" ? linkLabel !== ""
       : drawer.kind === "edit-concept" ? conceptLabel !== activeConcept?.label
       : linkLabel !== activeLink?.label;
     if (hasUnsavedInput && !window.confirm("未保存の入力を破棄して、マージ欄を開きますか？")) return false;
-    return cancelDrawer();
+    return finishCancellation();
   }
 
   function openAddConcept() {
-    if (interactionLocked || !canCreateConcept || drawerSaving || !discardSbLinkName()) return;
+    if (interactionLocked || !canCreateConcept || drawerSaving || !discardEditName()) return;
     setConceptLabel("");
     setDrawerFeedback(null);
     setDrawer({ kind: "add-concept" });
   }
 
   function openAddLink() {
-    if (interactionLocked || !canCreateLink || drawerSaving || reconnectionRef.current || !discardSbLinkName()) return;
+    if (interactionLocked || !canCreateLink || drawerSaving || reconnectionRef.current || !discardEditName()) return;
     setLinkCreation(null);
     setLinkCreationFeedback(null);
     setLinkLabel("");
@@ -4441,7 +4450,7 @@ function MapEditorShell({
 
   function openConceptEditor(concept: Concept) {
     if (interactionLocked || drawerSaving || (!canEditConceptStructure && !canReturnKitParts) || linkCreation) return;
-    if (!discardSbLinkName()) return;
+    if ((isLearner && activeConcept?.id === concept.id) || !discardEditName()) return;
     setConceptLabel(concept.label);
     setDrawerFeedback(null);
     setDrawer({ kind: "edit-concept", conceptId: concept.id });
@@ -4449,8 +4458,8 @@ function MapEditorShell({
 
   function openLinkEditor(link: MapLink) {
     if (interactionLocked || drawerSaving || linkCreation || reconnectionRef.current) return sbLinkEditor ? false : undefined;
-    if (sbLinkEditor && activeLink?.id === link.id) return;
-    if (!discardSbLinkName()) return false;
+    if (isLearner && activeLink?.id === link.id) return;
+    if (!discardEditName()) return false;
 
     setLinkLabel(link.label);
     setDrawerFeedback(null);
@@ -4740,7 +4749,8 @@ function MapEditorShell({
     map.sessionProtocolKey === "SBKB_INTEGRATION_V1" &&
     (map.status === "DRAFT" || Boolean(deadlineLayout?.restore)));
   const showToolbarZoom = toolbarZoom && !submittedGraphUnverified;
-
+  useDismissMapEditor(toolbarZoom && !interactionLocked && !drawerSaving && !isSaving && !clientStale &&
+    !validReconnection && !linkCreation && !releasePreview ? activeConcept?.id ?? activeLink?.id : undefined, cancelDrawer);
   useMapCommands({
     mapId: map.id,
     skip: !readOnly && !submitting ? onRehearsalSkip : undefined,
@@ -4801,12 +4811,12 @@ function MapEditorShell({
             <div className="map-editor-tools" aria-label="マップ操作">
               <span>追加</span>
               {canCreateConcept && (
-                <button type="button" disabled={interactionLocked || drawerSaving} onClick={openAddConcept}>
+                <button type="button" disabled={interactionLocked || drawerSaving} data-switch-editor onClick={openAddConcept}>
                   ＋ 概念
                 </button>
               )}
               {canCreateLink && (
-                <button type="button" disabled={interactionLocked || drawerSaving || validReconnection !== null} onClick={openAddLink}>
+                <button type="button" disabled={interactionLocked || drawerSaving || validReconnection !== null} data-switch-editor onClick={openAddLink}>
                   ＋ リンク
                 </button>
               )}
@@ -5265,6 +5275,7 @@ function MapEditorShell({
             onPracticeKitDraftsChange={map.type === "KB" || protectIntegrationKitDrafts ? setKitDrafts : undefined}
             learnerConnectionGestures={reconnectionAllowed}
             selectedMapConceptId={activeConcept?.id}
+            selectedMapLinkId={toolbarZoom ? activeLink?.id ?? null : undefined}
             selectedSbLinkId={sbLinkEditor ? activeLink?.id : undefined}
             selectedKitLinkId={canReturnKitParts ? activeLink?.id : undefined}
             reconnectionDraft={validReconnection}
@@ -5324,7 +5335,7 @@ function MapEditorShell({
           />
         ) : drawer.kind !== "closed" && (
           <aside
-            className={`map-editor-drawer${canReturnKitParts ? " kit-part-drawer" : ""}`}
+            className={`map-editor-drawer${canReturnKitParts || toolbarZoom ? " kit-part-drawer" : ""}`}
             aria-label="マップ編集"
           >
             <div className="map-editor-drawer-heading">
@@ -5439,13 +5450,11 @@ function MapEditorShell({
                   className="map-editor-drawer-form"
                   onSubmit={(event) => void handleConceptSave(event)}
                 >
-                  <p className="map-editor-drawer-hint">
-                    選択中の概念：<strong>{activeConcept.label}</strong>
-                    {!activeConcept.isSeed && !activeConcept.isMergeResult && (
-                      <>。削除すると、この概念に接続するリンク
-                        {map.links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。</>
-                    )}
-                  </p>
+                  <p>選択中の概念：<strong>{activeConcept.label}</strong></p>
+                  {!activeConcept.isSeed && !activeConcept.isMergeResult && (
+                    <p className="map-editor-drawer-hint">削除すると、この概念に接続するリンク
+                      {map.links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length}件も削除されます。</p>
+                  )}
                   <label htmlFor="map-editor-concept-edit-label">概念名</label>
                   <ConceptNameField
                     key={activeConcept.id}
@@ -5526,14 +5535,24 @@ function MapEditorShell({
                 className="map-editor-drawer-form"
                 onSubmit={(event) => void handleLinkLabelSave(event)}
               >
-                <p className="map-editor-drawer-hint">
-                  選択中のリンク：<strong>{activeLink.label}</strong>
-                  {map.type === "KB" && `。削除すると対応するキットのリンク部品をパレットから再配置できます。`}
-                </p>
-                {reconnectionAllowed && <button type="button" disabled={drawerSaving || interactionLocked || validReconnection !== null || linkCreation !== null}
-                  onClick={() => canvasFitRef.current?.editConnection?.(activeLink)}>接続を編集</button>}
-                {canReverseLink && <button type="button" disabled={reverseLinkDisabled}
-                  onClick={() => void handleLinkReverse()}>向きを反転</button>}
+                {toolbarZoom ? (
+                  <LinkEditorFields label={activeLink.label}
+                    sourceLabel={conceptDisplayLabelsById?.get(activeLink.sourceConceptId) ?? sourceLabel}
+                    targetLabel={conceptDisplayLabelsById?.get(activeLink.targetConceptId) ?? targetLabel}
+                    onEditConnection={reconnectionAllowed ? () => canvasFitRef.current?.editConnection?.(activeLink) : undefined}
+                    editDisabled={drawerSaving || interactionLocked || validReconnection !== null || linkCreation !== null}
+                    onReverse={canReverseLink ? () => void handleLinkReverse() : undefined}
+                    reverseDisabled={reverseLinkDisabled} />
+                ) : <>
+                  <p className="map-editor-drawer-hint">
+                    選択中のリンク：<strong>{activeLink.label}</strong>
+                    {map.type === "KB" && `。削除すると対応するキットのリンク部品をパレットから再配置できます。`}
+                  </p>
+                  {reconnectionAllowed && <button type="button" disabled={drawerSaving || interactionLocked || validReconnection !== null || linkCreation !== null}
+                    onClick={() => canvasFitRef.current?.editConnection?.(activeLink)}>接続を編集</button>}
+                  {canReverseLink && <button type="button" disabled={reverseLinkDisabled}
+                    onClick={() => void handleLinkReverse()}>向きを反転</button>}
+                </>}
                 {canEditLinkLabel || keepNameInput ? (
                   <>
                     <label htmlFor="map-editor-link-edit-label">
@@ -5552,24 +5571,28 @@ function MapEditorShell({
                       required
                     />
                   </>
+                ) : toolbarZoom ? (
+                  <p className="map-editor-drawer-hint">キット由来のリンク名：変更できません。</p>
                 ) : (
                   <p className="link-label-fixed">
                     キット由来のリンク名：<strong>{activeLink.label}</strong>
                   </p>
                 )}
-                <dl className="map-editor-link-endpoints">
-                  <div>
-                    <dt>接続元</dt>
-                    <dd>{sourceLabel}</dd>
-                  </div>
-                  <div>
-                    <dt>接続先</dt>
-                    <dd>{targetLabel}</dd>
-                  </div>
-                </dl>
-                <p className="map-editor-drawer-hint">
-                  接続元・接続先を変えるには、キャンバス上でリンクの端をドラッグします。
-                </p>
+                {!toolbarZoom && <>
+                  <dl className="map-editor-link-endpoints">
+                    <div>
+                      <dt>接続元</dt>
+                      <dd>{sourceLabel}</dd>
+                    </div>
+                    <div>
+                      <dt>接続先</dt>
+                      <dd>{targetLabel}</dd>
+                    </div>
+                  </dl>
+                  <p className="map-editor-drawer-hint">
+                    接続元・接続先を変えるには、キャンバス上でリンクの端をドラッグします。
+                  </p>
+                </>}
                 <div className="map-editor-drawer-actions">
                   <button
                     type="button"
@@ -5813,6 +5836,7 @@ export function ConceptCanvas({
   learnerConnectionGestures = false,
   autoPlaceLinkLabels = false,
   selectedMapConceptId,
+  selectedMapLinkId,
   selectedSbLinkId,
   selectedKitLinkId,
   onReconnectionStart,
@@ -5907,6 +5931,7 @@ export function ConceptCanvas({
   learnerConnectionGestures?: boolean;
   autoPlaceLinkLabels?: boolean;
   selectedMapConceptId?: string;
+  selectedMapLinkId?: string | null;
   selectedSbLinkId?: string;
   selectedKitLinkId?: string;
   onReconnectionStart?: (link: MapLink, position: Point, automaticallyAdjusted?: boolean) => void;
@@ -6001,7 +6026,8 @@ export function ConceptCanvas({
   >(null);
   const [deleteFeedback, setDeleteFeedback] =
     useState<ConceptDeleteFeedback | null>(null);
-  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  const [localSelectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  const selectedLinkId = selectedMapLinkId === undefined ? localSelectedLinkId : selectedMapLinkId;
   const [editingLinkLabel, setEditingLinkLabel] = useState("");
   const [linkLabelSaving, setLinkLabelSaving] = useState(false);
   const [linkLabelFeedback, setLinkLabelFeedback] =
@@ -6237,7 +6263,7 @@ export function ConceptCanvas({
   } | null>(null);
   const [draggingConnector, setDraggingConnector] = useState(false);
   const suppressConnectorClickRef = useRef(false);
-  const practiceLinkClickTimerRef = useRef<number | null>(null);
+  const cancelPendingLinkClick = useRef<(() => void) | null>(null);
   const connectorDragCleanupRef = useRef<(() => void) | null>(null);
   const narrowTouchActionRef = useRef<{ key: string; pointerId: number; x: number; y: number } | null>(null);
   const handledNarrowTouch = useRef<string | null>(null);
@@ -6400,7 +6426,7 @@ export function ConceptCanvas({
     () => () => {
     connectorDragCleanupRef.current?.();
     activeConnectorDragRef.current = null;
-    if (practiceLinkClickTimerRef.current !== null) window.clearTimeout(practiceLinkClickTimerRef.current);
+    cancelPendingLinkClick.current?.();
     },
     [],
   );
@@ -7250,6 +7276,7 @@ export function ConceptCanvas({
     if (!currentLink) return;
     link = currentLink;
     if (usesMapEditorDrawers && onMapLinkSelect?.(link) === false) return;
+    if (selectedMapLinkId !== undefined) return;
     setSelectedLinkId(link.id);
     setEditingLinkLabel(link.label);
     setLinkLabelFeedback(null);
@@ -7746,10 +7773,7 @@ export function ConceptCanvas({
   function handleLinkDoubleClick(link: MapLink, event: ReactMouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    if (practiceLinkClickTimerRef.current !== null) {
-      window.clearTimeout(practiceLinkClickTimerRef.current);
-      practiceLinkClickTimerRef.current = null;
-    }
+    cancelPendingLinkClick.current?.();
     if (learnerConnectionGestures && activeReconnectionDraft?.id === link.id) {
       onReconnectionUpdate?.({ ...activeReconnectionDraft, sourceConceptId: null, targetConceptId: null, error: null });
       return;
@@ -7761,11 +7785,25 @@ export function ConceptCanvas({
       selectLink(link);
       return;
     }
-    if (practiceLinkClickTimerRef.current !== null) window.clearTimeout(practiceLinkClickTimerRef.current);
-    practiceLinkClickTimerRef.current = window.setTimeout(() => {
-      practiceLinkClickTimerRef.current = null;
-      selectLinkRef.current(link);
+    cancelPendingLinkClick.current?.();
+    // A second interaction supersedes the delayed single click, even if
+    // the drawer has not mounted yet (e.g. Escape or selecting a concept).
+    const timer = window.setTimeout(() => {
+      cancel();
+      // Install the drawer's dismissal handler in the same task as selection.
+      flushSync(() => selectLinkRef.current(link));
     }, 280);
+    function cancel() {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", cancel, true);
+      document.removeEventListener("keydown", cancel, true);
+      document.removeEventListener("wheel", cancel, true);
+      cancelPendingLinkClick.current = null;
+    }
+    cancelPendingLinkClick.current = cancel;
+    document.addEventListener("pointerdown", cancel, true);
+    document.addEventListener("keydown", cancel, true);
+    document.addEventListener("wheel", cancel, { capture: true, passive: true });
   }
   function geometryForEdge(edge: LinkEdge) {
     return geometryByEdge.get(edge.id) ?? null;

@@ -1,3 +1,4 @@
+import { confirmDiscardPartName, useDismissMapEditor } from "./useDismissMapEditor";
 import { conceptDeletion, linkDeletion, useMapDeletion } from "./useMapDeletion";
 import { BoardMark, MapBoard, BoardTools } from "./MapBoard";
 import { useCommandGuard } from "./learner-commands";
@@ -373,6 +374,7 @@ function SbPracticeCanvas({
     : undefined;
 
   function discardLinkName() {
+    if (activeConcept) return confirmDiscardPartName(activeConcept.label, editLabel);
     return !activeLink || confirmDiscardSbLinkName(activeLink.label, editLabel);
   }
 
@@ -556,7 +558,13 @@ function SbPracticeCanvas({
   }
 
   const deletion = useMapDeletion([sessionId, progress, activeConcept, activeLink], storageBlocked || !!linkCreation);
-
+  function dismissSelection() {
+    if (!discardLinkName()) return false;
+    setDrawer({ kind: "closed" });
+    return true;
+  }
+  useDismissMapEditor(active && !storageBlocked && !linkCreation && !validReconnection
+    ? activeConcept?.id ?? activeLink?.id : undefined, dismissSelection);
   function deleteSelection() {
     if (activeConcept?.id === practiceSbSeedId || (!activeConcept && !activeLink)) return;
     const target = activeConcept
@@ -584,6 +592,7 @@ function SbPracticeCanvas({
             <button
               type="button"
               disabled={storageBlocked}
+              data-switch-editor
               onClick={() => {
                 if (!discardLinkName()) return;
                 setConceptLabel("");
@@ -595,6 +604,7 @@ function SbPracticeCanvas({
             <button
               type="button"
               disabled={!!linkCreation || !!validReconnection || storageBlocked}
+              data-switch-editor
               onClick={() => {
                 if (!discardLinkName()) return;
                 setLinkLabel("");
@@ -691,7 +701,7 @@ function SbPracticeCanvas({
               }
               onMapLinkCreationCancel={() => update((current) => ({ ...current, linkCreation: null }))}
               onMapConceptSelect={(concept) => {
-                if (linkCreation || concept.id === practiceSbSeedId || !discardLinkName()) return;
+                if (activeConcept?.id === concept.id || linkCreation || concept.id === practiceSbSeedId || !discardLinkName()) return;
                 setEditLabel(concept.label);
                 setDrawer({ kind: "edit-concept", conceptId: concept.id });
               }}
@@ -704,6 +714,7 @@ function SbPracticeCanvas({
               }}
               learnerConnectionGestures
               selectedMapConceptId={activeConcept?.id}
+              selectedMapLinkId={activeLink?.id ?? null}
               selectedSbLinkId={activeLink?.id}
               fitRef={canvasTools}
               practiceReconnectionDraft={validReconnection}
@@ -720,7 +731,7 @@ function SbPracticeCanvas({
               sourceLabel={concepts.find((concept) => concept.id === activeLink.sourceConceptId)?.label ?? "概念が見つかりません"}
               targetLabel={concepts.find((concept) => concept.id === activeLink.targetConceptId)?.label ?? "概念が見つかりません"}
               onChange={setEditLabel}
-              onClose={() => { if (discardLinkName()) setDrawer({ kind: "closed" }); }}
+              onClose={dismissSelection}
               onDisconnect={() => canvasTools.current?.editConnection?.(activeLink)}
               {...sbDirection}
               onDelete={deleteSelection}
@@ -731,7 +742,7 @@ function SbPracticeCanvas({
           ) : drawer.kind !== "closed" && (
             <PracticeEditorDrawer
               drawer={drawer}
-              close={() => setDrawer({ kind: "closed" })}
+              close={dismissSelection}
               conceptLabel={conceptLabel}
               setConceptLabel={setConceptLabel}
               linkLabel={linkLabel}
@@ -1083,7 +1094,12 @@ function KitPracticeCanvas({
   const submitted = completedTasks.includes("kit.submit");
   const kitReturn = useMapDeletion([sessionId, progress, selectedConcept, selectedLink, draftKey],
     !active || submitted || storageBlocked || !!reconnectionDraft);
-
+  useDismissMapEditor(active && !submitted && !storageBlocked && !reconnectionDraft && kitDrafts.length === 0
+    ? selectedConcept?.id ?? selectedLink?.id : undefined, () => {
+    setSelectedConceptId(null);
+    setSelectedLinkId(null);
+    return true;
+  });
   function returnPracticeConcept() {
     if (!selectedConcept) return;
     const id = selectedConcept.id;
@@ -1368,6 +1384,7 @@ function KitPracticeCanvas({
               }}
               learnerConnectionGestures
               selectedMapConceptId={selectedConcept?.id}
+              selectedMapLinkId={selectedLink?.id ?? null}
               selectedKitLinkId={selectedLink?.id}
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}

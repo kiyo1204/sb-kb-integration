@@ -1,10 +1,11 @@
+import { LinkEditorFields } from "./KitPartActions";
 import { useId, type FormEvent, type ReactNode } from "react";
 import ConceptNameField from "./ConceptNameField";
 import type { PracticeConcept, PracticeLink } from "./practice-progress";
 
 export default function PracticeEditorDrawer({
   drawer, close, conceptLabel, setConceptLabel, linkLabel, setLinkLabel, editLabel, setEditLabel,
-  activeConcept, activeLink, links, addConcept, startLinkCreation, editConnection,
+  activeConcept, activeLink, conceptLabels, links, addConcept, startLinkCreation, editConnection,
   connectionAction = "edit", onReverse, reverseDisabled, directionHistory,
   saveSelection, deleteSelection, duplicateNameConcepts, releaseMerge, releaseFeedback,
 }: {
@@ -19,6 +20,7 @@ export default function PracticeEditorDrawer({
   activeConcept: (PracticeConcept & { isMergeResult?: boolean }) | undefined;
   duplicateNameConcepts?: readonly PracticeConcept[];
   activeLink: PracticeLink | undefined;
+  conceptLabels?: ReadonlyMap<string, string>;
   links: PracticeLink[];
   addConcept: (event: FormEvent) => void;
   startLinkCreation: (event: FormEvent) => void;
@@ -34,7 +36,7 @@ export default function PracticeEditorDrawer({
 }) {
   const fieldId = useId();
   return (
-    <aside className="map-editor-drawer" aria-label="マップ編集">
+    <aside className="map-editor-drawer kit-part-drawer" aria-label="マップ編集">
       <div className="map-editor-drawer-heading">
         <h2>
           {drawer.kind === "add-concept"
@@ -104,8 +106,8 @@ export default function PracticeEditorDrawer({
         <form className="map-editor-drawer-form" onSubmit={saveSelection}>
           {drawer.kind === "edit-concept" && activeConcept ? (
             <>
+              <p>選択中の概念：<strong>{activeConcept.label}</strong></p>
               <p className="map-editor-drawer-hint">
-                選択中の概念：<strong>{activeConcept.label}</strong>。
                 {activeConcept.isMergeResult && releaseMerge
                   ? "選択した概念の直近のマージを解除できます。"
                   : "削除すると、この概念に接続するリンク" +
@@ -125,11 +127,13 @@ export default function PracticeEditorDrawer({
             </>
           ) : activeLink ? (
             <>
-              <p className="map-editor-drawer-hint">
-                選択中のリンク：<strong>{activeLink.label}</strong>
-              </p>
+              <LinkEditorFields label={activeLink.label}
+                sourceLabel={conceptLabels?.get(activeLink.sourceConceptId) ?? "概念が見つかりません"}
+                targetLabel={conceptLabels?.get(activeLink.targetConceptId) ?? "概念が見つかりません"}
+                onEditConnection={editConnection} connectionLabel={connectionAction === "disconnect" ? "接続を解除" : "接続を編集"}
+                onReverse={onReverse} reverseDisabled={reverseDisabled} directionHistory={directionHistory} />
               {activeLink.kitLinkItemId ? (
-                <p className="link-label-fixed">キット由来のリンク名：<strong>{activeLink.label}</strong></p>
+                <p className="map-editor-drawer-hint">キット由来のリンク名：変更できません。</p>
               ) : (
                 <>
                   <label htmlFor={fieldId}>リンク名</label>
@@ -143,16 +147,6 @@ export default function PracticeEditorDrawer({
                   />
                 </>
               )}
-              <button type="button" className="is-secondary" onClick={editConnection}>
-                {connectionAction === "disconnect" ? "接続を解除" : "接続を編集"}
-              </button>
-              {onReverse && <button type="button" disabled={reverseDisabled} onClick={onReverse}>向きを反転</button>}
-              {directionHistory}
-              <p className="map-editor-drawer-hint">
-                {connectionAction === "disconnect"
-                  ? "解除後、マップ上の丸をドラッグして両端をつなぎ直せます。"
-                  : "接続を編集すると、マップ上の丸をドラッグして両端をつなぎ直せます。"}
-              </p>
             </>
           ) : null}
           <div className="map-editor-drawer-actions">
