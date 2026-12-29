@@ -4,6 +4,7 @@ import { join, isAbsolute } from "node:path";
 import { chromium, type Page } from "playwright";
 import { createServer } from "vite";
 import { expect } from "playwright/test";
+import { referenceLabel, verifyPaletteZoom } from "./verify-kb-palette-zoom.mts";
 const out = process.env.KB_FEEDBACK_OUTPUT;
 assert.ok(
   out && isAbsolute(out),
@@ -481,11 +482,36 @@ async function stable(page: Page) {
 }
 const context = await chromium.launchPersistentContext(
   join(runtime, "profile"),
-  { channel: "chromium", headless: true, locale: "ja-JP" },
+  {
+    channel: "chromium", headless: true, locale: "ja-JP",
+    ...(process.env.KB_PALETTE_ZOOM === "1" ? { hasTouch: true } : {}),
+    ...(process.env.KB_PALETTE_RECORD === "1" ? {
+      recordVideo: { dir: join(out, "videos"), size: { width: 1080, height: 720 } },
+    } : {}),
+  },
 );
 try {
   const settings = context.pages()[0];
   await settings.goto("chrome://settings/appearance");
+  if (process.env.KB_PALETTE_ZOOM === "1") {
+    await verifyPaletteZoom({
+      out, context, settings, stable, measure, unexpectedWrites,
+      async open(page, variant, rehearsal) {
+        routeKind = rehearsal ? "rehearsal" : "normal";
+        fixture = make("mixed");
+        if (variant !== "original") {
+          fixture.kitConcepts.push(...Array.from({ length: 12 }, (_, index) => ({
+            kitConceptItemId: id(600 + index), label: "追加の人工概念 " + (index + 1), imported: false,
+          })));
+          fixture.kitLinks.push(...Array.from({ length: 14 }, (_, index) => ({
+            kitLinkItemId: id(700 + index), label: "追加の関係語 " + (index + 1), used: false,
+          })), { kitLinkItemId: id(799), label: variant === "reference" ? referenceLabel : "水分を取り込んで根から葉へ少しずつ運ぶ", used: false });
+        }
+        await routes(page);
+        await page.goto(new URL("/maps/" + mid, url).href, { waitUntil: "domcontentloaded" });
+      },
+    });
+  } else {
   const widths = [320, 390, 768, 1024, 1280, 1366, 1440];
   for (const route of ["normal", "practice", "rehearsal"]) {
     routeKind = route === "rehearsal" ? "rehearsal" : "normal";
@@ -577,10 +603,13 @@ try {
       await page.close();
     }
   }
+  }
 } finally {
   await context.close();
   await host.close();
 }
-assert.equal(failures.length, 0);
-assert.equal(rows.length, 84);
+if (process.env.KB_PALETTE_ZOOM !== "1") {
+  assert.equal(failures.length, 0);
+  assert.equal(rows.length, 84);
+}
 assert.deepEqual(unexpectedWrites, []);

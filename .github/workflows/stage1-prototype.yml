@@ -625,6 +625,31 @@ jobs:
           export LINK_LABEL_OUTPUT="$directory/results"
           node --import tsx scripts/verify-link-label-placement-browser.ts
 
+      - name: KB palette at browser zoom (21 layout cases)
+        working-directory: frontend
+        env:
+          KB_PALETTE_ZOOM: '1'
+          KB_PALETTE_EXTENDED: spot
+          KB_PALETTE_NO_IMAGES: '1'
+          KB_PALETTE_CASES: 'original-320-100,original-390-100,original-768-100,original-768-125,original-768-150,original-1024-100,original-1024-125,original-1024-150,original-1280-100,original-1280-125,original-1280-150,original-1366-100,original-1366-125,original-1366-150,original-1440-100,original-1440-125,original-1440-150,original-1920-100,original-1920-125,original-1920-150,original-1920-200'
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/kb-palette-layout-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-XXXXXX")"
+          profile="$(mktemp -d /tmp/kb30-XXXXXX)"
+          trap 'rm -rf -- "$profile"' EXIT
+          export KB_FEEDBACK_OUTPUT="$directory/results"
+          export KB_FEEDBACK_PROFILE_ROOT="$profile"
+          printf 'KB_PALETTE_EVIDENCE=%s\n' "$KB_FEEDBACK_OUTPUT/results.json" >> "$GITHUB_ENV"
+          node --import tsx scripts/verify-kb-notice-overlap.mts
+          node -e 'const r=require(process.env.KB_FEEDBACK_OUTPUT+"/results.json"), expected=process.env.KB_PALETTE_CASES.split(",").sort(); if(r.failed.length!==0 || r.results.some(x=>!x.pass || x.writes.length!==0) || JSON.stringify(r.results.map(x=>x.key).sort())!==JSON.stringify(expected)) process.exit(1);'
+      - name: Upload synthetic KB palette measurements (layout)
+        if: ${{ always() && env.KB_PALETTE_EVIDENCE != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kb-palette-zoom-layout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.KB_PALETTE_EVIDENCE }}
+          if-no-files-found: warn
+          retention-days: 7
+
   kb-feedback-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -863,6 +888,32 @@ jobs:
           name: board-draft-checks-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.BOARD_DRAFT_CI_OUTPUT }}/summary.json
           if-no-files-found: ignore
+          retention-days: 7
+
+      - name: KB palette at browser zoom (15 focus and reference cases)
+        working-directory: frontend
+        env:
+          KB_PALETTE_ZOOM: '1'
+          KB_PALETTE_EXTENDED: spot
+          KB_PALETTE_NO_IMAGES: '1'
+          KB_PALETTE_REFERENCE: '1'
+          KB_PALETTE_CASES: 'original-320-125,original-320-150,original-320-200,original-390-125,original-390-150,original-390-200,original-768-200,original-1024-200,original-1280-200,original-1366-200,original-1440-200,extended-320-200,extended-390-200,extended-1366-200,reference-320-200'
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/kb-palette-focus-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-XXXXXX")"
+          profile="$(mktemp -d /tmp/kb30-XXXXXX)"
+          trap 'rm -rf -- "$profile"' EXIT
+          export KB_FEEDBACK_OUTPUT="$directory/results"
+          export KB_FEEDBACK_PROFILE_ROOT="$profile"
+          printf 'KB_PALETTE_EVIDENCE=%s\n' "$KB_FEEDBACK_OUTPUT/results.json" >> "$GITHUB_ENV"
+          node --import tsx scripts/verify-kb-notice-overlap.mts
+          node -e 'const r=require(process.env.KB_FEEDBACK_OUTPUT+"/results.json"), expected=process.env.KB_PALETTE_CASES.split(",").sort(); if(r.failed.length!==0 || r.results.some(x=>!x.pass || x.writes.length!==0) || JSON.stringify(r.results.map(x=>x.key).sort())!==JSON.stringify(expected)) process.exit(1);'
+      - name: Upload synthetic KB palette measurements (focus)
+        if: ${{ always() && env.KB_PALETTE_EVIDENCE != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kb-palette-zoom-focus-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.KB_PALETTE_EVIDENCE }}
+          if-no-files-found: warn
           retention-days: 7
 
   isolated-research-events:
