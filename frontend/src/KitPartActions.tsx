@@ -1,13 +1,22 @@
 import type { ReactNode } from "react";
 
-export function KitLinkEditorFields({
-  label, sourceLabel, targetLabel, ...actions
-}: KitPartActionsProps & { label: string; sourceLabel: string; targetLabel: string }) {
+type LinkSummary = { label: string; sourceLabel: string; targetLabel: string };
+
+export function LinkEditorFields({ label, sourceLabel, targetLabel, children, ...actions }: LinkActions & LinkSummary & { children?: ReactNode }) {
+  return (
+    <>
+      <p className="link-label-fixed">選択中のリンク：<strong>{label}</strong></p>
+      <p className="map-editor-drawer-hint">{sourceLabel} → {targetLabel}</p>
+      {children}
+      <PartActions {...actions} />
+    </>
+  );
+}
+
+export function KitLinkEditorFields(props: KitPartActionsProps & LinkSummary) {
   return (
     <div className="map-editor-drawer-form">
-      <p className="link-label-fixed"><strong>{label}</strong></p>
-      <p className="map-editor-drawer-hint">{sourceLabel} → {targetLabel}</p>
-      <KitPartActions {...actions} />
+      <LinkEditorFields {...props} />
     </div>
   );
 }
@@ -31,17 +40,25 @@ export function LinkReconnectionStatus({
   );
 }
 
-type KitPartActionsProps = {
+type LinkActions = {
+  connectionLabel?: string;
   onEditConnection?: () => void;
   onReverse?: () => void;
   reverseDisabled?: boolean;
   directionHistory?: ReactNode;
   editDisabled?: boolean;
+};
+type KitPartActionsProps = LinkActions & {
   onReturn: () => void;
   returnDisabled?: boolean;
 };
 
-export function KitPartActions({
+export function KitPartActions(props: KitPartActionsProps) {
+  return <PartActions {...props} />;
+}
+
+function PartActions({
+  connectionLabel = "接続を編集",
   onEditConnection,
   editDisabled,
   onReverse,
@@ -49,7 +66,7 @@ export function KitPartActions({
   directionHistory,
   onReturn,
   returnDisabled,
-}: KitPartActionsProps) {
+}: LinkActions & Partial<KitPartActionsProps>) {
   return (
     <div className="map-editor-drawer-actions kit-part-actions">
       {onEditConnection && (
@@ -59,14 +76,14 @@ export function KitPartActions({
           disabled={editDisabled}
           onClick={onEditConnection}
         >
-          接続を編集
+          {connectionLabel}
         </button>
       )}
       {onReverse && <button type="button" disabled={reverseDisabled} onClick={onReverse}>向きを反転</button>}
       {directionHistory}
-      <button type="button" disabled={returnDisabled} onClick={onReturn}>
+      {onReturn && <button type="button" disabled={returnDisabled} onClick={onReturn}>
         パレットに戻す
-      </button>
+      </button>}
     </div>
   );
 }

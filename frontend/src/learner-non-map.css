@@ -93,6 +93,85 @@
 .learner-survey-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .learner-survey small { font-size: 14px; }
 
+/* Keep short forms compact. Give the activity and read-only review their own space. */
+.session-page.is-learner.learner-non-map:has(.session-practice-card, .learner-completion) {
+  width: 100%;
+}
+
+.session-page.is-learner.learner-non-map:has(.session-practice-card, .learner-completion) > .session-card {
+  width: min(1120px, calc(100% - 48px));
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: clamp(24px, 5vh, 52px);
+}
+
+.session-page.is-learner.learner-non-map:has(.learner-completion) > .session-card {
+  width: min(1640px, calc(100% - 48px));
+  margin-top: 20px;
+  gap: 0;
+}
+
+.learner-completion,
+.completed-map-list,
+.completed-map-list > .map-study-preview,
+.completed-map-list li > div {
+  min-width: 0;
+}
+
+.learner-completion > .completed-map-list { margin-top: 12px; }
+.completed-map-list > h3 { margin: 0; }
+.completed-map-list > ul { margin: 8px 0 12px; }
+
+@media (min-width: 960px) {
+  .completed-map-list > ul { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 1199px) {
+    .completed-map-list li { flex-direction: column; align-items: stretch; }
+  }
+  .learner-completion > :is(h2, p) { display: inline; margin-right: 16px; }
+}
+
+.completed-map-list li:has([aria-pressed="true"]) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.completed-map-list .map-study-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.completed-map-list .map-study-preview > :is(h4, .map-study-controls, p) { margin: 0; }
+.completed-map-list .map-study-preview > :not(h4, .map-study-controls) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.completed-map-list .map-study-controls { flex-wrap: wrap; gap: 6px; }
+@media (min-width: 601px) {
+  .completed-map-list .map-study-preview > .map-study-controls { flex-wrap: nowrap; width: max-content; }
+  .completed-map-list .map-study-controls button { flex: none; white-space: nowrap; }
+}
+.session-page.is-learner.learner-non-map .completed-map-list .map-study-controls button {
+  width: auto;
+  min-width: min(44px, 100%);
+  padding-inline: 12px;
+}
+
+.completed-map-list .map-study-preview .concept-canvas-viewport {
+  flex: none;
+  height: clamp(360px, 70dvh, 980px);
+  max-height: none;
+}
+
+@media (max-width: 600px) {
+  .session-page.is-learner.learner-non-map:has(.session-practice-card, .learner-completion) > .session-card {
+    width: calc(100% - 24px);
+  }
+  .completed-map-list .map-study-preview { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+  .completed-map-list .map-study-preview .map-study-controls button:last-child { flex-grow: 1; }
+}
+
 .completed-map-list { margin-top: 20px; }
 .completed-map-list ul { display: grid; gap: 8px; padding: 0; list-style: none; }
 .completed-map-list li {

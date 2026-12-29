@@ -1,3 +1,4 @@
+import { confirmDiscardPartName, useDismissMapEditor } from "./useDismissMapEditor";
 import { conceptDeletion, linkDeletion, useMapDeletion } from "./useMapDeletion";
 import MergeReleaseDialog, { type MergeReleasePreview, type MergeReleaseSelection } from "./MergeReleaseDialog";
 import { planPracticeMergeRelease } from "./practice-merge-release";
@@ -174,7 +175,7 @@ export default function IntegrationPractice({
   }, [onComplete, progress, status]);
 
   function beginPracticeReconnection(link: MapLink, position: { x: number; y: number }, positionWasAutomaticallyAdjusted = false) {
-    if (linkCreation || reconnectionDraft) return;
+    if (readOnly || linkCreation || reconnectionDraft || !discardName()) return;
     setDrawer({ kind: "closed" });
     setReconnectionDraft({
       id: link.id,
@@ -262,6 +263,16 @@ export default function IntegrationPractice({
 
   const deletion = useMapDeletion([sessionId, progress, activeConcept, activeLink, kitDrafts], !active || readOnly || !!linkCreation || !!reconnectionDraft || !!releasePreview);
 
+  function discardName() {
+    return confirmDiscardPartName(activeConcept?.label ?? activeLink?.label, editLabel);
+  }
+  function dismissSelection() {
+    if (!discardName()) return false;
+    setDrawer({ kind: "closed" });
+    return true;
+  }
+  useDismissMapEditor(active && !readOnly && !editingLink && !releasePreview
+    ? activeConcept?.id ?? activeLink?.id : undefined, dismissSelection);
   function deleteSelection() {
     if ((!activeConcept && !activeLink) || activeConcept?.isMergeResult) return;
     const target = activeConcept
@@ -367,6 +378,13 @@ export default function IntegrationPractice({
     }))) throw new Error("取り込んだ概念を保存できませんでした。");
   }
 
+  function openCreation(kind: "add-concept" | "add-link") {
+    if (!discardName()) return;
+    if (kind === "add-concept") setConceptLabel("");
+    else setLinkLabel("");
+    setDrawer({ kind });
+  }
+
   const optionLabels = new Map(concepts.map((concept) => [
     concept.id, `${displayLabelsByConceptId.get(concept.id) ?? concept.label}（${practiceOriginLabel(concept)}）`,
   ]));
@@ -377,9 +395,9 @@ export default function IntegrationPractice({
         <LearnerMapActions withViewControls>
           <BoardTools beforeOpenMerge={beforeOpenMerge} mergeObscured={drawer.kind !== "closed"} mergeDisabled={editingLink}><div className="map-editor-tools" aria-label="マップ操作">
             <button type="button" disabled={readOnly || editingLink}
-              onClick={() => { setConceptLabel(""); setDrawer({ kind: "add-concept" }); }}>＋ 概念</button>
+              data-switch-editor onClick={() => openCreation("add-concept")}>＋ 概念</button>
             <button type="button" disabled={readOnly || editingLink}
-              onClick={() => { setLinkLabel(""); setDrawer({ kind: "add-link" }); }}>＋ リンク</button>
+              data-switch-editor onClick={() => openCreation("add-link")}>＋ リンク</button>
           </div></BoardTools>
           <LearnerMapViewActions zoomTargetRef={setZoomTarget} />
           <PracticeSaveStatus saved={saved} />
@@ -490,18 +508,19 @@ export default function IntegrationPractice({
                 })) ? id : "";
               }}
               onMapConceptSelect={(concept) => {
-                if (linkCreation || reconnectionDraft) return;
+                if (linkCreation || reconnectionDraft || activeConcept?.id === concept.id || !discardName()) return;
                 setReleaseFeedback("");
                 setEditLabel(concept.label);
                 setDrawer({ kind: "edit-concept", conceptId: concept.id });
               }}
               onMapLinkSelect={(link) => {
-                if (linkCreation || reconnectionDraft) return;
+                if (linkCreation || reconnectionDraft || activeLink?.id === link.id || !discardName()) return false;
                 setEditLabel(link.label);
                 setDrawer({ kind: "edit-link", linkId: link.id });
               }}
               learnerConnectionGestures
               selectedMapConceptId={activeConcept?.id}
+              selectedMapLinkId={activeLink?.id ?? null}
               fitRef={canvasTools}
               practiceReconnectionDraft={reconnectionDraft}
               onReconnectionStart={beginPracticeReconnection}
@@ -548,7 +567,8 @@ export default function IntegrationPractice({
           {drawer.kind !== "closed" && (
             <PracticeEditorDrawer
               drawer={drawer}
-              close={() => setDrawer({ kind: "closed" })}
+              close={dismissSelection}
+              conceptLabels={optionLabels}
               conceptLabel={conceptLabel}
               setConceptLabel={setConceptLabel}
               linkLabel={linkLabel}

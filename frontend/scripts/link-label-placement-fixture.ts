@@ -258,6 +258,7 @@ export async function setup(
   stress = false,
   practiceLong = false,
   runKind: "normal" | "rehearsal" | "REHEARSAL" = "REHEARSAL",
+  loadEvent: "load" | "domcontentloaded" = "load",
 ) {
   const practice = mode.startsWith("practice");
   const kind =
@@ -555,7 +556,7 @@ export async function setup(
     return ok({});
   });
   const open = async () => {
-    await page.goto(base + (practice ? "sessions/" + sid : "maps/" + mid));
+    await page.goto(base + (practice ? "sessions/" + sid : "maps/" + mid), { waitUntil: loadEvent });
     if (practice)
       await page.getByRole("button", { name: /練習を開く/ }).click({ timeout: 20_000 });
     const canvas = page.locator(scope).filter({ visible: true });
