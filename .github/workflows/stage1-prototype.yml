@@ -220,6 +220,9 @@ jobs:
         run: |
           export LEARNER_COMMANDS_OUTPUT="$RUNNER_TEMP/learner-commands-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           node --import tsx scripts/verify-learner-commands-browser.ts
+      - name: Integration practice kit return (item 71-3)
+        working-directory: frontend
+        run: node --import tsx scripts/verify-integration-kit-return.ts
       - name: Practice merge release (nesting and explicit link assignment)
         working-directory: frontend
         run: node --import tsx scripts/verify-practice-merge-release.ts
@@ -909,6 +912,16 @@ jobs:
           path: ${{ env.BOARD_DRAFT_CI_OUTPUT }}/summary.json
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Integration kit return and research export (20 synthetic learners)
+        run: |
+          export RUN_DELETION_MOCK_NAME="stage1_mock_run_delete_$(openssl rand -hex 4)"
+          export ITEM71_COHORT_OUTPUT="$RUNNER_TEMP/item71-research-export.json"
+          trap 'status=$?; node scripts/cleanup-run-deletion-mock.mjs || status=1; exit "$status"' EXIT
+          npm run db:mock --prefix backend -- create --name "$RUN_DELETION_MOCK_NAME" --mock-data-only
+          npm run db:mock --prefix backend -- migrate --name "$RUN_DELETION_MOCK_NAME"
+          test -s backend/dist/index.js
+          node --import ./backend/node_modules/tsx/dist/loader.mjs scripts/run-item71-cohort-mock.mjs
 
       - name: KB palette at browser zoom (15 focus and reference cases)
         working-directory: frontend

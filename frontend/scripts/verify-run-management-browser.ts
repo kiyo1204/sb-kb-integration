@@ -311,7 +311,7 @@ try {
     await hide.click();
     const hideMessage = await message;
     assert.match(hideMessage, /他の研究者の同じ実施区分の一覧からも外れます/);
-    assert.match(hideMessage, /元の区分へ復元できます。ただし、一度非表示にすると、復元後も完全削除はできません/);
+    assert.match(hideMessage, /元の区分へ復元できます。非表示にしても実施のデータは残ります/);
     await page.getByRole("status").filter({ hasText: "実施を非表示にしました" }).waitFor();
     await visibleRow.waitFor({ state: "hidden" });
 

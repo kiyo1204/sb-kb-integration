@@ -911,30 +911,40 @@ async function run(){
       [spareKitConcept.id]);
     const otherKitLinkItemId=kitParts.links.find(item=>item.kitLinkItemId!==kitLinkId)?.kitLinkItemId;
     assert.ok(otherKitLinkItemId);
-    const cascadedKitLink=await api<{id:string}>(
+    const returnedKitLink=await api<{id:string}>(
       `/maps/${integration.id}/kit-links/${otherKitLinkItemId}/import`,201,"POST",{
         sourceConceptId:current.concepts[0]!.id,targetConceptId:spareKitConcept.id,
       });
-    const cascadedKitLinkProvenance=await pool.query<{id:string}>(
+    const returnedKitLinkProvenance=await pool.query<{id:string}>(
       `SELECT id FROM link_provenance WHERE target_link_id=$1::uuid ORDER BY id`,
-      [cascadedKitLink.id]);
-    await api(`/concepts/${spareKitConcept.id}`,200,"DELETE",{});
+      [returnedKitLink.id]);
+    const beforeProtectedKitReturn=await api<MapData>(`/maps/${integration.id}`,200);
+    assert.equal((await api<{error:string}>(`/concepts/${spareKitConcept.id}`,409,"DELETE",{
+      returnToPalette:true,
+    })).error,"integration_kit_return_blocked");
+    const afterProtectedKitReturn=await api<MapData>(`/maps/${integration.id}`,200);
+    assert.deepEqual(afterProtectedKitReturn.concepts,beforeProtectedKitReturn.concepts);
+    assert.deepEqual(afterProtectedKitReturn.links,beforeProtectedKitReturn.links);
+    await api(`/links/${returnedKitLink.id}`,200,"DELETE",{returnToPalette:true});
+    await api(`/concepts/${spareKitConcept.id}`,200,"DELETE",{returnToPalette:true});
     assert.equal((await api<MapData>(`/maps/${integration.id}`,200)).links
-      .some(item=>item.id===cascadedKitLink.id),false);
+      .some(item=>item.id===returnedKitLink.id),false);
     await runUndoRedo(integration.id,"UNDO");
-    let afterKitCascadeUndo=await api<MapData>(`/maps/${integration.id}`,200);
-    assert.ok(afterKitCascadeUndo.concepts.some(item=>item.id===spareKitConcept.id));
-    assert.ok(afterKitCascadeUndo.links.some(item=>item.id===cascadedKitLink.id));
+    await runUndoRedo(integration.id,"UNDO");
+    let afterKitReturnHistory=await api<MapData>(`/maps/${integration.id}`,200);
+    assert.ok(afterKitReturnHistory.concepts.some(item=>item.id===spareKitConcept.id));
+    assert.ok(afterKitReturnHistory.links.some(item=>item.id===returnedKitLink.id));
     assert.deepEqual(await pool.query<{id:string}>(
       `SELECT id FROM concept_provenance WHERE target_concept_id=$1::uuid ORDER BY id`,
       [spareKitConcept.id]),spareKitConceptProvenance);
     assert.deepEqual(await pool.query<{id:string}>(
       `SELECT id FROM link_provenance WHERE target_link_id=$1::uuid ORDER BY id`,
-      [cascadedKitLink.id]),cascadedKitLinkProvenance);
+      [returnedKitLink.id]),returnedKitLinkProvenance);
     await runUndoRedo(integration.id,"REDO");
-    afterKitCascadeUndo=await api<MapData>(`/maps/${integration.id}`,200);
-    assert.equal(afterKitCascadeUndo.concepts.some(item=>item.id===spareKitConcept.id),false);
-    assert.equal(afterKitCascadeUndo.links.some(item=>item.id===cascadedKitLink.id),false);
+    await runUndoRedo(integration.id,"REDO");
+    afterKitReturnHistory=await api<MapData>(`/maps/${integration.id}`,200);
+    assert.equal(afterKitReturnHistory.concepts.some(item=>item.id===spareKitConcept.id),false);
+    assert.equal(afterKitReturnHistory.links.some(item=>item.id===returnedKitLink.id),false);
     const mergeFirst=await api<{id:string}>(`/maps/${integration.id}/concepts`,201,"POST",{
       label:"Merge元A",positionX:1200,positionY:140,
     });

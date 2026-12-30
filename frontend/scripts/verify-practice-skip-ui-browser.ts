@@ -430,7 +430,7 @@ async function test(channel: string, width: number) {
     assert.ok(await start.isDisabled());
     status = "COMPLETED";
     await page.reload();
-    await page.getByText("活動が完了しました", { exact: true }).waitFor();
+    await page.getByText("活動が完了しました。", { exact: true }).waitFor();
     await page.keyboard.press(shortcut);
     assert.equal(await dialog.isVisible(), false);
     assert.equal(post, 0);

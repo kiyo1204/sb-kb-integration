@@ -293,7 +293,7 @@ try {
       region = page.getByRole("region", { name: "保存済みリンクの接続編集" });
     const editConnectionButton = page
       .getByRole("complementary", { name: "マップ編集", exact: true })
-      .getByRole("button", { name: "接続を編集", exact: true });
+      .getByRole("button", { name: "接続を解除", exact: true });
     const disconnectSbButton = page.getByRole("complementary", { name: "マップ編集", exact: true }).getByRole("button", { name: "接続を解除", exact: true });
     await page.evaluate(() => {
       const targetWindow = window as Window & {
@@ -676,7 +676,7 @@ try {
       .dblclick();
     await page
       .getByText(
-        "接続編集中のリンクを完成または取消してから、別の接続を編集してください。",
+        "接続編集中のリンクを完成または取り消してから、別の接続を編集してください。",
         { exact: true },
       )
       .waitFor();
@@ -1168,7 +1168,7 @@ try {
       assert.equal(await page.locator(".is-reconnecting").count(), 0);
       assert.equal(
         await page
-          .getByRole("button", { name: /^(接続を編集|接続を解除)$/ })
+          .getByRole("button", { name: /^接続を解除$/ })
           .count(),
         0,
       );

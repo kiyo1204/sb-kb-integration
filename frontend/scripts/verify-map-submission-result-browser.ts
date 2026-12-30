@@ -3678,7 +3678,7 @@ try {
           assert.equal(sameMap, scenario !== "success");
           const finished =
             (await page
-              .getByRole("heading", { name: "活動が完了しました", exact: true })
+              .getByRole("heading", { name: "活動が完了しました。", exact: true })
               .count()) > 0;
           if (!submitted && /既に提出|すでに提出/.test(message)) {
             await page.screenshot({ path: join(output, scenarioKey + ".png") });
@@ -3819,7 +3819,7 @@ try {
             .waitFor();
           assert.equal(
             await page
-              .getByRole("heading", { name: "活動が完了しました", exact: true })
+              .getByRole("heading", { name: "活動が完了しました。", exact: true })
               .count(),
             0,
           );

@@ -40,10 +40,11 @@ type Run = {
   state: string;
   registeredSessions: number;
   endedAt?: string | null;
+  hidden?: boolean;
   visibilityRevision?: number;
 };
 type PreviewTarget = Pick<Run, "id" | "name" | "runKind" | "createdAt" |
-  "materialTitle" | "materialVersion" | "catalogVersionId"> & {
+  "materialTitle" | "materialVersion" | "catalogVersionId" | "hidden" | "visibilityRevision"> & {
   state?: "PREPARING" | "ENDED";
   counts?: Record<string, number>;
 };
@@ -78,6 +79,11 @@ function recoveryHref(returnHref: string, target?: string) {
     + returnHref.slice(listPath.length);
 }
 
+function visibilityLabel(run: Run) {
+  if (!run.visibilityRevision) return null;
+  return <><dt>一覧での表示</dt><dd>{run.hidden ? "非表示中" : "復元済み"}</dd></>;
+}
+
 function matchesPreview(proof: PreviewTarget, run: Run, usedRuns: boolean) {
   const matchesTarget = proof.id === run.id && proof.name === run.name && proof.runKind === run.runKind &&
     Date.parse(proof.createdAt) === Date.parse(run.createdAt) &&
@@ -85,6 +91,10 @@ function matchesPreview(proof: PreviewTarget, run: Run, usedRuns: boolean) {
     proof.materialVersion === run.materialVersion;
   if (!matchesTarget) return false;
   if (!usedRuns) return run.state === "PREPARING" && run.registeredSessions === 0;
+  if (run.visibilityRevision !== (proof.visibilityRevision ?? 0) ||
+      run.hidden !== (proof.hidden ?? false)) return false;
+  if (run.visibilityRevision && (typeof proof.hidden !== "boolean" ||
+      proof.counts?.experiment_run_visibility !== 1)) return false;
   return proof.state === run.state && (run.state === "PREPARING" || run.state === "ENDED") &&
     !!proof.counts && Number.isSafeInteger(proof.counts.sessions) &&
     Object.values(proof.counts).every((count) => Number.isSafeInteger(count) && count >= 0);
@@ -132,6 +142,7 @@ const unknownResult = "削除結果を確認できません。削除を再操作
 const protectedReasons: Record<string, string> = {
   run_delete_started: "開始・終了の履歴がある実施は保護されています。",
   run_delete_has_registration: "参加者の登録・取消履歴がある実施は保護されています。",
+  run_delete_stale: "実施の情報が変わったか、確認の有効期限が切れました。実施詳細を開き直してください。",
   run_delete_has_visibility: "非表示・復元の履歴がある実施は保護されています。",
   run_delete_records_protected: "関連する記録がある実施は保護されています。",
 };
@@ -179,7 +190,9 @@ export default function RunDeletionActions({
   }, [target]);
 
   if (!availability) return null;
-  const usedEligible = availability.usedRuns === true && run?.visibilityRevision === 0 &&
+  const usedEligible = availability.usedRuns === true && run !== undefined &&
+    typeof run.hidden === "boolean" && Number.isSafeInteger(run.visibilityRevision) &&
+    (run.visibilityRevision ?? -1) >= (run.hidden ? 1 : 0) &&
     (run.state === "PREPARING" || run.state === "ENDED");
   const canStart = !recoveryOnly && availability.deletion && (eligible || usedEligible) && run?.id === target &&
     hold === null && !serverPending;
@@ -188,7 +201,7 @@ export default function RunDeletionActions({
       <h2 id="run-deletion-heading">{recoveryOnly ? "照会する受付" : "実施の削除"}</h2>
       {recoveryOnly
         ? <p>対象の実施IDを指定するか、権限付きの発行履歴から実施を選んでください。</p>
-        : <p>非表示にした実施は記録が残り、一覧に戻せます。一度非表示にした実施は復元後も完全削除できません。</p>}
+        : <p>非表示にした実施は一覧に戻せます。完全削除すると、この画面からは元に戻せません。</p>}
       {recoveryOnly && <form className="run-deletion-fields" onSubmit={(event) => {
         event.preventDefault();
         const entered = new FormData(event.currentTarget).get("runId");
@@ -212,6 +225,7 @@ export default function RunDeletionActions({
             <dt>対象の実施</dt><dd>{run.name}（{run.id}）</dd>
             <dt>状態</dt><dd>{run.endedAt || run.state === "ENDED"
               ? "終了済み" : run.state === "RUNNING" ? "開始済み" : run.state === "PREPARING" ? "準備中" : "確認が必要"}</dd>
+            {visibilityLabel(run)}
             <dt>参加者登録</dt><dd>登録中 {run.registeredSessions} 件。{hasRegistrationHistory || run.registeredSessions > 0
               ? "登録・取消履歴あり" : "登録・取消履歴なし"}</dd>
             <dt>研究記録</dt><dd>{usedEligible
@@ -220,12 +234,16 @@ export default function RunDeletionActions({
               ? "実施を終了して参加者の更新を停止した後、完全削除を確認できます。"
               : eligible
               ? "この操作の対象は、使用履歴のない実施です。サーバーで条件を再確認します。"
-              : "登録・開始・終了・非表示・復元の履歴がある実施や、条件を確認できない実施は完全削除できません。"}</dd>
+              : "現在の設定では、この実施は完全削除の対象外です。"}</dd>
             <dt>教材・他の実施</dt><dd>固定した教材版、キット、ゴールマップ、他の実施は削除対象外です。</dd>
           </dl>
         </details>
       )}
       {!availability.deletion && <p>完全削除は現在停止しています。</p>}
+      {availability.deletion && run?.state === "RUNNING" &&
+        <p>実施中は完全削除できません。</p>}
+      {availability.deletion && usedEligible && !!run.visibilityRevision &&
+        <p>この実施は{run.hidden ? "非表示中" : "復元済み"}です。完全削除すると非表示・復元の記録も消えます。</p>}
       <div className="run-deletion-actions">
         {canStart && <button ref={deleteEntry} type="button" className="run-deletion-entry" onClick={() => setDialog("delete")}>完全削除の確認</button>}
         <button ref={recoveryEntry} type="button" onClick={() => setDialog("recovery")}>削除結果・発行履歴の照会</button>
@@ -517,6 +535,7 @@ function DeletionDialog({
       <h2 id="run-deletion-title">{confirmed ? "削除結果" : recovery ? "削除結果・発行履歴の照会" : "実施の完全削除を確認"}</h2>
       <dl className="run-deletion-facts">
         {run && <><dt>実施名</dt><dd>{run.name}</dd><dt>実施区分</dt><dd>{runListLabels[run.runKind]}</dd>
+          {visibilityLabel(run)}
           <dt>固定教材版</dt><dd>{run.materialTitle}（教材版 {run.materialVersion}）</dd>
           <dt>作成日時（日本時間）</dt><dd>{date(run.createdAt)}</dd>
           <dt>実施状態</dt><dd>{run.state === "PREPARING" ? "準備中" : run.state === "RUNNING" ? "実施中" : run.state === "ENDED" ? "終了済み" : "未対応の状態"}</dd>
@@ -571,6 +590,8 @@ function DeletionDialog({
             <dt>概念・リンク</dt><dd>{(prepared.target.counts.concepts ?? 0) + (prepared.target.counts.links ?? 0)}件</dd>
             <dt>操作履歴・研究イベント</dt><dd>{(prepared.target.counts.map_operation_logs ?? 0) + (prepared.target.counts.research_events ?? 0)}件</dd>
             <dt>アンケート・評価回答</dt><dd>{(prepared.target.counts.survey_answers ?? 0) + (prepared.target.counts.assessment_answers ?? 0)}件</dd>
+            {prepared.target.visibilityRevision !== undefined &&
+              <><dt>非表示・復元の記録</dt><dd>{prepared.target.counts.experiment_run_visibility}件</dd></>}
             <dt>削除対象の合計行数</dt><dd>{Object.values(prepared.target.counts).reduce((total, count) => total + count, 0) + 2}件</dd>
           </dl>}
           <label>削除理由<select value={reason} disabled={busy} onChange={(event) => {

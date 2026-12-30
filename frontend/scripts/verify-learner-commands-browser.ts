@@ -196,7 +196,7 @@ try {
   });
 
   for (const [activity, heading] of [
-    ["waiting", "実施の開始を待っています"], ["intro", "活動の案内"], ["completed", "活動が完了しました"],
+    ["waiting", "実施の開始を待っています"], ["intro", "活動の案内"], ["completed", "活動が完了しました。"],
     ["ended", "実施は終了しました"], ["stale", "この画面では利用できません"],
   ] as const) {
     await run(activity + "-switch", 1366, false, async page => {

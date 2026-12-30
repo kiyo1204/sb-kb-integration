@@ -1861,9 +1861,9 @@ learnerFlow: try {
     await kbLink.click();
     await expect(kbDrawer.locator(".link-label-fixed")).toBeVisible();
     await expect(kbDrawer.locator(".map-editor-drawer-hint")).toContainText(" → ");
-    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を編集", "向きを反転", "パレットに戻す"]);
+    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を解除", "向きを反転", "パレットに戻す"]);
     await page.screenshot({ path: join(dir, "item35-production-kb-link-drawer.png"), fullPage: true });
-    await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
+    await kbDrawer.getByRole("button", { name: "接続を解除", exact: true }).click();
   };
   await beginKBLinkEdit();
   const reconnect = kbCanvas.locator(".link-connector.is-reconnecting");
@@ -2301,7 +2301,7 @@ learnerFlow: try {
       type: string;
       status: string;
       sessionProtocolKey: string;
-      concepts: { id: string; isMergeResult: boolean; isSeed: boolean; positionX: number; positionY: number }[];
+      concepts: { id: string; isMergeResult: boolean; isSeed: boolean; positionX: number; positionY: number; kitConceptItemId?: string }[];
     };
   };
   const [mergedMap] = await Promise.all([readIntegrationMap(), page.reload()]);
@@ -2319,7 +2319,7 @@ learnerFlow: try {
   await assertKitConceptUsed("reload");
 
   const addConcept = page.getByRole("button", { name: "＋ 概念", exact: true });
-  const deleteConcept = async (id: string, expectedLabel: string, releaseMerge = false) => {
+  const removeKitConcept = async (id: string, expectedLabel: string, releaseMerge = false) => {
     const node = conceptNode(id);
     await node.waitFor();
     await expect(addConcept).toBeEnabled();
@@ -2331,12 +2331,12 @@ learnerFlow: try {
     await drawer.getByRole("heading", { name: "概念を編集", exact: true }).waitFor();
     const nameField = drawer.getByLabel("概念名", { exact: true });
     await expect(nameField).toHaveValue(expectedLabel);
-    const deleteButton = drawer.getByRole("button", { name: releaseMerge ? "マージを解除" : "削除", exact: true });
+    const deleteButton = drawer.getByRole("button", { name: releaseMerge ? "マージを解除" : "パレットに戻す", exact: true });
     await deleteButton.waitFor();
     const canDelete = await deleteButton.isEnabled();
     console.log(JSON.stringify({ check: "integration-concept-selection", mapId: integrationMapId, conceptId: id,
       label: await nameField.inputValue(), canDelete }));
-    assert.ok(canDelete, `the selected editor concept ${id} can be deleted`);
+    assert.ok(canDelete, `the selected editor concept ${id} can be released or returned`);
     const request = page.waitForResponse((r) =>
       r.request().method() === "DELETE" && new URL(r.url()).pathname === `/api/concepts/${id}`,
     );
@@ -2347,11 +2347,12 @@ learnerFlow: try {
       await confirmation.getByRole("button", { name: "解除を確定", exact: true }).click();
     } else {
       await deleteButton.click();
-      const dialog = page.getByRole("dialog", { name: "概念を削除しますか？", exact: true });
+      const dialog = page.getByRole("dialog", { name: "概念をパレットに戻しますか？", exact: true });
       await expect(dialog).toContainText(expectedLabel);
-      await dialog.getByRole("button", { name: "削除する", exact: true }).click();
+      await dialog.getByRole("button", { name: "パレットに戻す", exact: true }).click();
     }
     const response = await request;
+    assert.equal(response.request().postDataJSON().returnToPalette, !releaseMerge);
     const deleted = await response.json() as { id?: string; mergeReleased?: boolean; error?: string };
     console.log(JSON.stringify({ check: "integration-concept-deletion", conceptId: id,
       status: response.status(), mergeReleased: deleted.mergeReleased, error: deleted.error }));
@@ -2362,7 +2363,7 @@ learnerFlow: try {
     // The refreshed map can render while the drawer still awaits history.
     await drawer.waitFor({ state: "detached" });
   };
-  const [releasedMap] = await Promise.all([readIntegrationMap(), deleteConcept(mergeToRelease, mergedConceptLabel, true)]);
+  const [releasedMap] = await Promise.all([readIntegrationMap(), removeKitConcept(mergeToRelease, mergedConceptLabel, true)]);
   assert.equal(releasedMap.id, integrationMapId);
   assert.equal(releasedMap.status, "DRAFT");
   assert.ok(releasedMap.concepts.every((concept) => concept.id !== mergeToRelease),
@@ -2372,6 +2373,7 @@ learnerFlow: try {
   assert.deepEqual(restoredIds, originalConceptIds, "the saved map restores both original concept IDs");
   const restoredKitConcept = releasedMap.concepts.find((concept) => concept.id === initialKitPlacement);
   assert.ok(restoredKitConcept);
+  assert.equal(restoredKitConcept.kitConceptItemId, kitConcept.kitConceptItemId);
   assert.deepEqual([restoredKitConcept.positionX, restoredKitConcept.positionY],
     edgePlacements.get(initialKitPlacement), "reloading and releasing the merge preserves the saved edge placement");
   await conceptNode(sbConcept.id).waitFor();
@@ -2379,7 +2381,7 @@ learnerFlow: try {
   console.log(JSON.stringify({ check: "integration-merge-release", mergeId: mergeToRelease,
     expectedIds: originalConceptIds, restoredIds }));
   await assertKitConceptUsed("merge release");
-  await deleteConcept(initialKitPlacement, kitConcept.label);
+  await removeKitConcept(initialKitPlacement, kitConcept.label);
   await page.reload();
   await conceptNode(sbConcept.id).waitFor();
   await showIntegrationKit();

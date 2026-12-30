@@ -760,7 +760,7 @@ try {
   } else {
     await page.locator(saved + " .link-connector-label").dblclick();
     assert.equal(await page.locator(".is-reconnecting").count(), 0);
-    assert.equal(await page.getByRole("button", { name: /^(接続を編集|接続を解除)$/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /^接続を解除$/ }).count(), 0);
   }
   console.log(
     "PASS real learner Map browser: pending retention and completed links through node create, reload, reconnect; navigation clears temporary state; create/reload, reconnect/reload, Esc then pointerup unchanged, separate cancellation telemetry",

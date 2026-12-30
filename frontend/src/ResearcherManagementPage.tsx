@@ -569,7 +569,7 @@ function ManagementDialog({
           : notice
             ? error
               ? "登録状況を確認してください"
-              : "操作が完了しました"
+              : "操作が完了しました。"
             : title}
       </h2>
       {target && (

@@ -869,7 +869,7 @@ function SessionDashboard({
           </div>
         )}
 
-        {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.status === "COMPLETED" && <section className={isLearner ? "learner-completion" : undefined} aria-label="P08 完了・待機"><h2>活動が完了しました</h2><p>研究者の指示をお待ちください。</p>{isLearner && <CompletedSessionMaps sessionId={sessionId} integrationNodeColorMode={flow.session.integrationNodeColorMode} />}</section>}
+        {flow.session.protocolKey === "SBKB_INTEGRATION_V1" && flow.session.status === "COMPLETED" && <section className={isLearner ? "learner-completion" : undefined} aria-label="P08 完了・待機"><h2>活動が完了しました。</h2><p>研究者の指示をお待ちください。</p>{isLearner && <CompletedSessionMaps sessionId={sessionId} integrationNodeColorMode={flow.session.integrationNodeColorMode} />}</section>}
         {flow.session.status === "IN_PROGRESS" && !current && (
           <div className="session-current-panel"><h2>全活動が完了しています</h2></div>
         )}
