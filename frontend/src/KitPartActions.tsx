@@ -41,7 +41,6 @@ export function LinkReconnectionStatus({
 }
 
 type LinkActions = {
-  connectionLabel?: string;
   onEditConnection?: () => void;
   onReverse?: () => void;
   reverseDisabled?: boolean;
@@ -58,7 +57,6 @@ export function KitPartActions(props: KitPartActionsProps) {
 }
 
 function PartActions({
-  connectionLabel = "接続を編集",
   onEditConnection,
   editDisabled,
   onReverse,
@@ -76,7 +74,7 @@ function PartActions({
           disabled={editDisabled}
           onClick={onEditConnection}
         >
-          {connectionLabel}
+          接続を解除
         </button>
       )}
       {onReverse && <button type="button" disabled={reverseDisabled} onClick={onReverse}>向きを反転</button>}

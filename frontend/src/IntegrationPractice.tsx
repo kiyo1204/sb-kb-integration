@@ -273,11 +273,15 @@ export default function IntegrationPractice({
   }
   useDismissMapEditor(active && !readOnly && !editingLink && !releasePreview
     ? activeConcept?.id ?? activeLink?.id : undefined, dismissSelection);
+  const returnKitConcept = !!activeConcept?.kitConceptItemId && !activeConcept.isMergeResult;
+  const returnKitLink = !!activeLink?.kitLinkItemId;
+  const linkedKitPart = !!activeConcept && links.some((link) => (returnKitConcept || !!link.kitLinkItemId) &&
+    (link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id));
   function deleteSelection() {
-    if ((!activeConcept && !activeLink) || activeConcept?.isMergeResult) return;
+    if ((!activeConcept && !activeLink) || activeConcept?.isMergeResult || linkedKitPart) return;
     const target = activeConcept
-      ? { ...conceptDeletion(activeConcept, links, false, displayLabelsByConceptId), unsavedName: editLabel !== activeConcept.label }
-      : linkDeletion(activeLink!, concepts, false, !activeLink!.kitLinkItemId && editLabel !== activeLink!.label, displayLabelsByConceptId);
+      ? { ...conceptDeletion(activeConcept, links, returnKitConcept, displayLabelsByConceptId), unsavedName: editLabel !== activeConcept.label }
+      : linkDeletion(activeLink!, concepts, returnKitLink, !activeLink!.kitLinkItemId && editLabel !== activeLink!.label, displayLabelsByConceptId);
     deletion.ask(target, () => {
       if (!editMap((current) => ({
         ...current,
@@ -584,6 +588,8 @@ export default function IntegrationPractice({
               {...direction}
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
+              returnKitPart={returnKitConcept || returnKitLink}
+              deleteBlocked={linkedKitPart}
               releaseMerge={openMergeRelease}
               releaseFeedback={releaseFeedback}
             />

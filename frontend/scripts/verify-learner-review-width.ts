@@ -165,6 +165,8 @@ try {
       completed = true;
       await page.reload();
       await page.getByRole("button", { name: "Scratch-Buildを開く" }).waitFor();
+      await expect(page.getByRole("heading", { name: "活動が完了しました。", exact: true })).toBeVisible();
+      await expect(page.getByText("研究者の指示をお待ちください。", { exact: true })).toBeVisible();
       await snapshot("complete");
       await page.getByRole("button", { name: "Scratch-Buildを開く" }).click();
       const preview = page.locator(".map-study-preview");

@@ -480,6 +480,7 @@ type MapConceptRow = {
   isMergeResult: boolean;
   isSeed: boolean;
   hasKbKitOrigin: boolean | null;
+  kitConceptItemId: string | null;
 };
 
 type MapLinkRow = {
@@ -6265,6 +6266,22 @@ app.delete("/api/links/:linkId", async (request, response) => {
         toLinkSnapshot(current),
       ]);
 
+      if (map.mapType === "INTEGRATION") {
+        const imported = currentWithProvenance.provenance.some((origin) => origin.relationType === "IMPORTED_FROM");
+        const returning = (body as Record<string, unknown>).returnToPalette === true;
+        if (imported || returning) {
+          const part = imported && returning && principalOf(response).role === "learner" &&
+            await client.query(
+              `SELECT 1 FROM maps m JOIN kit_link_items item ON item.kit_definition_id = m.kit_definition_id
+               JOIN link_provenance p ON p.source_link_id = item.source_link_id
+               WHERE m.id = $2 AND p.target_link_id = $1 AND p.relation_type = 'IMPORTED_FROM'`,
+              [linkId, mapId],
+            );
+          if (!part || !part.rowCount)
+            throw new KBMapPolicyError("integration_kit_return_blocked", "現在のキット由来のリンクは、参加者本人がパレットに戻してください。");
+        }
+      }
+
       const result = await client.query<{ id: string }>(
         `
           DELETE FROM links
@@ -6623,7 +6640,7 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
     const deletedConcept = await withTransaction(async (client) => {
       const map = await lockMapForConcept(client, conceptId);
       if (!map) return null;
-      const returningKitPart = map.mapType === "KB" &&
+      const returningKitPart = (map.mapType === "KB" || map.mapType === "INTEGRATION") &&
         (body as Record<string, unknown>).returnToPalette === true;
       if (returningKitPart) {
         if (principalOf(response).role !== "learner") {
@@ -6637,7 +6654,7 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
       const current = await getConceptForUpdate(client, conceptId, mapId);
       if (!current) return null;
       ensureConceptActive(current);
-      if (returningKitPart) {
+      if (returningKitPart && map.mapType === "KB") {
         const part = await client.query<{ connected: boolean }>(
           `SELECT EXISTS (SELECT 1 FROM links WHERE map_id = $2
                 AND (source_concept_id = $1 OR target_concept_id = $1)) AS connected
@@ -6663,6 +6680,32 @@ app.delete("/api/concepts/:conceptId", async (request, response) => {
         `,
         [conceptId],
       );
+      if (map.mapType === "INTEGRATION") {
+        const { rows: [origin] } = await client.query<{
+          imported: boolean; assignedPart: boolean; connected: boolean; kitLinkConnected: boolean;
+        }>(
+          `SELECT EXISTS (SELECT 1 FROM concept_provenance p
+                     WHERE p.target_concept_id=$1 AND p.relation_type='IMPORTED_FROM') AS imported,
+                  EXISTS (SELECT 1 FROM maps m JOIN kit_concept_items item ON item.kit_definition_id=m.kit_definition_id
+                     JOIN concept_provenance p ON p.source_concept_id=item.source_concept_id
+                     WHERE m.id=$2 AND p.target_concept_id=$1 AND p.relation_type='IMPORTED_FROM') AS "assignedPart",
+                  EXISTS (SELECT 1 FROM links l WHERE l.map_id=$2 AND $1 IN (l.source_concept_id,l.target_concept_id)) AS connected,
+                  EXISTS (SELECT 1 FROM links l JOIN link_provenance p ON p.target_link_id=l.id
+                     WHERE l.map_id=$2 AND $1 IN (l.source_concept_id,l.target_concept_id)
+                       AND p.relation_type='IMPORTED_FROM') AS "kitLinkConnected"`,
+          [conceptId, mapId],
+        );
+        if (returningKitPart && mergeChildren.rows[0]?.isReferenced)
+          throw new KBMapPolicyError("integration_kit_return_blocked", "先に概念のマージを解除してください。");
+        if ((origin.imported || returningKitPart) && !(returningKitPart && origin.assignedPart))
+          throw new KBMapPolicyError("integration_kit_return_blocked", "現在のキット由来の概念は、パレットに戻してください。");
+        if (returningKitPart && origin.connected)
+          throw new KBMapPolicyError("integration_kit_return_blocked", "先に接続を外すか、接続しているリンクを取り除いてください。");
+        // Merge release preserves/remaps links in history; protect only a
+        // concept deletion which would otherwise cascade to a kit link.
+        if (!mergeChildren.rows[0]?.isReferenced && origin.kitLinkConnected)
+          throw new KBMapPolicyError("integration_kit_return_blocked", "接続しているキット由来のリンクを先にパレットに戻してください。");
+      }
       const selection = (body as Record<string, unknown>).mergeRelease;
       const expected = (body as Record<string, unknown>).expectedDeletion;
       if (expected !== undefined) {
@@ -7137,7 +7180,15 @@ app.get("/api/maps/:mapId", async (request, response) => {
             WHERE merged_source.merged_into_concept_id = c.id
           ) AS "isMergeResult", EXISTS(SELECT 1 FROM seeded_map_concepts seed WHERE seed.concept_id=c.id) AS "isSeed",
           CASE WHEN EXISTS (SELECT 1 FROM color_scope)
-            THEN origin.id IS NOT NULL END AS "hasKbKitOrigin"
+            THEN origin.id IS NOT NULL END AS "hasKbKitOrigin",
+          CASE WHEN m.type='INTEGRATION' THEN (
+            SELECT item.id
+            FROM concept_provenance p
+            JOIN kit_concept_items item ON item.source_concept_id=p.source_concept_id
+            WHERE p.target_concept_id=c.id AND p.relation_type='IMPORTED_FROM'
+              AND item.kit_definition_id=m.kit_definition_id
+            ORDER BY item.id LIMIT 1
+          ) END AS "kitConceptItemId"
         FROM maps AS m
         LEFT JOIN kit_definitions AS kit ON kit.id = m.kit_definition_id
         LEFT JOIN LATERAL (
@@ -7335,6 +7386,7 @@ app.get("/api/maps/:mapId", async (request, response) => {
                 updatedAt: row.conceptUpdatedAt,
                 isMergeResult: row.isMergeResult, isSeed: (row as typeof row & {isSeed:boolean}).isSeed,
                 ...(row.hasKbKitOrigin !== null && { hasKbKitOrigin: row.hasKbKitOrigin }),
+                ...(row.kitConceptItemId && { kitConceptItemId: row.kitConceptItemId }),
               },
             ],
       ),

@@ -565,20 +565,28 @@ try {
       .find((c) => c.id === imported[0].id)!
       .provenance.some((p) => p.relationType === "IMPORTED_FROM"),
   );
-  await request(`/concepts/${imported[1].id}`, 200, "DELETE", {});
+  assert.equal((await request(`/concepts/${imported[1].id}`, 409, "DELETE", {
+    returnToPalette: true,
+  })).error, "integration_kit_return_blocked");
+  assert.deepEqual(graph(await dbState(id)), withImported);
+  await request(`/links/${il.id}`, 200, "DELETE", { returnToPalette: true });
+  await request(`/concepts/${imported[1].id}`, 200, "DELETE", { returnToPalette: true });
   await checkpoint(s.id, id);
   assert.equal(
     (await pool.query("SELECT 1 FROM links WHERE id=$1", [il.id])).rowCount,
     0,
   );
   await undo(id, "UNDO");
+  await undo(id, "UNDO");
   assert.deepEqual(
     graph(await checkpoint(s.id, id)),
     withImported,
-    "Undo restores IDs/positions/provenance of cascaded Kit link",
+    "Undo restores IDs/positions/provenance of returned Kit parts",
   );
   await undo(id, "REDO");
+  await undo(id, "REDO");
   await checkpoint(s.id, id);
+  await undo(id, "UNDO");
   await undo(id, "UNDO");
   assert.deepEqual(graph(await checkpoint(s.id, id)), withImported);
   await request(`/links/${l.id}`, 200, "DELETE", {});

@@ -106,11 +106,23 @@ export async function verifyRunDeletionMockContract(client: PoolClient) {
   const latest = (await client.query<{ present: boolean }>(
     "SELECT to_regclass('public.pgmigrations') IS NOT NULL AS present",
   )).rows[0]?.present;
-  const migrated = latest && (await client.query<{ applied: boolean }>(
-    "SELECT count(*)=1 AS applied FROM public.pgmigrations WHERE name=$1",
-    ["1791385800000_authorize_experiment_run_data_deletion"],
-  )).rows[0]?.applied;
-  const expectedForMigration = migrated ? "2a982e66276b9bd1f7a56385a6a11443e565ee98ad2e29054445f788d46387a5" : expected;
+  const applied = latest ? (await client.query<{ name: string }>(
+    "SELECT name FROM public.pgmigrations ORDER BY id",
+  )).rows.map(({ name }) => name) : [];
+  const usedDeletion = "1791385800000_authorize_experiment_run_data_deletion";
+  const visibility = "1791386000000_allow_run_visibility_history_deletion";
+  let expectedForMigration = applied.filter((name) => name === usedDeletion).length === 1
+    ? "2a982e66276b9bd1f7a56385a6a11443e565ee98ad2e29054445f788d46387a5"
+    : expected;
+  if (applied.includes(visibility) || applied.length >= 66) {
+    // Pin the reviewed ledger and catalog independently. Migration times and
+    // installation-specific IDs are deliberately excluded.
+    const ledger = createHash("sha256").update(JSON.stringify(applied)).digest("hex");
+    if (applied.length !== 66 || applied.at(-1) !== visibility ||
+        ledger !== "efeee54127554562b82bc685b28f3cb1a510aa1d004676336c1355de6ec76319")
+      throw new Error("unexpected_run_deletion_mock_contract");
+    expectedForMigration = "3de72a76e2659b792582652e734785df7cbe428ff98e743e3cfef02c4df3f617";
+  }
   if ((await runDeletionMockFingerprint(client)) !== expectedForMigration)
     throw new Error("unexpected_run_deletion_mock_contract");
 }

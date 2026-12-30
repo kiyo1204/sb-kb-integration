@@ -107,9 +107,6 @@ export function AccessCodeEntry({
       </form>
       {pending && <p className="access-notice" role="status">コードを確認しています…</p>}
       {revocationMessage && <p className="access-notice run-deletion-logout-status" role="status">{revocationMessage}</p>}
-      <footer className="home-development-note">
-        学習者にはセッション専用コードを渡してください。研究者コードは共有しないでください。
-      </footer>
     </AccessScreen>
   );
 }

@@ -207,8 +207,51 @@ async function scenarios(db, base, token) {
     await issuer.approve(request,issuerId);
     return {...await store.exchange(request,tabProof),tabProof};
   }
-  const restoredAuth=await credential(restored,deleteStore,"DELETE");
-  await assert.rejects(deleteStore.preview(restored.id,restoredAuth),{message:"run_delete_records_protected"});
+  const hidden = await newRun("hidden deletion");
+  const changeHidden = (hidden, expectedRevision) =>
+    api(hiddenPath, "PUT", { hidden, expectedRevision });
+  const hiddenPath = path + "/" + hidden.id + "/visibility";
+  await changeHidden(true, 0);
+  const hiddenAuth = await credential(hidden, deleteStore, "DELETE");
+  // Exercise the same migrated schema in all reception modes. Only the
+  // disposable cluster authorized at startup is used for these switches.
+  try {
+    await db.query("UPDATE run_deletion.control SET enabled=false WHERE singleton");
+    await assert.rejects(deleteStore.preview(hidden.id, hiddenAuth), { message: "run_delete_disabled" });
+    await db.query("UPDATE run_deletion.control SET enabled=true,used_runs_enabled=false WHERE singleton");
+    await assert.rejects(deleteStore.preview(hidden.id, hiddenAuth), { message: "run_delete_has_visibility" });
+    const restoredAuth = await credential(restored, deleteStore, "DELETE");
+    await assert.rejects(deleteStore.preview(restored.id, restoredAuth), { message: "run_delete_has_visibility" });
+  } finally {
+    await db.query("UPDATE run_deletion.control SET enabled=true,used_runs_enabled=true WHERE singleton");
+  }
+  console.log("70: disabled and unused-only modes still reject visibility history PASS");
+  const first = await deleteStore.preview(hidden.id, hiddenAuth);
+  assert.equal(first.target.hidden, true);
+  assert.equal(first.target.visibilityRevision, 1);
+  // Returning to the same visible state must not revive a stale confirmation.
+  await changeHidden(false, 1);
+  await changeHidden(true, 2);
+  const decisionFor = (run, preview) => ({
+    confirmation: preview.confirmation, name: run.name, reason: "no_longer_needed",
+  });
+  await assert.rejects(deleteStore.reserve(hidden.id, randomUUID(), hiddenAuth,
+    decisionFor(hidden, first)), { message: "run_delete_stale" });
+  for (const [run, isHidden, revision] of [[hidden, true, 3], [restored, false, 2]]) {
+    const access = isHidden ? hiddenAuth : await credential(run, deleteStore, "DELETE");
+    const preview = await deleteStore.preview(run.id, access);
+    assert.equal(preview.target.hidden, isHidden);
+    assert.equal(preview.target.visibilityRevision, revision);
+    assert.equal(preview.target.counts.experiment_run_visibility, 1);
+    const choice = decisionFor(run, preview);
+    const ticket = await deleteStore.reserve(run.id, randomUUID(), access, choice);
+    assert.equal((await deleteStore.confirm(ticket, access, choice)).state, "CONFIRMED");
+    for (const [table, column] of [["experiment_runs", "id"], ["experiment_run_catalog", "run_id"],
+      ["experiment_run_visibility", "run_id"]]) {
+      assert.equal((await db.query("SELECT 1 FROM "+table+" WHERE "+column+"=$1", [run.id])).rowCount, 0);
+    }
+    assert.equal((await db.query("SELECT 1 FROM run_deletion.receipts WHERE run_id=$1", [run.id])).rowCount, 1);
+  }
   const auth=await credential(off,deleteStore,"DELETE");
   await assert.rejects(deleteStore.preview(off.id,auth),{message:"run_delete_started"});
   state=await flow(b,right);

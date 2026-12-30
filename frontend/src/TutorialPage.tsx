@@ -756,7 +756,6 @@ function SbPracticeCanvas({
               addConcept={addConcept}
               startLinkCreation={startLinkCreation}
               editConnection={() => { if (activeLink) canvasTools.current?.editConnection?.(activeLink); }}
-              connectionAction="disconnect"
               saveSelection={saveSelection}
               deleteSelection={deleteSelection}
             />
@@ -1088,7 +1087,7 @@ function KitPracticeCanvas({
     if (status === "write-error" && !retry()) return;
     invalidateResult();
     setReconnectionDraft(null);
-    setReconnectionNotice("接続編集を取消し、保存済みの接続へ戻しました。");
+    setReconnectionNotice("接続編集を取り消し、保存済みの接続へ戻しました。");
   }
 
   const submitted = completedTasks.includes("kit.submit");

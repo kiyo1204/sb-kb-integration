@@ -515,7 +515,10 @@ try {
         { positionX: 330, positionY: 370 },
         201,
       );
-      await call("/concepts/" + imported.id, "DELETE", {});
+      const beforeReturn = await call(mapPath);
+      assert.equal((await call("/concepts/" + imported.id, "DELETE", {}, 409)).error, "integration_kit_return_blocked");
+      assert.deepEqual(await call(mapPath), beforeReturn);
+      await call("/concepts/" + imported.id, "DELETE", { returnToPalette: true });
       assert.equal(
         (await call(mapPath)).kitConcepts.find(
           (p: { kitConceptItemId: string }) =>

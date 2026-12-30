@@ -221,6 +221,59 @@ async function testMode(browser, mode) {
     const completed = () => expect(modal.getByText(/完全削除が成立しました/)).toBeVisible({ timeout: 15000 });
     const scenarioStarted = performance.now();
 
+    // Run the visibility-history acceptance tests on the migrated synthetic
+    // cluster with browser passkeys and the real deletion and export APIs.
+    if (mode === "single" && (await pool.query(
+      "SELECT 1 FROM pgmigrations WHERE name=$1",
+      ["1791386000000_allow_run_visibility_history_deletion"],
+    )).rowCount === 1) {
+      const changeVisibility = async (target, hidden, expectedRevision) => {
+        const response = await fetch(a.base + runs + "/" + target.id + "/visibility", {
+          method: "PUT", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ hidden, expectedRevision }), signal: AbortSignal.timeout(18000),
+        });
+        assert.equal(response.status, 200);
+      };
+      const restored = await run("restored then registered and ended");
+      await changeVisibility(restored, true, 0);
+      await changeVisibility(restored, false, 1);
+      const member = await json(a, runs + "/" + restored.id + "/participants", 201,
+        { participantLabel: "TEST ONLY restored" });
+      await json(a, runs + "/" + restored.id + "/start", 200, {});
+      await page.goto(uiOrigin + "/research/experiment-runs/" + restored.id);
+      await expect(page.getByText("実施中は完全削除できません。")).toBeVisible();
+      await expect(page.getByRole("button", { name: "完全削除の確認", exact: true })).toHaveCount(0);
+      await json(a, runs + "/" + restored.id + "/end", 200, { confirmed: true });
+      const archived = await createExport(a, { runIds: [restored.id] });
+      const archivedBytes = await bytes(await file(a, archived, 200));
+      assert.ok(archivedBytes.length > 0);
+      await prepare(restored);
+      await expect(modal.getByText("復元済み", { exact: true })).toBeVisible();
+      await final.click();
+      await completed();
+      assert.deepEqual(await count(restored.id), { run: 0, deleted: 1, members: 0, receipts: 1 });
+      assert.equal((await pool.query("SELECT 1 FROM sessions WHERE id=$1", [member.sessionId])).rowCount, 0);
+      await file(a, archived, 404);
+
+      const hidden = await run("hidden with stale proof");
+      await changeVisibility(hidden, true, 0);
+      await prepare(hidden);
+      await expect(modal.getByText("非表示中", { exact: true })).toBeVisible();
+      await changeVisibility(hidden, false, 1);
+      await changeVisibility(hidden, true, 2);
+      await final.click();
+      await expect(modal.getByRole("alert")).toHaveText(/実施の情報が変わった/);
+      assert.deepEqual(await count(hidden.id), { run: 1, deleted: 0, members: 0, receipts: 0 });
+      await prepare(hidden);
+      await final.click();
+      await completed();
+      assert.deepEqual(await count(hidden.id), { run: 0, deleted: 1, members: 0, receipts: 1 });
+      for (const target of [restored, hidden]) {
+        assert.equal((await pool.query("SELECT 1 FROM experiment_run_visibility WHERE run_id=$1", [target.id])).rowCount, 0);
+      }
+      console.log("70: restored registered ended purge and existing ZIP invalidation; hidden ABA rejection and fresh passkey purge PASS");
+    }
+
     if (mode === "dual") {
       const scenario = await run("split transfer", false, 12);
       const members = [];

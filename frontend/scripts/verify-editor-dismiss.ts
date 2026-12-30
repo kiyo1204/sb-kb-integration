@@ -72,12 +72,20 @@ try {
       await page.keyboard.press("Tab");
       await expect(drawer.getByRole("button", { name: "接続を解除" })).toBeFocused();
     }
+    await expect(drawer.getByRole("button", { name: "接続を解除", exact: true })).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "接続を編集", exact: true })).toHaveCount(0);
     await drawer.locator("h2").click();
     await expect(drawer).toBeVisible();
+    const displayMutations = () => f.requests.filter(({path}) =>
+      /\/(concepts|links|graph|events|operation-cancellations|undo-redo)(\/|$)/.test(path));
+    const beforeOutsideDrag = displayMutations();
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + 24, y + 24, { steps: 4 });
     await page.mouse.up();
+    await expect(drawer).toHaveCount(0);
+    assert.deepEqual(displayMutations(), beforeOutsideDrag, "Outside drag issued a graph, history or event mutation");
+    await link.press("Enter");
     await expect(drawer).toBeVisible();
     await page.mouse.wheel(0, 30);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))));
@@ -119,8 +127,33 @@ try {
     const pen = await context.newCDPSession(page);
     await pen.send("Input.dispatchMouseEvent", { type: "mousePressed", pointerType: "pen", button: "left", clickCount: 1, ...target });
     await pen.send("Input.dispatchMouseEvent", { type: "mouseReleased", pointerType: "pen", button: "left", clickCount: 1, ...target });
-    await pen.detach();
     await expect(drawer).toHaveCount(0);
+    if (mode === "practice-KB") {
+      await link.press("Enter");
+      await expect(drawer).toBeVisible();
+      const point = await empty();
+      const move = { x: point.x + 27, y: point.y + 16 };
+      const touch = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", points: {x:number;y:number}[]) =>
+        pen.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+      await touch("touchStart",[point]);
+      await touch("touchCancel",[]);
+      await expect(drawer).toBeVisible();
+      await touch("touchStart",[point]);
+      await touch("touchMove",[move]);
+      await touch("touchEnd",[]);
+      await expect(drawer).toHaveCount(0);
+
+      await link.press("Enter");
+      await expect(drawer).toBeVisible();
+      const start = await empty();
+      const dev = { pointerType: "pen" as const, button: "left" as const, clickCount: 1 };
+      await pen.send("Input.dispatchMouseEvent",{ ...dev, ...start, type:"mousePressed",buttons:1 });
+      const end = { x:start.x+26,y:start.y+17 };
+      await pen.send("Input.dispatchMouseEvent",{ ...dev, ...end, type:"mouseMoved",buttons:1 });
+      await pen.send("Input.dispatchMouseEvent",{ ...dev, ...end, type:"mouseReleased",buttons:0 });
+      await expect(drawer).toHaveCount(0);
+    }
+    await pen.detach();
     await link.press("Enter");
     await expect(drawer).toBeVisible();
     const close = drawer.getByRole("button", { name: /編集欄を閉じる|編集を閉じる/ });
@@ -136,6 +169,21 @@ try {
     await expect(input).toHaveCount(editable ? 1 : 0);
     if (editable) {
       await input.fill("下書きを保持");
+      await input.press("Control+a");
+      await expect(drawer).toBeVisible();
+      const otherNode = canvas.locator(".concept-node").nth(2);
+      const box = await otherNode.boundingBox();
+      assert.ok(box);
+      const position = await otherNode.getAttribute("style");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      const pending = page.waitForEvent("dialog");
+      const move = page.mouse.move(box.x + box.width / 2 + 16, box.y + box.height / 2 + 15);
+      await (await pending).dismiss();
+      await move;
+      await page.mouse.up();
+      await expect(otherNode).toHaveAttribute("style", position!);
+      await expect(input).toHaveValue("下書きを保持");
       await outside(false);
       await expect(input).toHaveValue("下書きを保持");
       await outside(true);
@@ -195,6 +243,41 @@ try {
       await expect(input).toHaveValue("保存失敗時に残す下書き");
       assert.deepEqual(writes, ["PATCH"]);
       assert.equal(JSON.stringify(f.map), initial);
+      await outside(true);
+    }
+    // A real drag of a different node closes the editor and saves the node
+    // exactly once. Display-only writes were checked before this operation.
+    if (mode === "KB" || mode === "practice-KB") {
+      await link.press("Enter");
+      const moving = canvas.locator(".concept-node").nth(2);
+      const box = await moving.boundingBox();
+      assert.ok(box);
+      const originalPosition = await moving.getAttribute("style");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2 + 16);
+      await page.mouse.up();
+      await expect(drawer).toHaveCount(0);
+      await expect(moving).not.toHaveAttribute("style", originalPosition!);
+      if (!f.practice)
+        await expect.poll(() => f.requests.filter(r => r.path.endsWith("/position")).length).toBe(1);
+    }
+    if (mode === "PRIOR") {
+      // Exercise another link's real drag route independently of the
+      // synthetic failure handler for the first link's label saving.
+      await link.press("Enter");
+      const other = canvas.locator(".link-connector-label").nth(1);
+      const connector = canvas.locator(".link-connector").nth(1);
+      const box = await other.boundingBox();
+      assert.ok(box);
+      const style = await connector.getAttribute("style");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2 + 16,{steps:5});
+      await page.mouse.up();
+      await expect(drawer).toHaveCount(0);
+      await expect(connector).not.toHaveAttribute("style",style!);
+      await expect.poll(() => f.requests.filter(r => r.path.includes("/links/") && r.path.endsWith("/position")).length).toBe(1);
     }
     console.log(mode, "OK");
     const recording = page.video();

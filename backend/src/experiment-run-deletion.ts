@@ -45,6 +45,8 @@ type Target = {
   kitId: string;
   goalMapId: string;
   state?: "PREPARING" | "ENDED";
+  hidden?: boolean;
+  visibilityRevision?: number;
   counts?: Record<string, number>;
 };
 type Preview = {

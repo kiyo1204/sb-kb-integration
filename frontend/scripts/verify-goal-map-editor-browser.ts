@@ -118,6 +118,25 @@ try {
     .getByRole("link", { name: /編集する/ }).click();
   await concept(c.label).click({ position: { x: 18, y: 18 } });
   await drawer.getByLabel("概念名").fill("変更後の概念");
+  const otherNode = concept(a.label);
+  await otherNode.evaluate(node => node.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
+  const original = await otherNode.boundingBox();
+  assert.ok(original);
+  const point = { x: original.x + 18, y: original.y + 18 };
+  const exposed = await otherNode.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point);
+  assert.ok(exposed, "The other goal concept must receive the drag");
+  let discardRequested = false;
+  page.once("dialog", async dialog => {
+    discardRequested = dialog.type() === "confirm";
+    await dialog.dismiss();
+  });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 40, point.y - 26, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(discardRequested, true, "Dirty goal edit must prompt before allowing another node to move");
+  await expect(drawer.getByLabel("概念名")).toHaveValue("変更後の概念");
+  assert.deepEqual(await readMap(id), before, "Cancellation leaves the graph and saved positions intact");
   failPath = `/api/concepts/${c.id}/label`;
   const save = drawer.getByRole("button", { name: "保存", exact: true });
   await save.click();

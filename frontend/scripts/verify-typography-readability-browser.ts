@@ -210,7 +210,10 @@ try {
   await font(page.locator(".home-access-form > label"), 14);
   await font(access, 16);
   assert.equal(await access.evaluate((element) => getComputedStyle(element, "::placeholder").color), "rgb(66, 74, 69)");
-  await font(page.locator(".home-development-note"), 14);
+  assert.equal(await page.locator(".home-development-note").count(), 0);
+  assert.equal(await page.getByText("学習者にはセッション専用コードを渡してください。研究者コードは共有しないでください。", { exact: true }).count(), 0);
+  assert.equal(await access.getAttribute("aria-describedby"), "access-code-help");
+  await font(page.locator("#access-code-help"), 16);
   await access.fill("SYNTHETIC-INVALID-ACCESS-CODE-123456789");
   const continueButton = page.getByRole("button", { name: "続行", exact: true });
   await access.press("Enter");

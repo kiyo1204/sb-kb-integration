@@ -35,7 +35,7 @@ export default function SbLinkEditorDrawer({
       </div>
       <form className="map-editor-drawer-form" onSubmit={onSave}>
         <LinkEditorFields label={label} sourceLabel={sourceLabel} targetLabel={targetLabel}
-          onEditConnection={onDisconnect} connectionLabel="接続を解除" editDisabled={disabled || disconnectDisabled}
+          onEditConnection={onDisconnect} editDisabled={disabled || disconnectDisabled}
           onReverse={onReverse} reverseDisabled={disabled || reverseDisabled} directionHistory={directionHistory}>
           <label htmlFor={fieldId}>リンク名</label>
           <input id={fieldId} type="text" autoComplete="off" value={value} required disabled={disabled}

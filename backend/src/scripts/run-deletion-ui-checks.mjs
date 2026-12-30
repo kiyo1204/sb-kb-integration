@@ -354,7 +354,7 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
       return message;
     });
     await hide.click();
-    assert.match(await warning, /復元後も完全削除はできません/);
+    assert.match(await warning, /非表示にしても実施のデータは残ります/);
     await expect(page.getByText("実施を非表示にしました。", { exact: true })).toBeVisible();
     await detail(page, visibilityRun);
     await expect(deletionEntry(page)).toHaveCount(0);

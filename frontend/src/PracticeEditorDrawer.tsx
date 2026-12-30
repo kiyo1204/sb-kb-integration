@@ -6,8 +6,8 @@ import type { PracticeConcept, PracticeLink } from "./practice-progress";
 export default function PracticeEditorDrawer({
   drawer, close, conceptLabel, setConceptLabel, linkLabel, setLinkLabel, editLabel, setEditLabel,
   activeConcept, activeLink, conceptLabels, links, addConcept, startLinkCreation, editConnection,
-  connectionAction = "edit", onReverse, reverseDisabled, directionHistory,
-  saveSelection, deleteSelection, duplicateNameConcepts, releaseMerge, releaseFeedback,
+  onReverse, reverseDisabled, directionHistory,
+  saveSelection, deleteSelection, returnKitPart = false, deleteBlocked = false, duplicateNameConcepts, releaseMerge, releaseFeedback,
 }: {
   drawer: { kind: "add-concept" | "add-link" | "edit-concept" | "edit-link" };
   close: () => void;
@@ -25,12 +25,13 @@ export default function PracticeEditorDrawer({
   addConcept: (event: FormEvent) => void;
   startLinkCreation: (event: FormEvent) => void;
   editConnection: () => void;
-  connectionAction?: "edit" | "disconnect";
   onReverse?: () => void;
   reverseDisabled?: boolean;
   directionHistory?: ReactNode;
   saveSelection: (event: FormEvent) => void;
   deleteSelection: () => void;
+  returnKitPart?: boolean;
+  deleteBlocked?: boolean;
   releaseMerge?: () => void;
   releaseFeedback?: string;
 }) {
@@ -110,7 +111,11 @@ export default function PracticeEditorDrawer({
               <p className="map-editor-drawer-hint">
                 {activeConcept.isMergeResult && releaseMerge
                   ? "選択した概念の直近のマージを解除できます。"
-                  : "削除すると、この概念に接続するリンク" +
+                  : deleteBlocked
+                    ? "接続しているリンクを先に取り除くか、別の概念へつなぎ直してください。"
+                    : returnKitPart
+                      ? "この概念をパレットに戻すと再配置できます。"
+                      : "削除すると、この概念に接続するリンク" +
                     links.filter((link) => link.sourceConceptId === activeConcept.id || link.targetConceptId === activeConcept.id).length +
                     "件も削除されます。"}
               </p>
@@ -130,7 +135,7 @@ export default function PracticeEditorDrawer({
               <LinkEditorFields label={activeLink.label}
                 sourceLabel={conceptLabels?.get(activeLink.sourceConceptId) ?? "概念が見つかりません"}
                 targetLabel={conceptLabels?.get(activeLink.targetConceptId) ?? "概念が見つかりません"}
-                onEditConnection={editConnection} connectionLabel={connectionAction === "disconnect" ? "接続を解除" : "接続を編集"}
+                onEditConnection={editConnection}
                 onReverse={onReverse} reverseDisabled={reverseDisabled} directionHistory={directionHistory} />
               {activeLink.kitLinkItemId ? (
                 <p className="map-editor-drawer-hint">キット由来のリンク名：変更できません。</p>
@@ -153,8 +158,8 @@ export default function PracticeEditorDrawer({
             {drawer.kind === "edit-concept" && activeConcept?.isMergeResult && releaseMerge ? (
               <button type="button" onClick={releaseMerge}>マージを解除</button>
             ) : (
-              <button type="button" className="is-danger" onClick={deleteSelection}>
-                {drawer.kind === "edit-concept" ? "削除" : "リンクを削除"}
+              <button type="button" className="is-danger" disabled={deleteBlocked} onClick={deleteSelection}>
+                {returnKitPart ? "パレットに戻す" : drawer.kind === "edit-concept" ? "削除" : "リンクを削除"}
               </button>
             )}
             {!activeLink?.kitLinkItemId && (

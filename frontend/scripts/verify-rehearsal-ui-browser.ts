@@ -1745,7 +1745,6 @@ try {
     await sbDrawer.getByRole("heading", { name: "リンクを編集", exact: true }).waitFor();
     assert.deepEqual(await readPracticeDrawerLayout(sbDrawer), conceptDrawerLayout);
     await sbDrawer.getByRole("button", { name: "リンクを削除", exact: true }).waitFor();
-    assert.equal(await sbDrawer.getByRole("button", { name: "接続を編集", exact: true }).count(), 0);
     await sbDrawer.getByRole("button", { name: "編集欄を閉じる", exact: true }).click();
     await sbDrawer.waitFor({ state: "detached" });
     await sbLabel.click();
@@ -2076,16 +2075,16 @@ try {
     assert.ok(performLinkId);
     await activeTutorialPanel.locator(".concept-edge-hit-target").press("Enter");
     const kbDrawer = activeTutorialPanel.locator(".map-editor-workspace > .map-editor-drawer");
-    await kbDrawer.getByRole("button", { name: "接続を編集" }).waitFor();
+    await kbDrawer.getByRole("button", { name: "接続を解除" }).waitFor();
     assert.equal(await activeTutorialPanel.locator(".link-connector.is-selected").evaluate((element) =>
       getComputedStyle(element).borderTopColor), "rgb(29, 78, 216)");
     const labels = await activeTutorialPanel.locator(".concept-node h3").allInnerTexts();
     await expect(kbDrawer.locator(".link-label-fixed")).toHaveText("選択中のリンク：行う");
     await expect(kbDrawer.locator(".map-editor-drawer-hint")).toHaveText(labels.join(" → "));
-    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を編集", "向きを反転", "パレットに戻す"]);
+    await expect(kbDrawer.locator(".kit-part-actions button")).toHaveText(["接続を解除", "向きを反転", "パレットに戻す"]);
     await tutorialPage.screenshot({ path: join(directory, `item35-practice-kb-link-drawer-${width}.png`), fullPage: true });
     const firstSavedPosition = await activeTutorialPanel.locator(`.link-connector[data-connector-id="${performLinkId}"]`).getAttribute("style");
-    await kbDrawer.getByRole("button", { name: "接続を編集", exact: true }).click();
+    await kbDrawer.getByRole("button", { name: "接続を解除", exact: true }).click();
     const reconnectStatus = activeTutorialPanel.getByRole("region", { name: "保存済みリンクの接続編集" });
     await expect(activeTutorialPanel.getByText("接続編集中・未保存", { exact: true })).toBeVisible();
     await tutorialPage.screenshot({ path: join(directory, `item35-practice-kb-reconnect-${width}.png`), fullPage: true });
@@ -2118,7 +2117,7 @@ try {
     await reconnectStatus.getByRole("button", { name: "接続編集を取消", exact: true }).click();
     await expect(reconnectStatus).toHaveCount(0);
     await expect(activeTutorialPanel.locator(".link-connector-label")).toBeFocused();
-    await expect(activeTutorialPanel.getByText("接続編集を取消し、保存済みの接続へ戻しました。", { exact: true })).toBeVisible();
+    await expect(activeTutorialPanel.getByText("接続編集を取り消し、保存済みの接続へ戻しました。", { exact: true })).toBeVisible();
     await expect(activeTutorialPanel.locator(".link-connector:not(.is-temporary)")).toHaveAttribute("data-connector-id", performLinkId);
     await expect(activeTutorialPanel.locator(`.link-connector[data-connector-id="${performLinkId}"]`)).toHaveAttribute("style", firstSavedPosition!);
     if (inlineP02) {
@@ -3072,11 +3071,11 @@ try {
     await savedIntegrationLink.click();
     const integrationDrawer = activeTutorialPanel.getByRole("complementary", { name: "マップ編集" });
     await integrationDrawer.getByText("キット由来のリンク名：").waitFor();
-    await integrationDrawer.getByRole("button", { name: "リンクを削除", exact: true }).click();
-    await tutorialPage.getByRole("dialog", { name: "リンクを削除しますか？", exact: true }).getByRole("button", { name: "削除する", exact: true }).click();
+    await integrationDrawer.getByRole("button", { name: "パレットに戻す", exact: true }).click();
+    await tutorialPage.getByRole("dialog", { name: "リンクをパレットに戻しますか？", exact: true }).getByRole("button", { name: "パレットに戻す", exact: true }).click();
     await savedIntegrationLink.waitFor({ state: "detached" });
     await openPracticeMaterials(activeTutorialPanel);
-    assert.ok(await importedLinkPart.isEnabled(), "removing the imported relation makes the kit item available again");
+    assert.ok(await importedLinkPart.isEnabled(), "returning the imported relation makes the kit item available again");
     const editedCopy = await readNodes(copiedNodes);
     assert.notDeepEqual(editedCopy, sbSnapshot, "the copied concept is editable in integration");
 

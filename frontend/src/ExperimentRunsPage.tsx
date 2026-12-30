@@ -485,7 +485,7 @@ function RunList() {
   async function changeVisibility(run: Run) {
     if (changing || loading) return;
     if (!showHidden && !window.confirm(
-      `「${run.name}」（${run.id}）を非表示にします。他の研究者の同じ実施区分の一覧からも外れます。「非表示の実施」から元の区分へ復元できます。ただし、一度非表示にすると、復元後も完全削除はできません。`,
+      `「${run.name}」（${run.id}）を非表示にします。他の研究者の同じ実施区分の一覧からも外れます。「非表示の実施」から元の区分へ復元できます。非表示にしても実施のデータは残ります。`,
     )) return;
     setChanging(true);
     setError(null);
