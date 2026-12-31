@@ -124,7 +124,11 @@ export async function verifyRunDeletionMockContract(client: PoolClient) {
     const reviewedRehearsalSkip = applied.length === 67 &&
       applied.at(-1) === "1791386100000_restore_rehearsal_kb_skip" &&
       ledger === "71890f13c5c382e2c85f552070fca9878331dde1427296821402bcaca326dcb5";
-    if (!reviewedVisibility && !reviewedRehearsalSkip)
+    // Migration 68 changes only the public visibility trigger function body.
+    const reviewedEndedVisibility = applied.length === 68 &&
+      applied.at(-1) === "1791386200000_allow_ended_run_visibility" &&
+      ledger === "9d27d6b7468c817b24bf9a15d2c0e20d9ef446c90b852e55543d2657a3885b68";
+    if (!reviewedVisibility && !reviewedRehearsalSkip && !reviewedEndedVisibility)
       throw new Error("unexpected_run_deletion_mock_contract");
     expectedForMigration = "3de72a76e2659b792582652e734785df7cbe428ff98e743e3cfef02c4df3f617";
   }

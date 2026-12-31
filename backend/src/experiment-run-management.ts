@@ -84,8 +84,12 @@ const select = `SELECT r.id,x.name,COALESCE((to_jsonb(x)->>'lesson_video_enabled
        x.integration_kit_display_mode AS "integrationKitDisplayMode", x.integration_node_color_mode AS "integrationNodeColorMode",
        x.catalog_version_id AS "catalogVersionId",r.material_version_id AS "materialVersionId",c.series_id AS "seriesId",c.version_number AS "materialVersion",v.title AS "materialTitle",v.integration_seconds AS "integrationSeconds",r.planned_participants AS "plannedParticipants",(SELECT count(*)::int FROM experiment_run_sessions p WHERE p.run_id=r.id AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=p.session_id)) AS "registeredSessions",r.state,r.ended_at AS "endedAt",r.created_at AS "createdAt",
        (rv.hidden_at IS NOT NULL) AS hidden,rv.hidden_at AS "hiddenAt",COALESCE(rv.revision,0) AS "visibilityRevision",
-       CASE WHEN rv.hidden_at IS NULL AND r.state='PREPARING' AND r.started_at IS NULL AND r.ended_at IS NULL
-         THEN experiment_run_has_no_usage(r.id) ELSE false END AS "canHide"
+       CASE
+         WHEN rv.hidden_at IS NOT NULL THEN false
+         WHEN r.state='ENDED' THEN true
+         WHEN r.state='PREPARING' AND r.started_at IS NULL AND r.ended_at IS NULL THEN experiment_run_has_no_usage(r.id)
+         ELSE false
+       END AS "canHide"
 FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id JOIN material_catalog_versions c ON c.id=x.catalog_version_id JOIN experiment_material_versions v ON v.id=r.material_version_id
 LEFT JOIN experiment_run_visibility rv ON rv.run_id=r.id`;
 async function read(c: DB, id: string) {

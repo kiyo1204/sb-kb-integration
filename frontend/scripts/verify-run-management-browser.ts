@@ -311,7 +311,8 @@ try {
     await hide.click();
     const hideMessage = await message;
     assert.match(hideMessage, /他の研究者の同じ実施区分の一覧からも外れます/);
-    assert.match(hideMessage, /元の区分へ復元できます。非表示にしても実施のデータは残ります/);
+    assert.match(hideMessage, /参加者情報、提出済みマップ、研究データは保持されます/);
+    assert.match(hideMessage, /元の区分へ復元できます/);
     await page.getByRole("status").filter({ hasText: "実施を非表示にしました" }).waitFor();
     await visibleRow.waitFor({ state: "hidden" });
 
@@ -359,6 +360,61 @@ try {
     await other.locator("#participant-label").fill("TEST ONLY restored participant");
     await other.getByRole("button", { name: /参加者セッション・.*コードを追加/ }).click();
     await other.getByRole("cell", { name: "TEST ONLY restored participant" }).waitFor();
+  }
+  for (const [runKind, width, zoom] of [
+    ["normal", 1366, 1], ["rehearsal", 390, 1.5], ["normal", 320, 2], ["rehearsal", 1920, 1],
+  ] as const) {
+    const label = "TEST ONLY ended " + randomUUID().slice(0, 8);
+    const run = await api("/research/experiment-runs", "POST", {
+      name: label, catalogVersionId: material.id, plannedParticipants: 1, runKind,
+    });
+    const path = "/research/experiment-runs/" + run.id;
+    await api(path + "/participants", "POST", { participantLabel: "TEST ONLY ended participant" });
+    await api(path + "/start", "POST", {});
+    await api(path + "/end", "POST", { confirmed: true });
+    const revision = (await api(path)).visibilityRevision;
+    const active = listUrl + "?state=ended" + (runKind === "rehearsal" ? "&kind=rehearsal" : "");
+    await other.setViewportSize({ width: Math.floor(width / zoom), height: Math.floor(920 / zoom) });
+    await other.goto(active);
+    const row = other.getByRole("row").filter({ hasText: label });
+    const hide = row.getByRole("button", { name: "非表示にする", exact: true });
+    await hide.waitFor();
+    if (width === 1366) {
+      await other.screenshot({ path: join(screenshots, "item74-ended-visible.png"), fullPage: true });
+      const route = "**" + path + "/visibility";
+      await other.route(route, (request) => request.abort("internetdisconnected"), { times: 1 });
+      other.once("dialog", (dialog) => dialog.accept());
+      await hide.click();
+      await other.getByRole("alert").waitFor();
+      assert.equal((await api(path)).visibilityRevision, revision);
+      await other.getByRole("button", { name: "一覧を更新", exact: true }).click();
+    }
+    other.once("dialog", (dialog) => dialog.accept());
+    await hide.click();
+    await row.waitFor({ state: "hidden" });
+    await other.getByRole("link", { name: "非表示の実施", exact: true }).click();
+    await row.getByText("終了済み", { exact: true }).waitFor();
+    await row.getByText(runKind === "normal" ? "通常実施" : "リハーサル実施", { exact: true }).waitFor();
+    await row.getByText("TEST ONLY browser run material / バージョン 1", { exact: true }).waitFor();
+    const hidden = await api(path);
+    assert.ok(hidden.hiddenAt);
+    assert.equal(hidden.registeredSessions, 1);
+    await other.screenshot({ path: join(screenshots, `item74-hidden-${width}-${zoom}.png`), fullPage: true });
+    await row.getByRole("link", { name: "実施詳細", exact: true }).click();
+    await other.getByText(/復元しても終了済みの状態と研究データは保持されます/).waitFor();
+    const exported = other.getByRole("button", { name: "実施の研究用JSON", exact: true });
+    const [download] = await Promise.all([other.waitForEvent("download"), exported.click()]);
+    const data = JSON.parse(await readFile(await download.path(), "utf8"));
+    assert.equal(data.run.id, run.id);
+    assert.equal(data.sessions.length, 1);
+    await other.getByRole("button", { name: "元の実施区分へ復元", exact: true }).click();
+    await other.getByRole("status").filter({ hasText: /実施を復元しました/ }).waitFor();
+    const restored = await api(path);
+    assert.deepEqual([restored.hidden, restored.state, restored.endedAt, restored.registeredSessions],
+      [false, "ENDED", hidden.endedAt, 1]);
+    await other.goto(active);
+    await hide.waitFor();
+    console.log(`Item 74 browser: ${runKind} ${width}px at ${zoom * 100}% effective viewport, hide, export, restore PASS`);
   }
   await other.close();
   console.log("Run visibility browser: PASS (both run kinds, cancel, shared list, direct details/exports, restore, registration)");

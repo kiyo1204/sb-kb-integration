@@ -44,6 +44,8 @@ async function snapshot(id: string) {
   return (await pool.query(
     `SELECT to_jsonb(r) run,to_jsonb(x) catalog,to_jsonb(v) material,to_jsonb(k) kit,to_jsonb(g) goal,
         (SELECT count(*)::int FROM experiment_run_sessions WHERE run_id=r.id) members,
+        (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM experiment_run_sessions m
+          JOIN sessions s ON s.id=m.session_id WHERE m.run_id=r.id) sessions,
         (SELECT count(*)::int FROM experiment_start_receipts WHERE run_id=r.id) starts,
         (SELECT count(*)::int FROM experiment_end_receipts WHERE run_id=r.id) ends
       FROM experiment_runs r JOIN experiment_run_catalog x ON x.run_id=r.id
@@ -195,9 +197,53 @@ try {
     await visibility(authTarget, true, 1, unauthorized, credential);
     await visibility(authTarget, false, 1, unauthorized, credential);
   }
-  await json(root + "/" + running + "/end", "POST", { confirmed: true });
-  assert.equal((await visibility(running, true, 0, 409)).error, "run_visibility_ineligible");
-  assert.equal((await inspect(running)).state, "ENDED");
+  const hideSql = "SELECT r.id FROM experiment_runs r JOIN experiment_run_catalog";
+  for (const kind of ["normal", "rehearsal"] as const) {
+    const id = kind === "normal" ? running : (await create(kind)).id;
+    const member = kind === "normal" ? learner : await register(id);
+    if (kind === "rehearsal") await start(id);
+    assert.equal((await inspect(id)).canHide, false);
+    assert.equal((await visibility(id, true, 0, 409)).error, "run_visibility_ineligible");
+    await assert.rejects(pool.query(
+      "INSERT INTO experiment_run_visibility VALUES($1,clock_timestamp(),1)", [id],
+    ), { code: "23514", message: "run_visibility_ineligible" });
+    await json(root + "/" + id + "/end", "POST", { confirmed: true });
+    const before = await snapshot(id);
+    const detail = await inspect(id);
+    assert.equal(detail.state, "ENDED");
+    assert.equal(detail.canHide, true);
+
+    // Two tabs using the same revision cannot both record a change.
+    await race(id, [
+      { query: hideSql, work: async () => assert.equal((await visibility(id)).visibilityRevision, 1) },
+      { query: hideSql, work: async () =>
+        assert.equal((await visibility(id, true, 0, 409)).error, "run_visibility_conflict") },
+    ]);
+    const hidden = await inspect(id);
+    assert.equal(hidden.hidden, true);
+    assert.equal(hidden.state, "ENDED");
+    assert.equal(hidden.registeredSessions, 1);
+    assert.equal(hidden.endedAt, detail.endedAt);
+    assert.ok(hidden.hiddenAt);
+    assert.ok(!(await json(root)).runs.some((r: { id: string }) => r.id === id));
+    assert.ok((await json(root + "?visibility=hidden")).runs.some((r: { id: string }) => r.id === id));
+    assert.equal((await json("/me", "GET", undefined, 200, member.issuedCode)).role, "learner");
+    assert.deepEqual(await snapshot(id), before);
+
+    // A client that lost the response refreshes the revision before acting.
+    assert.equal((await visibility(id, true, 1)).visibilityRevision, 1);
+    assert.equal((await visibility(id, false, 1)).visibilityRevision, 2);
+    assert.equal((await visibility(id, false, 1, 409)).error, "run_visibility_conflict");
+    assert.equal((await visibility(id, true, 2)).visibilityRevision, 3);
+    assert.equal((await visibility(id, false, 3)).visibilityRevision, 4);
+    assert.equal((await inspect(id)).state, "ENDED");
+    assert.deepEqual(await snapshot(id), before);
+    assert.deepEqual((await pool.query(
+      `SELECT action FROM experiment_run_audit WHERE target_id=$1 AND outcome='SUCCESS'
+        AND action IN ('HIDE','RESTORE') ORDER BY server_timestamp`, [id],
+    )).rows.map(({ action }) => action), ["HIDE", "RESTORE", "HIDE", "RESTORE"]);
+  }
+  console.log("Item 74: used ENDED normal/rehearsal, running rejection at API and DB, unchanged sessions, stale tab and repeated visibility PASS");
 
   const rehearsal = runs.get("rehearsal")!;
   const rehearsalParticipant = await register(rehearsal);
@@ -275,7 +321,6 @@ try {
   console.log("Run aggregation and repeat ZIP: both kinds, same names, explicit scopes, empty, duplicate, withdrawn, invalid and unscoped PASS");
 
   const registeredFirst = (await create()).id;
-  const hideSql = "SELECT r.id FROM experiment_runs r JOIN experiment_run_catalog";
   const registerSql = "SELECT 1 FROM experiment_runs r JOIN experiment_run_catalog";
   const startSql = "SELECT r.* FROM experiment_runs r JOIN experiment_run_catalog";
   await race(registeredFirst, [

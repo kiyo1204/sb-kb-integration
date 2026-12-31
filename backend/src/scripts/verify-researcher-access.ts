@@ -540,6 +540,40 @@ try {
   await verifyAppRole();
   await assert.rejects(migrate(1, "down"), /researcher_access_has_records/);
   console.log("PASS expiry, cancellation, reissue, suspension, export in flight, ZIP, collaboration and audit");
+
+  if (!upgrade) {
+    await migrate(1791386100000);
+    const before = await snapshotRunDeletionData(pool);
+    const triggerIdentity = () => pool.query(`SELECT t.oid, t.tgfoid, t.tgenabled, p.proowner, p.proacl,
+        p.prosecdef, pg_get_triggerdef(t.oid) AS definition
+      FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+      WHERE t.tgrelid='experiment_run_visibility'::regclass ORDER BY t.oid`);
+    const triggers = (await triggerIdentity()).rows;
+    assert.deepEqual((await migrate(1791386200000)).map(({ name }) => name),
+      ["1791386200000_allow_ended_run_visibility"]);
+    assert.equal((await pool.query("SELECT count(*)::int AS count FROM pgmigrations")).rows[0].count, 68);
+    assert.deepEqual(await snapshotRunDeletionData(pool), before);
+    assert.deepEqual((await triggerIdentity()).rows, triggers);
+    await start();
+
+    const visibility = exportRoot + "/visibility";
+    await check(200, exportRoot + "/start", "POST", owner, {});
+    await check(200, exportRoot + "/end", "POST", owner, { confirmed: true });
+    await check(401, visibility, "PUT", tokens[0], { hidden: true, expectedRevision: 0 });
+    const hidden = await (await check(200, visibility, "PUT", tokens[1], { hidden: true, expectedRevision: 0 })).json();
+    assert.deepEqual([hidden.state, hidden.hidden, hidden.visibilityRevision], ["ENDED", true, 1]);
+    await check(200, exportRoot + "/research.json", "GET", tokens[1]);
+    // The separate destructive route still rejects the active collaborator.
+    await check(403, "/api/research/run-deletion-auth/preview", "POST", tokens[1], { runId: run.id });
+    await check(200, team + "/" + ids[1] + "/status", "PATCH", owner, { status: "SUSPENDED" });
+    await check(401, visibility, "PUT", tokens[1], { hidden: false, expectedRevision: 1 });
+    await check(200, team + "/" + ids[1] + "/status", "PATCH", owner, { status: "ACTIVE" });
+    const renewed = (await signUp((await invite(ids[1])).invitationCode)).accessCode;
+    const restored = await (await check(200, visibility, "PUT", renewed, { hidden: false, expectedRevision: 1 })).json();
+    assert.deepEqual([restored.state, restored.hidden, restored.visibilityRevision, restored.endedAt],
+      ["ENDED", false, 2, hidden.endedAt]);
+    console.log("Item 74: populated 67-to-68 migration preserves rows, trigger ACLs and identity; collaborator hide, suspension, sign-in and restore PASS");
+  }
 } finally {
   await stop();
   await pool.end();
