@@ -57,7 +57,7 @@ async function port() {
   await new Promise((done) => socket.close(done));
   return number;
 }
-async function startApi(label, uiOrigin, root = join(output, label)) {
+async function startApi(label, uiOrigin, root = join(output, label), learnerEnabled = false) {
   const number = await port();
   const base = "http://127.0.0.1:" + number;
   const warnings = [];
@@ -70,7 +70,8 @@ async function startApi(label, uiOrigin, root = join(output, label)) {
       PATH: process.env.PATH, TMPDIR: output, NODE_ENV: "development",
       STAGE1_MOCK_DATA: "ONLY_SYNTHETIC", DATABASE_URL: url, RESEARCHER_API_TOKEN: token,
       ITEM64_9_GATE_DIR: gateDir, PORT: String(number), API_BIND_ADDRESS: "127.0.0.1", STAGE1_EXPORT_CACHE_ROOT: root,
-      STAGE1_EXPERIMENT_LEARNER_ENABLED: "0", STAGE1_EXPERIMENT_LEARNER_PREVIEW: "1",
+      STAGE1_EXPERIMENT_LEARNER_ENABLED: learnerEnabled ? "1" : "0",
+      STAGE1_EXPERIMENT_LEARNER_PREVIEW: learnerEnabled ? "0" : "1",
       STAGE1_NULL_INTEGRATION_SECONDS_WRITES: "1",
       RUN_DELETION_PASSKEYS: "1", RUN_DELETION_PASSKEY_MODE: "synthetic",
       RUN_DELETION_PASSKEY_ORIGIN: uiOrigin, RUN_DELETION_PASSKEY_RP_ID: "localhost",
@@ -272,6 +273,52 @@ async function testMode(browser, mode) {
         assert.equal((await pool.query("SELECT 1 FROM experiment_run_visibility WHERE run_id=$1", [target.id])).rowCount, 0);
       }
       console.log("70: restored registered ended purge and existing ZIP invalidation; hidden ABA rejection and fresh passkey purge PASS");
+      if ((await pool.query("SELECT 1 FROM pgmigrations WHERE name=$1",
+        ["1791386100000_restore_rehearsal_kb_skip"])).rowCount === 1) {
+        const learnerApi = await startApi("item73-learner", uiOrigin, undefined, true);
+        const target = await json(a, runs, 201, {
+          name: "TEST ONLY skip then purge", runKind: "rehearsal", plannedParticipants: 1,
+          catalogVersionId: publishedMaterial,
+        });
+        const participant = await json(a, runs + "/" + target.id + "/participants", 201,
+          { participantLabel: "TEST ONLY skip then purge" });
+        await json(a, runs + "/" + target.id + "/start", 200, {});
+        const access = { Authorization: "Bearer " + participant.issuedCode,
+          "X-Experiment-Client": randomBytes(32).toString("base64url") };
+        const claim = await json(learnerApi, "/api/experiment-client/claim", 200, {}, access);
+        access["X-Experiment-Generation"] = String(claim.deviceGeneration);
+        const act = (path, status = 200, data = {}) => json(learnerApi, "/api" + path, status, data, access);
+        const session = "/sessions/" + participant.sessionId;
+        const flow = await json(learnerApi, "/api" + session + "/flow", 200, undefined, access);
+        const stage = type => "/session-stages/" + flow.stages.find(entry => entry.stageType === type).id;
+        await act(session + "/start");
+        for (const type of ["LESSON", "PRIOR_MAP"]) {
+          await act(stage(type) + "/start");
+          if (type === "LESSON") await act(stage(type) + "/complete");
+        }
+        const sb = await act(stage("PRIOR_MAP") + "/prior-map", 201);
+        await act("/maps/" + sb.id + "/concepts", 201, { label: "TEST ONLY SB", positionX: 100, positionY: 100 });
+        await act("/maps/" + sb.id + "/submit");
+        await act(stage("KB_MAP") + "/start");
+        const kit = (await pool.query(
+          "SELECT research_kit_definition_id AS kit FROM sessions WHERE id=$1", [participant.sessionId],
+        )).rows[0].kit;
+        const draft = await act("/kits/" + kit + "/kb-map", 201, {
+          sessionStageId: flow.stages.find(entry => entry.stageType === "KB_MAP").id,
+        });
+        assert.deepEqual(await act(stage("KB_MAP") + "/skip-rehearsal-kb", 200, { requestKey: randomUUID() }),
+          { kitBuildSkipped: true });
+        assert.equal((await pool.query("SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=$1", [draft.id])).rowCount, 1);
+        await json(a, runs + "/" + target.id + "/end", 200, { confirmed: true });
+        await prepare(target);
+        await final.click();
+        await completed();
+        assert.deepEqual(await count(target.id), { run: 0, deleted: 1, members: 0, receipts: 1 });
+        assert.equal((await pool.query("SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=$1", [draft.id])).rowCount, 0);
+        assert.equal((await pool.query("SELECT 1 FROM maps WHERE id=$1", [draft.id])).rowCount, 0);
+        await stop(learnerApi.child);
+        console.log("Item 73: passkey purge of a skipped rehearsal removes its skip record and KB draft PASS");
+      }
     }
 
     if (mode === "dual") {

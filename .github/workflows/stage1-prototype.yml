@@ -144,6 +144,7 @@ jobs:
       - name: Catalog, v5 positions, v6 feedback, v7 survey, old/new flows, replay and browser suite
         env:
           VERIFY_RESEARCH_SPLIT_PARTS: '1'
+          VERIFY_MARKERLESS_REHEARSAL_KB: '1'
           STAGE1_NULL_INTEGRATION_SECONDS_WRITES: '1'
         run: |
           suite_tmp="$(mktemp -d /tmp/sbkb-research-XXXXXX)"
