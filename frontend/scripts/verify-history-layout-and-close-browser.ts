@@ -242,7 +242,15 @@ try {
       const close=editor.getByRole("button",{name:/編集欄を閉じる|編集を閉じる/});
       const requestBoundary = fixture.requests.length;
       const closed = (await close.count()) === 1;
-      if (closed) await close.click();
+      const cancellationPath = "/api/maps/" + fixture.map.id + "/operation-cancellations/EDIT_CONCEPT/" + nodeData.id;
+      if (closed) {
+        await close.click();
+        // The cancellation records an idempotency key asynchronously. Await
+        // the fixture's request observation before checking the exact writes.
+        await expect.poll(() => fixture.requests.slice(requestBoundary).some(
+          request => request.method === "POST" && request.path === cancellationPath,
+        )).toBe(true);
+      }
       await expect(editor.locator(".map-editor-save-status")).toHaveText("保存済み");
       await frames(page);
       row.after=await rects(canvas);
@@ -257,7 +265,7 @@ try {
       const unexpected=fixture.requests.slice(0,requestBoundary).filter(r=>/\/api\/(maps|concepts|links)\//.test(r.path)&&!r.path.endsWith("/events")&&!r.path.endsWith("/position"));
       assert.deepEqual(unexpected,[]);
       const afterClose=fixture.requests.slice(requestBoundary).filter(r=>/\/api\/(maps|concepts|links)\//.test(r.path)&&!r.path.endsWith("/events"));
-      assert.deepEqual(afterClose.map(r=>[r.method,r.path]),closed ? [["POST","/api/maps/"+fixture.map.id+"/operation-cancellations/EDIT_CONCEPT/"+nodeData.id]] : []);
+      assert.deepEqual(afterClose.map(r=>[r.method,r.path]),closed ? [["POST", cancellationPath]] : []);
       const displayedReason = (row.moved && row.historyResponses.length>1 ? conditions[test.next??"available"] : reason)?.replaceAll("Map","マップ");
       if(displayedReason){
         const visibleReason=history.locator("span:not(.map-editor-history-live-status)").filter({hasText:displayedReason});

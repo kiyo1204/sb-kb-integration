@@ -31,6 +31,7 @@ import { createExperimentRunInTransaction } from "../experiment-foundation.js";
 import { parse } from "csv-parse/sync";
 import type { SessionRawExport } from "../research-export.js";
 import { assertPracticeLabelsAbsentFromWorkbook, assertWorkbookApiConsistency, unzip } from "./research-workbook-api-checks.js";
+import { verifyMarkerlessRehearsalSkip } from "./rehearsal-kb-production-parity.js";
 import { legacySixFixture } from "./legacy-session-fixture.js";
 await verifyMockTestUrl(process.env.DATABASE_URL!);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
@@ -600,6 +601,7 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   }
   const normal = await prepareScratch(ordinary, normalRun);
   const normalKbMap = await openDraft(normal.kb);
+  const normalHeaders = { ...extra, Authorization: "Bearer " + auth, "Content-Type": "application/json" };
   assert.equal((await call(normal.path)).data.canSkipKitBuild, false);
   await call(`/session-stages/${normal.kb}/skip-rehearsal-kb`, "POST", { requestKey: randomUUID() }, 404);
 
@@ -733,6 +735,12 @@ async function verifyRehearsalKbSkip(materialVersionId: string, kitId: string) {
   await assert.rejects(pool.query(
     "UPDATE session_stages SET status='COMPLETED', completed_at=now() WHERE id=$1", [target.kb],
   ), /experiment_stage_transition_invalid/);
+  if (process.env.VERIFY_MARKERLESS_REHEARSAL_KB === "1") {
+    await verifyMarkerlessRehearsalSkip({
+      session: skipped.sessionId, stage: target.kb, draft: draftId, normalStage: normal.kb, normalHeaders,
+      headers: { ...extra, Authorization: "Bearer " + auth, "Content-Type": "application/json" },
+    });
+  }
   const skip = `/session-stages/${target.kb}/skip-rehearsal-kb`;
   const key = randomUUID();
   const [discarded, sameKey, otherKey] = await Promise.all([

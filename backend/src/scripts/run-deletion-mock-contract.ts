@@ -118,8 +118,13 @@ export async function verifyRunDeletionMockContract(client: PoolClient) {
     // Pin the reviewed ledger and catalog independently. Migration times and
     // installation-specific IDs are deliberately excluded.
     const ledger = createHash("sha256").update(JSON.stringify(applied)).digest("hex");
-    if (applied.length !== 66 || applied.at(-1) !== visibility ||
-        ledger !== "efeee54127554562b82bc685b28f3cb1a510aa1d004676336c1355de6ec76319")
+    const reviewedVisibility = applied.length === 66 && applied.at(-1) === visibility &&
+      ledger === "efeee54127554562b82bc685b28f3cb1a510aa1d004676336c1355de6ec76319";
+    // Migration 67 updates a public trigger body. The deletion catalog stays pinned.
+    const reviewedRehearsalSkip = applied.length === 67 &&
+      applied.at(-1) === "1791386100000_restore_rehearsal_kb_skip" &&
+      ledger === "71890f13c5c382e2c85f552070fca9878331dde1427296821402bcaca326dcb5";
+    if (!reviewedVisibility && !reviewedRehearsalSkip)
       throw new Error("unexpected_run_deletion_mock_contract");
     expectedForMigration = "3de72a76e2659b792582652e734785df7cbe428ff98e743e3cfef02c4df3f617";
   }

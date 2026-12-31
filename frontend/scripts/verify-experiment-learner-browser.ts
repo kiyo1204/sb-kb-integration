@@ -398,6 +398,7 @@ learnerFlow: try {
   }
   const page = await browser.newPage({
     viewport: { width: 1366, height: 1200 },
+    ...(skipRehearsalKb && process.env.ITEM73_CAPTURE === "1" ? { recordVideo: { dir } } : {}),
   });
   await page.addInitScript("globalThis.__name = (fn) => fn;");
   // This real-API browser suite tests learner flow after a previously completed
@@ -1370,8 +1371,26 @@ learnerFlow: try {
     await confirmSkip.click();
     await skipInput.waitFor();
     page.on("dialog", acceptDialog);
+    const discardResponses = process.env.VERIFY_MARKERLESS_REHEARSAL_KB === "1";
+    const skipRoute = "**/skip-rehearsal-kb";
+    const committed: { key: string; status: number }[] = [];
+    if (discardResponses) {
+      await page.route(skipRoute, async route => {
+        const response = await route.fetch();
+        committed.push({ key: route.request().postDataJSON().requestKey, status: response.status() });
+        await route.abort("connectionreset");
+      });
+    }
+    if (process.env.ITEM73_CAPTURE === "1") await page.screenshot({ path: join(dir, "kb-before-confirmation.png") });
     await confirmSkip.click();
     await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
+    if (discardResponses) {
+      await page.unroute(skipRoute);
+      assert.equal(committed.length, 2);
+      assert.ok(committed.every(result => result.status === 200 && result.key === committed[0]?.key));
+      console.log("Item 73 browser: both committed responses lost, flow readback recovered the existing skip PASS");
+    }
+    if (process.env.ITEM73_CAPTURE === "1") await page.screenshot({ path: join(dir, "skip-recovered.png") });
     await page.reload();
     await page.getByText("Kit-Buildをスキップしました。", { exact: true }).waitFor();
     assert.equal(await skipInput.count(), 0);
