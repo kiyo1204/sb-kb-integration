@@ -184,17 +184,23 @@ async function testMode(browser, mode) {
       protocol: "ctap2", transport: "internal", hasResidentKey: true,
       hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
     } });
-    const issuer = randomUUID(), enrollmentCode = randomBytes(32).toString("hex");
-    await admin("SELECT run_deletion_auth.provision($1,$2)", [issuer, ["DELETE"]]);
-    await admin("SELECT run_deletion_auth.invite($1,$2,$3,$4)", [issuer, "PRIMARY", hash(enrollmentCode), generation]);
     const post = (part, status, data) => json(b, auth + part, status, data, { Origin: uiOrigin });
-    const tabProof = randomBytes(32).toString("hex");
-    const challenge = await post("challenge", 200, { scope: "ENROLL", issuerId: issuer, tabProof, enrollmentCode });
-    const credential = await page.evaluate(async (options) => {
-      const publicKey = globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(options);
-      return (await globalThis.navigator.credentials.create({ publicKey })).toJSON();
-    }, challenge.options);
-    assert.deepEqual(await post("verify", 200, { challengeId: challenge.challengeId, tabProof, response: credential }), { registered: true });
+    async function enrollIssuer() {
+      const issuerId = randomUUID(), enrollmentCode = randomBytes(32).toString("hex");
+      await admin("SELECT run_deletion_auth.provision($1,$2)", [issuerId, ["DELETE"]]);
+      await admin("SELECT run_deletion_auth.invite($1,$2,$3,$4)", [issuerId, "PRIMARY", hash(enrollmentCode), generation]);
+      const tabProof = randomBytes(32).toString("hex");
+      const challenge = await post("challenge", 200, { scope: "ENROLL", issuerId, tabProof, enrollmentCode });
+      const credential = await page.evaluate(async (options) => {
+        const publicKey = globalThis.PublicKeyCredential.parseCreationOptionsFromJSON(options);
+        return (await globalThis.navigator.credentials.create({ publicKey })).toJSON();
+      }, challenge.options);
+      assert.deepEqual(await post("verify", 200, {
+        challengeId: challenge.challengeId, tabProof, response: credential,
+      }), { registered: true });
+      return issuerId;
+    }
+    const issuer = await enrollIssuer();
     publishedMaterial ??= (await publishRunDeletionMaterials(a.base, token, pool)).material;
     const run = async (suffix, participant = false, limit = 2) => {
       const target = await json(a, runs, 201, {
@@ -210,12 +216,12 @@ async function testMode(browser, mode) {
     };
     const modal = page.getByRole("dialog");
     const final = modal.getByRole("button", { name: "完全に削除する", exact: true });
-    async function prepare(target) {
+    async function prepare(target, issuerId = issuer) {
       await page.goto(uiOrigin + "/research/experiment-runs/" + target.id);
       await page.getByRole("button", { name: "完全削除の確認", exact: true }).click();
       await modal.getByLabel("削除理由").selectOption("no_longer_needed");
       await modal.getByLabel("実施名を再入力").fill(target.name);
-      await modal.getByRole("textbox", { name: /^発行者ID/ }).fill(issuer);
+      await modal.getByRole("textbox", { name: /^発行者ID/ }).fill(issuerId);
       await modal.getByRole("button", { name: "パスキーで本人確認", exact: true }).click();
       await expect(modal.getByText(/本人確認が完了しました/)).toBeVisible({ timeout: 15000 });
     }
@@ -245,9 +251,16 @@ async function testMode(browser, mode) {
       await expect(page.getByText("実施中は完全削除できません。")).toBeVisible();
       await expect(page.getByRole("button", { name: "完全削除の確認", exact: true })).toHaveCount(0);
       await json(a, runs + "/" + restored.id + "/end", 200, { confirmed: true });
+      const endedVisibility = (await pool.query("SELECT 1 FROM pgmigrations WHERE name=$1",
+        ["1791386200000_allow_ended_run_visibility"])).rowCount === 1;
       const archived = await createExport(a, { runIds: [restored.id] });
       const archivedBytes = await bytes(await file(a, archived, 200));
       assert.ok(archivedBytes.length > 0);
+      if (endedVisibility) {
+        await changeVisibility(restored, true, 2);
+        await changeVisibility(restored, false, 3);
+        assert.deepEqual(await bytes(await file(a, archived, 200)), archivedBytes);
+      }
       await prepare(restored);
       await expect(modal.getByText("復元済み", { exact: true })).toBeVisible();
       await final.click();
@@ -310,9 +323,57 @@ async function testMode(browser, mode) {
           { kitBuildSkipped: true });
         assert.equal((await pool.query("SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=$1", [draft.id])).rowCount, 1);
         await json(a, runs + "/" + target.id + "/end", 200, { confirmed: true });
-        await prepare(target);
-        await final.click();
-        await completed();
+        if (endedVisibility) {
+          // Use a separate real synthetic issuer for the extra passkey
+          // attempts so the existing per-issuer rate limit stays in force.
+          const visibilityIssuer = await enrollIssuer();
+          const zip = await createExport(a, { runIds: [target.id] });
+          const before = await bytes(await file(a, zip, 200));
+          await prepare(target, visibilityIssuer);
+          await changeVisibility(target, true, 0);
+          await final.click();
+          await expect(modal.getByRole("alert")).toHaveText(/実施の情報が変わった/);
+
+          await prepare(target, visibilityIssuer);
+          await expect(modal.getByText("非表示中", { exact: true })).toBeVisible();
+          await changeVisibility(target, false, 1);
+          await changeVisibility(target, true, 2);
+          await final.click();
+          await expect(modal.getByRole("alert")).toHaveText(/実施の情報が変わった/);
+          assert.deepEqual(await count(target.id), { run: 1, deleted: 0, members: 1, receipts: 0 });
+          assert.deepEqual(await bytes(await file(a, zip, 200)), before);
+          assert.equal((await pool.query("SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=$1", [draft.id])).rowCount, 1);
+          await prepare(target, visibilityIssuer);
+          await pool.query(`CREATE FUNCTION item74_purge_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'synthetic purge failure'; END $$;
+            CREATE TRIGGER item74_purge_fault BEFORE DELETE ON sessions
+              FOR EACH ROW EXECUTE FUNCTION item74_purge_fault()`);
+          let confirmation;
+          try {
+            const pending = page.waitForResponse((response) => response.url().endsWith(auth + "confirm"));
+            await final.click();
+            const response = await pending;
+            assert.equal(response.status(), 503);
+            confirmation = response.request().postDataJSON();
+            await expect(modal.getByText(/削除結果を確認できません/)).toBeVisible();
+            assert.deepEqual(await count(target.id), { run: 1, deleted: 0, members: 1, receipts: 0 });
+            assert.deepEqual((await pool.query(
+              "SELECT revision, hidden_at IS NOT NULL AS hidden FROM experiment_run_visibility WHERE run_id=$1",
+              [target.id],
+            )).rows, [{ revision: 3, hidden: true }]);
+            assert.deepEqual(await bytes(await file(a, zip, 200)), before);
+          } finally {
+            await pool.query("DROP TRIGGER item74_purge_fault ON sessions; DROP FUNCTION item74_purge_fault()");
+          }
+          assert.equal((await post("confirm", 200, confirmation)).state, "CONFIRMED");
+          assert.equal((await post("confirm", 409, confirmation)).error, "run_delete_pending");
+          await file(a, zip, 404);
+          console.log("Item 74: hidden ended skipped rehearsal, stale proofs, rollback, one receipt and ZIP invalidation PASS");
+        } else {
+          await prepare(target);
+          await final.click();
+          await completed();
+        }
         assert.deepEqual(await count(target.id), { run: 0, deleted: 1, members: 0, receipts: 1 });
         assert.equal((await pool.query("SELECT 1 FROM experiment_rehearsal_kb_skips WHERE draft_map_id=$1", [draft.id])).rowCount, 0);
         assert.equal((await pool.query("SELECT 1 FROM maps WHERE id=$1", [draft.id])).rowCount, 0);

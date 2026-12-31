@@ -915,6 +915,7 @@ jobs:
           retention-days: 7
 
       - name: Integration kit return and research export (20 synthetic learners)
+        id: synthetic-cohort
         run: |
           export RUN_DELETION_MOCK_NAME="stage1_mock_run_delete_$(openssl rand -hex 4)"
           export ITEM71_COHORT_OUTPUT="$RUNNER_TEMP/item71-research-export.json"
@@ -923,6 +924,14 @@ jobs:
           npm run db:mock --prefix backend -- migrate --name "$RUN_DELETION_MOCK_NAME"
           test -s backend/dist/index.js
           node --import ./backend/node_modules/tsx/dist/loader.mjs scripts/run-item71-cohort-mock.mjs
+      - name: Upload synthetic cohort visibility and research export comparison
+        if: ${{ always() && steps.synthetic-cohort.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-cohort-visibility-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/item71-research-export.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: KB palette at browser zoom (15 focus and reference cases)
         working-directory: frontend

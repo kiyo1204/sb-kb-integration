@@ -381,7 +381,9 @@ export default function ExperimentParticipantsPage({
             </section>
             {r.hidden && (
               <section className="material-panel" aria-label="非表示の実施">
-                <p>この実施は非表示です。参加者を登録・実施を開始するには、先に元の実施区分へ復元してください。</p>
+                <p>{r.state === "ENDED"
+                  ? "この実施は非表示です。復元しても終了済みの状態と研究データは保持されます。"
+                  : "この実施は非表示です。参加者を登録・実施を開始するには、先に元の実施区分へ復元してください。"}</p>
                 <button type="button" className="session-secondary-button"
                   disabled={busy || r.visibilityRevision === undefined}
                   onClick={() => void restoreRun(r.visibilityRevision ?? 0, r.runKind)}>元の実施区分へ復元</button>

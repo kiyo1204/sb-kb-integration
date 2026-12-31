@@ -354,7 +354,9 @@ export async function verifyRunDeletionUi({ pool, output, researcher, before, or
       return message;
     });
     await hide.click();
-    assert.match(await warning, /非表示にしても実施のデータは残ります/);
+    const message = await warning;
+    assert.match(message, /参加者情報、提出済みマップ、研究データは保持されます/);
+    assert.match(message, /「非表示の実施」から元の区分へ復元できます/);
     await expect(page.getByText("実施を非表示にしました。", { exact: true })).toBeVisible();
     await detail(page, visibilityRun);
     await expect(deletionEntry(page)).toHaveCount(0);

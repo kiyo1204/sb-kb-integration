@@ -108,7 +108,13 @@ const phases: readonly Phase[] = [
       backend("test:material-catalog"),
       browser("test:material-catalog-browser"),
       backend("test:run-management"),
-      browser("test:run-management-browser"),
+    ],
+  },
+  // The browser scenario needs the synthetic start/end API to prepare ended runs.
+  { group: "group-a", api: "preview", tests: [browser("test:run-management-browser")] },
+  {
+    group: "group-a", api: "shared",
+    tests: [
       backend("test:r05-execution"),
       backend("test:participant-access"),
       backend("test:experiment-withdrawal-acceptance"),

@@ -6,6 +6,7 @@ import { verifyMockTestUrl } from "../backend/src/scripts/mock-db.ts";
 import pg from '../backend/node_modules/pg/lib/index.js';
 import { parse } from '../backend/node_modules/csv-parse/lib/sync.js';
 import { parseSheet, unzip } from '../backend/src/scripts/research-workbook-api-checks.ts';
+import { snapshotRunDeletionData } from '../backend/src/scripts/run-deletion-fixtures.ts';
 
 const base = process.env.API_BASE_URL;
 const db = new URL(process.env.MOCK_COHORT_DATABASE_URL);
@@ -27,6 +28,93 @@ async function request(path, method='GET', body, expected=200, headers=owner) {
   return response;
 }
 const json=async (...args)=>(await request(...args)).json();
+const formats = ['research.json', 'research.csv', 'research.xlsx', 'operation-log.xlsx'];
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function normalizeExportTime(row) {
+  if (Object.hasOwn(row, 'exportedAt')) {
+    if (row.point === 'SAVED_AT_READ') assert.equal(row.recordedAt, row.exportedAt);
+    row.exportedAt = '<export time>';
+    if (row.point === 'SAVED_AT_READ') row.recordedAt = row.exportedAt;
+  }
+  if (row.key === 'sampledAt') row.value = '<export time>';
+  return row;
+}
+async function canonicalRunExports(path, plan) {
+  const digests = {};
+  const parts = new Map();
+  for (const format of formats) {
+    const slices = [];
+    const content = [];
+    for (let first = 1; first <= plan.sessionIds.length; first += 5) {
+      const last = Math.min(first + 4, plan.sessionIds.length);
+      const response = await request(`${path}/${format}/part`, 'POST', { first, last, revision: plan.revision });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(response.headers.get('X-Research-Range'), `${first}-${last}`);
+      assert.equal(response.headers.get('X-Research-Sha256'), createHash('sha256').update(bytes).digest('hex'));
+      const expected = plan.sessionIds.slice(first - 1, last);
+      slices.push({ bytes, expected });
+      if (format === 'research.json') {
+        const data = JSON.parse(bytes);
+        assert.equal(data.run.state, 'ENDED');
+        data.sessions.forEach(normalizeExportTime);
+        content.push(data);
+      } else if (format === 'research.csv') {
+        const rows = parse(bytes, { bom: true, columns: true });
+        content.push(rows.map(normalizeExportTime));
+      } else {
+        const workbook = await unzip(bytes);
+        const sheets = [...workbook.entries()].filter(([name]) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
+          .map(([name, xml]) => {
+            const fields = parseSheet(xml);
+            return [name, fields.columns, fields.rows.map(normalizeExportTime)];
+          });
+        assert.equal(sheets.length, format === 'research.xlsx' ? 11 : 3);
+        content.push(sheets);
+      }
+    }
+    parts.set(format, slices);
+    digests[format] = digest(content);
+  }
+  return { digests, parts };
+}
+async function bulkJsonStatus(path) {
+  const response = await fetch(base + '/api' + path + '/research.json', { headers: owner });
+  if (response.status === 422) {
+    assert.equal((await response.json()).error, 'safety_budget_exceeded');
+  } else {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).sessions.length, 20);
+  }
+  return response.status;
+}
+async function canonicalEventExport(runId, people) {
+  const root = '/research/event-exports';
+  const job = await json(root, 'POST', { filters: { runIds: [runId] } }, 201);
+  assert.equal(job.auditSaved, true);
+  try {
+    const response = await request(root + '/' + job.exportId + '/bundle.zip');
+    const zip = await unzip(Buffer.from(await response.arrayBuffer()));
+    const rows = parse(zip.get('events.csv'), { bom: true, columns: true });
+    assert.equal(rows.length, job.eventCount);
+    assert.equal(new Set(rows.map(row => row.event_id)).size, rows.length);
+    const events = (await pool.query(`SELECT event_id, session_id, sequence_number::text AS sequence, event_type
+      FROM research_events WHERE session_id=ANY($1::uuid[]) ORDER BY session_id, sequence_number, event_id`, [people])).rows;
+    assert.ok(events.length > 0);
+    assert.deepEqual(rows.filter(row => row.source_format === 'EVENT').map(row =>
+      [row.event_id, row.session_id, row.sequence_number, row.event_type]),
+    events.map(row => [row.event_id, row.session_id, row.sequence, row.event_type]));
+    return { count: rows.length, digest: digest(rows) };
+  } finally {
+    assert.equal((await json(root + '/' + job.exportId, 'DELETE')).temporaryExportDeleted, true);
+  }
+}
+async function visibilityData() {
+  const snapshot = await snapshotRunDeletionData(pool);
+  // Visibility and management audit are the two intentional DB changes.
+  delete snapshot.data['"public"."experiment_run_audit"'];
+  delete snapshot.data['"public"."experiment_run_visibility"'];
+  return snapshot;
+}
 try {
   const goal=await json('/research/goal-maps/import','POST',{format:'sb-kb-goal-map',schemaVersion:1,goalMap:{title:'人工20人コホート',concepts:[
     {id:'a',label:'水',position:{x:0,y:0}}, {id:'b',label:'氷',position:{x:250,y:200}},
@@ -224,16 +312,25 @@ try {
   let exportedMapEvents = 0;
   const plan=await json(path+'/research-parts');
   assert.deepEqual(plan.sessionIds.toSorted(),selected.toSorted());
+  const visibilityStarted = performance.now();
+  const bulkVisibleStatus = await bulkJsonStatus(path);
+  const visible = (await canonicalRunExports(path, plan)).digests;
+  const eventVisible = await canonicalEventExport(run.id, selected);
+  const beforeHide = await visibilityData();
+  const hidden = await json(path + '/visibility', 'PUT', { hidden: true, expectedRevision: 0 });
+  assert.deepEqual([hidden.hidden, hidden.state, hidden.visibilityRevision], [true, 'ENDED', 1]);
+  const afterHide = await visibilityData();
+  assert.deepEqual(afterHide, beforeHide);
+  assert.deepEqual(await json(path + '/research-parts'), plan);
+  assert.equal(await bulkJsonStatus(path), bulkVisibleStatus);
+  const hiddenExports = await canonicalRunExports(path, plan);
+  assert.deepEqual(hiddenExports.digests, visible);
+  assert.deepEqual(await canonicalEventExport(run.id, selected), eventVisible);
+
   const outputs=[];
-  for(const format of ['research.json','research.csv','research.xlsx','operation-log.xlsx']) {
+  for(const format of formats) {
     let files=0;
-    for(let first=1;first<=20;first+=5) {
-      const last=first+4;
-      const ranged=await request(`${path}/${format}/part`,'POST',{first,last,revision:plan.revision});
-      const bytes=Buffer.from(await ranged.arrayBuffer());
-      assert.equal(ranged.headers.get('X-Research-Range'),`${first}-${last}`);
-      assert.equal(ranged.headers.get('X-Research-Sha256'),createHash('sha256').update(bytes).digest('hex'));
-      const expected=plan.sessionIds.slice(first-1,last);
+    for(const { bytes, expected } of hiddenExports.parts.get(format)) {
       if(format==='research.json'){
         const data=JSON.parse(bytes);
         assert.deepEqual(data.sessions.map(s=>s.session.id),expected);
@@ -275,10 +372,33 @@ try {
     outputs.push({format,files});
   }
   assert.equal(exportedMapEvents, allRows.length);
+  const beforeRestore = await visibilityData();
+  const restored = await json(path + '/visibility', 'PUT', { hidden: false, expectedRevision: 1 });
+  assert.deepEqual([restored.hidden, restored.state, restored.visibilityRevision], [false, 'ENDED', 2]);
+  assert.equal(restored.endedAt, hidden.endedAt);
+  const afterRestore = await visibilityData();
+  assert.deepEqual(afterRestore, beforeRestore);
+  assert.deepEqual(await json(path + '/research-parts'), plan);
+  assert.equal(await bulkJsonStatus(path), bulkVisibleStatus);
+  assert.deepEqual((await canonicalRunExports(path, plan)).digests, visible);
+  assert.deepEqual(await canonicalEventExport(run.id, selected), eventVisible);
+  const researchData = {
+    tablesCompared: Object.keys(beforeHide.data).length,
+    dbBeforeHide: digest(beforeHide),
+    dbAfterHide: digest(afterHide),
+    dbBeforeRestore: digest(beforeRestore),
+    dbAfterRestore: digest(afterRestore),
+    exportsInAllThreeStates: visible,
+    eventExportInAllThreeStates: eventVisible,
+    splitPlanUnchanged: true,
+    bulkJsonStatusInAllThreeStates: bulkVisibleStatus,
+    elapsedSeconds: Math.round((performance.now() - visibilityStarted) / 10) / 100,
+  };
+  console.log("Item 74: 20 synthetic learners, 60 submissions, unchanged DB rows, four exports, event ZIP and split plan PASS", researchData.elapsedSeconds, "s");
   execFileSync(process.execPath, ["--import", "tsx", "src/scripts/verify-tutorial-kit-practice-api.ts"], {
     cwd: new URL("../backend/", import.meta.url),
     env: { ...process.env, DATABASE_URL: db.toString() },
     stdio: "inherit",
   });
-  await writeFile(process.env.ITEM71_COHORT_OUTPUT,JSON.stringify({exportedMapEvents,practiceDatabaseChanges:0,syntheticParticipants:20,finalized,counts,outputs,kitReturnParticipants:targets.size,rejected},null,2)+'\n');
+  await writeFile(process.env.ITEM71_COHORT_OUTPUT,JSON.stringify({exportedMapEvents,practiceDatabaseChanges:0,syntheticParticipants:20,finalized,counts,outputs,kitReturnParticipants:targets.size,rejected,researchData},null,2)+'\n');
 } finally { await pool.end(); }
