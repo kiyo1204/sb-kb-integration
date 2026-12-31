@@ -8,6 +8,8 @@ import {
 export type LearnerCommand = "switch-code" | "skip-kb" | "skip-practice";
 export type CommandGuard = (command: LearnerCommand) => string | null;
 export type PracticeSkipCommand = () => Promise<string | null>;
+export class RehearsalSkipNotice extends Error {}
+
 export type MapCommands = {
   mapId: string;
   skip?: () => Promise<void>;

@@ -9,7 +9,7 @@ import { useMapBoard } from "./map-board-state";
 import { usesKbOriginColor, usesMergedConceptColor } from "./integration-node-color";
 import IntegrationMaterialsResizeHandle from "./IntegrationMaterialsResizeHandle";
 import { materialsWidthPercent } from "./integration-materials-size";
-import { useCommandGuard, useMapCommands } from "./learner-commands";
+import { RehearsalSkipNotice, useCommandGuard, useMapCommands } from "./learner-commands";
 import {
   readIntegrationDisplaySettings,
   type IntegrationDisplaySettings,
@@ -3726,13 +3726,39 @@ export default function MapPage({
             !isExperimentClientStale() && isObservationContextCurrent(context);
           setSkipBusy(true);
           try {
+            const flowPath = `/sessions/${encodeURIComponent(sessionId)}`;
             const response = await apiFetch(`/api/session-stages/${sessionStageId}/skip-rehearsal-kb`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ requestKey: newClientId() }),
-            });
-            if (!response.ok) throw new Error("Kit-Buildをスキップできませんでした。");
-            if (current()) navigate(`/sessions/${encodeURIComponent(sessionId)}`);
+            }).catch(() => null);
+            if (!current()) return;
+            if (response?.ok) {
+              navigate(flowPath);
+              return;
+            }
+
+            if (!response || response.status >= 500) {
+              const latest = await apiFetch("/api" + flowPath + "/flow", { signal: AbortSignal.timeout(10000) })
+                .then(result => result.ok ? result.json() as Promise<SessionFlowResponse> : null)
+                .catch(() => null);
+              if (!current()) return;
+              if (latest?.session?.id === sessionId && latest.kitBuildSkipped === true &&
+                  latest.stages?.some(stage => stage.id === sessionStageId && stage.status === "COMPLETED")) {
+                navigate(flowPath);
+                return;
+              }
+              throw new RehearsalSkipNotice(response
+                ? "サーバーで処理を確認できませんでした。画面を再読み込みして進行状況を確認してください。"
+                : "通信に失敗したため、スキップを確認できませんでした。接続を確認し、画面を再読み込みしてください。");
+            }
+            if (response.status === 401 || response.status === 403) {
+              throw new RehearsalSkipNotice("ログイン状態を確認してください。必要に応じてアクセスコードを入力し直してください。");
+            }
+            if (response.status === 409 || response.status === 410) {
+              throw new RehearsalSkipNotice("現在の進行状態ではKit-Buildをスキップできません。学習の進行画面で状況を確認してください。");
+            }
+            throw new RehearsalSkipNotice("スキップを確認できませんでした。対象の活動が変更されている場合があります。画面を再読み込みしてください。");
           } catch (error) {
             if (current()) throw error;
           } finally {

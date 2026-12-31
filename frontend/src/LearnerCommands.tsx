@@ -14,6 +14,7 @@ import {
 } from "./auth-client";
 import {
   CommandContext,
+  RehearsalSkipNotice,
   type CommandGuard,
   type LearnerCommand,
   type MapCommands,
@@ -307,13 +308,14 @@ function CommandEntry({
         executing.current === requestedRevision
       )
         close();
-    } catch {
+    } catch (error) {
       if (
         getObservationRevision() === requestedRevision &&
         executing.current === requestedRevision
       )
         setWarning(
-          "スキップを確認できませんでした。画面を再読み込みして進行状況を確認してください。",
+          error instanceof RehearsalSkipNotice ? error.message :
+            "スキップを確認できませんでした。画面を再読み込みして進行状況を確認してください。",
         );
     } finally {
       if (executing.current === requestedRevision) executing.current = null;
