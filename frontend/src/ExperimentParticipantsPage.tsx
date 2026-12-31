@@ -478,17 +478,17 @@ export default function ExperimentParticipantsPage({
                 <p className="daily-empty">参加者セッションはまだありません。</p>
               ) : (
                 <div className="material-table-scroll" role="region" aria-label="参加者一覧の表" tabIndex={0}>
-                  <table className="participants-table">
-                    <thead>
-                      <tr>
-                        <th>参加者</th>
-                        <th>活動（現在／終了時）</th>
-                        <th>完了活動数</th>
-                        <th>参加者状態</th>
-                        <th>操作</th>
+                  <table className="participants-table" role="table">
+                    <thead role="rowgroup">
+                      <tr role="row">
+                        <th role="columnheader" scope="col">参加者</th>
+                        <th role="columnheader" scope="col">活動（現在／終了時）</th>
+                        <th role="columnheader" scope="col">完了活動数</th>
+                        <th role="columnheader" scope="col">参加者状態</th>
+                        <th role="columnheader" scope="col">操作</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                       {participants.map((p) => (
                         <ParticipantRow
                           key={p.id}
@@ -682,27 +682,40 @@ function ParticipantRow({
   const [target, setTarget] = useState("");
   const candidates = p.clients.filter((c) => c.id !== p.activeClientId);
   return (
-    <tr>
-      <td>
-        {p.label}
-        <br />
-        <a href={`/research/stage1/${p.id}/analysis`}>保存マップ・履歴・研究用出力</a>
+    <tr role="row">
+      <td role="cell">
+        <span className="record-label" aria-hidden="true">参加者</span>
+        <div>
+          {p.label}
+          <br />
+          <a href={`/research/stage1/${p.id}/analysis`}>保存マップ・履歴・研究用出力</a>
+        </div>
       </td>
-      <td>{currentActivity(p, ended)}</td>
-      <td>{p.completedStages} / 4</td>
-      <td>
-        <span
-          className={`participant-state participant-state-${p.status.toLowerCase()}`}
-        >
-          {participantState(p, ended)}
-        </span>
-        {ended && p.status !== "COMPLETED" && (
-          <small className="participant-ended-note">
-            実施終了による停止です。参加者セッションの状態は変更していません。
-          </small>
-        )}
+      <td role="cell">
+        <span className="record-label" aria-hidden="true">活動（現在／終了時）</span>
+        <div>{currentActivity(p, ended)}</div>
       </td>
-      <td>
+      <td role="cell">
+        <span className="record-label" aria-hidden="true">完了活動数</span>
+        <div>{p.completedStages} / 4</div>
+      </td>
+      <td role="cell">
+        <span className="record-label" aria-hidden="true">参加者状態</span>
+        <div>
+          <span
+            className={`participant-state participant-state-${p.status.toLowerCase()}`}
+          >
+            {participantState(p, ended)}
+          </span>
+          {ended && p.status !== "COMPLETED" && (
+            <small className="participant-ended-note">
+              実施終了による停止です。参加者セッションの状態は変更していません。
+            </small>
+          )}
+        </div>
+      </td>
+      <td role="cell">
+        <span className="record-label" aria-hidden="true">操作</span>
         <details>
           <summary>コード・画面管理</summary>
           <p>

@@ -116,7 +116,6 @@
   .daily-recent .daily-columns { display: none; }
 }
 @media (max-width: 319px) {
-  body:has(.daily-navigation) { min-width: 0; }
   :is(.materials-page, .home-page.is-researcher, .stage1-analysis-page):has(.daily-navigation) {
     overflow-wrap: anywhere;
   }
@@ -129,17 +128,9 @@
   .materials-page:has(.daily-navigation) :is(.materials-header, .material-summary, .material-actions) { flex-wrap: wrap; }
   .daily-recent li { grid-template-columns: 1fr; }
   .daily-navigation a[href] { flex-basis: 100%; }
+  .home-page.is-researcher .home-status-row { flex-wrap: wrap; }
 }
 .home-page.is-researcher :is(#daily-materials, #daily-runs, #daily-goals) { scroll-margin-top: 90px; }
-@media (max-width: 319px) {
-  .materials-page:has(.daily-navigation) .runs-table tbody :is(tr, td) {
-    grid-template-columns: minmax(0, 1fr);
-    min-inline-size: 0;
-  }
-  .materials-page:has(.daily-navigation) .run-list-scroll { overflow-x: auto; }
-  .materials-page:has(.daily-navigation) .run-action-buttons { flex-wrap: wrap; }
-}
-
 @media (min-width: 1200px) {
   .researcher-nav-frame { padding-inline-start: 216px; }
 }

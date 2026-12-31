@@ -15,8 +15,37 @@ body:has(#root > .experiment-run-detail, #root > .run-deletion-recovery) {
   max-inline-size: 100%;
 }
 
-.experiment-run-detail .material-summary { flex-wrap: wrap; }
-.experiment-run-detail .material-summary > :first-child { flex: 1 1 20rem; }
+/* The 20rem flex basis belongs to the row. In a column it reserves empty height. */
+@media (width > 900px) {
+  .experiment-run-detail .material-summary > :first-child { flex: 1 1 20rem; }
+}
+.experiment-run-detail .material-summary {
+  flex-wrap: wrap;
+  padding-block: 14px;
+}
+.experiment-run-detail .material-summary .material-actions > button { min-height: 44px; }
+.experiment-run-detail .material-panel:is([aria-labelledby="run-display-settings-heading"], [aria-label="非表示の実施"]),
+.experiment-run-detail .run-deletion-panel {
+  padding: 12px 16px;
+  margin-block-start: 12px;
+}
+.experiment-run-detail #run-display-settings-heading,
+.experiment-run-detail #run-display-settings-heading + p { margin: 0; }
+@media (min-width: 901px) {
+  .experiment-run-detail [aria-labelledby="run-display-settings-heading"] {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+  .experiment-run-detail .run-detail-display-settings {
+    display: grid;
+    grid-template-columns: repeat(2, auto minmax(0, 1fr));
+    gap: 4px 12px;
+  }
+  .experiment-run-detail .run-detail-display-settings dt { color: var(--ink-soft); }
+  .experiment-run-detail .run-detail-display-settings dd { font-weight: 700; }
+}
 .experiment-run-detail .material-summary > .material-actions { flex: 0 1 auto; }
 .experiment-run-detail :is(.material-actions, .research-export-actions) > button {
   flex: 0 1 auto;
@@ -30,12 +59,10 @@ body:has(#root > .experiment-run-detail, #root > .run-deletion-recovery) {
   max-inline-size: 100%;
 }
 .experiment-run-detail .run-detail-display-settings {
-  display: grid;
-  gap: 4px;
-  margin-block: 12px 0;
+  margin: 0;
 }
 .experiment-run-detail .run-detail-display-settings dd {
-  margin: 0 0 8px;
+  margin: 0;
 }
 .experiment-run-detail .run-detail-id { overflow-wrap: anywhere; }
 .experiment-run-detail .material-table-scroll:focus-visible { outline-offset: -3px; }
@@ -68,6 +95,7 @@ body:has(#root > .experiment-run-detail, #root > .run-deletion-recovery) {
     overflow-wrap: anywhere;
   }
 
+  .experiment-run-detail .run-detail-display-settings dd { margin-block-end: 6px; }
   .experiment-run-detail .participant-register > label {
     flex: 0 1 100%;
     min-inline-size: 0;

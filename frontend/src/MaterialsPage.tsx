@@ -250,40 +250,55 @@ function MaterialList() {
             <section className="material-panel material-series" key={id}>
               <h2>{rows[0].title || "名称未設定の教材"}</h2>
               <div className="material-table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>版</th>
-                      <th>教材名</th>
-                      <th>状態</th>
-                      <th>更新日時（日本時間）</th>
-                      <th>操作</th>
+                <table className="versions-table" role="table">
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th role="columnheader" scope="col">版</th>
+                      <th role="columnheader" scope="col">教材名</th>
+                      <th role="columnheader" scope="col">状態</th>
+                      <th role="columnheader" scope="col">更新日時（日本時間）</th>
+                      <th role="columnheader" scope="col">操作</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody role="rowgroup">
                     {rows.map((v) => (
-                      <tr key={v.id}>
-                        <td>バージョン {v.version}</td>
-                        <td>{v.title || "未設定"}</td>
-                        <td>
-                          <span
-                            className={`material-badge ${v.state === "PUBLISHED" ? "is-complete" : ""}`}
-                          >
-                            {v.state === "PUBLISHED"
-                              ? "完成済み・固定"
-                              : v.state === "DRAFT" ? "下書き" : "未対応の状態"}
-                          </span>
+                      <tr role="row" key={v.id}>
+                        <td role="cell">
+                          <span className="record-label" aria-hidden="true">版</span>
+                          <div>バージョン {v.version}</div>
                         </td>
-                        <td>{date(v.updatedAt)}</td>
-                        <td>
-                          <a
-                            className="home-secondary-button"
-                            href={`/research/materials/${v.id}`}
-                          >
-                            {v.state === "PUBLISHED"
-                              ? "完成版を確認"
-                              : "下書きを編集"}
-                          </a>
+                        <td role="cell">
+                          <span className="record-label" aria-hidden="true">教材名</span>
+                          <div>{v.title || "未設定"}</div>
+                        </td>
+                        <td role="cell">
+                          <span className="record-label" aria-hidden="true">状態</span>
+                          <div>
+                            <span
+                              className={`material-badge ${v.state === "PUBLISHED" ? "is-complete" : ""}`}
+                            >
+                              {v.state === "PUBLISHED"
+                                ? "完成済み・固定"
+                                : v.state === "DRAFT" ? "下書き" : "未対応の状態"}
+                            </span>
+                          </div>
+                        </td>
+                        <td role="cell">
+                          <span className="record-label" aria-hidden="true">更新日時（日本時間）</span>
+                          <div>{date(v.updatedAt)}</div>
+                        </td>
+                        <td role="cell">
+                          <span className="record-label" aria-hidden="true">操作</span>
+                          <div>
+                            <a
+                              className="home-secondary-button"
+                              href={`/research/materials/${v.id}`}
+                            >
+                              {v.state === "PUBLISHED"
+                                ? "完成版を確認"
+                                : "下書きを編集"}
+                            </a>
+                          </div>
                         </td>
                       </tr>
                     ))}

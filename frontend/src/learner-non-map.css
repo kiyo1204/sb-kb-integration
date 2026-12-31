@@ -60,9 +60,10 @@
 .session-page.is-learner.learner-non-map > .session-card {
   display: grid;
   gap: 16px;
-  width: min(520px, calc(100% - 48px));
+  width: min(46rem, calc(100% - 48px));
+  grid-template-columns: minmax(0, 1fr);
   max-width: none;
-  margin: clamp(28px, 8vh, 78px) auto 0;
+  margin: clamp(16px, 4vh, 48px) auto 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -105,14 +106,14 @@
 }
 
 .session-page.is-learner.learner-non-map:has(.learner-completion) > .session-card {
-  width: min(1640px, calc(100% - 48px));
-  margin-top: 20px;
+  width: min(max(1640px, 86%), calc(100% - 32px));
+  margin-top: 12px;
   gap: 0;
 }
 
 .learner-completion,
 .completed-map-list,
-.completed-map-list > .map-study-preview,
+.completed-map-view,
 .completed-map-list li > div {
   min-width: 0;
 }
@@ -123,9 +124,7 @@
 
 @media (min-width: 960px) {
   .completed-map-list > ul { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  @media (max-width: 1199px) {
-    .completed-map-list li { flex-direction: column; align-items: stretch; }
-  }
+
   .learner-completion > :is(h2, p) { display: inline; margin-right: 16px; }
 }
 
@@ -154,13 +153,15 @@
 }
 .session-page.is-learner.learner-non-map .completed-map-list .map-study-controls button {
   width: auto;
-  min-width: min(44px, 100%);
+  min-width: 44px;
   padding-inline: 12px;
 }
 
 .completed-map-list .map-study-preview .concept-canvas-viewport {
   flex: none;
-  height: clamp(360px, 70dvh, 980px);
+  /* The editor's 70vh minimum leaves no space for the review controls at high zoom. */
+  min-height: 0;
+  height: max(160px, 100dvh - 112px);
   max-height: none;
 }
 
@@ -169,6 +170,7 @@
     width: calc(100% - 24px);
   }
   .completed-map-list .map-study-preview { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+  .completed-map-list .map-study-preview .concept-canvas-viewport { height: max(160px, 100dvh - 182px); }
   .completed-map-list .map-study-preview .map-study-controls button:last-child { flex-grow: 1; }
 }
 
@@ -179,8 +181,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px;
+  gap: 6px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
@@ -310,8 +312,8 @@
 .learner-status-screen > .learner-status-content,
 .learner-non-map > .learner-flow-loading {
   box-sizing: border-box;
-  width: min(520px, calc(100% - 32px));
-  margin: clamp(28px, 8vh, 78px) auto 0;
+  width: min(40rem, calc(100% - 32px));
+  margin: clamp(16px, 4vh, 48px) auto 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -400,5 +402,72 @@ body:has(.learner-non-map, .learner-status-screen,
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+}
+
+/* Keep the title, availability and action together as the window narrows. */
+@media (min-width: 620px) and (max-width: 959px) {
+  .completed-map-list > ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1199px) {
+  .completed-map-list li > div { flex: 1 0 min(100%, 10rem); }
+  .completed-map-list li > button { flex: 1 1 auto; }
+}
+.completed-map-list li > button { overflow-wrap: anywhere; }
+.completed-map-view { scroll-margin-block: 4px; }
+.completed-map-view .map-study-preview { padding: 8px; gap: 6px; }
+.completed-map-view .map-study-preview > h4 { min-width: 0; }
+.completed-map-view .map-study-instructions { font-size: 14px; }
+.completed-map-view .map-study-controls span { min-width: 3.5em; text-align: center; white-space: nowrap; }
+.learner-non-map .session-current-panel > p,
+.learner-non-map .session-practice-card p { max-inline-size: 44em; }
+.learner-non-map .learner-survey :is(label, select, textarea) { max-inline-size: 100%; }
+.learner-status-content code { overflow-wrap: anywhere; white-space: normal; }
+
+@media (max-height: 700px) {
+  .learner-screen-header { padding-block: 6px; }
+  .session-page.is-learner.learner-non-map > .session-card,
+  .session-page.is-learner.learner-non-map:has(.session-practice-card) > .session-card,
+  .learner-status-screen > .learner-status-content {
+    margin-top: 10px;
+    row-gap: 6px;
+  }
+  .session-page.learner-non-map .session-card > h1,
+  .learner-non-map .session-current-panel > p { margin-bottom: 6px; }
+  .learner-non-map .session-practice-card {
+    margin-block: 8px;
+    padding-block: 10px;
+    row-gap: 8px;
+  }
+  .learner-non-map .stage1-video-section { margin-block: 6px; gap: 4px; }
+  .learner-non-map .stage1-video-player { margin-bottom: 0; max-height: max(150px, 100svh - 345px); }
+  .learner-non-map .learner-survey { gap: 10px; }
+}
+
+/* Restrict scaled overflow to the measured graph, not the reserved editor board. */
+.completed-map-view .concept-canvas-viewport > div {
+  position: relative;
+  overflow: clip;
+  width: max(100%, var(--review-width, 0px));
+  height: max(100%, var(--review-height, 0px));
+}
+.completed-map-view .concept-canvas.is-read-only {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+  transform: scale(var(--reference-fit-zoom, 1))
+    translate(var(--reference-fit-x, 0px), var(--reference-fit-y, 0px));
+}
+@media (700px < height <= 900px) {
+  .session-page.is-learner.learner-non-map.is-learner-lesson > .session-card {
+    margin-top: 12px;
+    gap: 6px;
+  }
+  .learner-non-map.is-learner-lesson .session-card > h1 { margin-bottom: 6px; }
+  .learner-non-map .stage1-video-section { margin-block: 6px; gap: 4px; }
+  .learner-non-map .stage1-video-player { margin-bottom: 0; }
+
+  .learner-non-map.is-learner-lesson .stage1-video-player {
+    max-height: calc(100svh - 390px);
   }
 }

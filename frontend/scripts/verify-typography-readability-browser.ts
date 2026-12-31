@@ -277,20 +277,17 @@ try {
             && summary.bottom <= bounds.top && bounds.bottom <= stats.top;
         });
         assert.ok(gateFits, condition + " guidance must fit between its surrounding sections");
-        if (viewport.width <= 1024) {
-          const tableLayout = await table.evaluate((element) => {
-            const region = element.parentElement!;
-            region.scrollLeft = 24;
-            const measurement = {
-              table: element.getBoundingClientRect().width,
-              client: region.clientWidth, scroll: region.scrollWidth, position: region.scrollLeft,
-            };
-            region.scrollLeft = 0;
-            return measurement;
-          });
-          assert.ok(tableLayout.table >= 1070 && tableLayout.scroll > tableLayout.client && tableLayout.position === 24,
-            condition + " participant table must scroll within its own region " + JSON.stringify(tableLayout));
-        }
+        const fits = await table.evaluate((element) => {
+          const region = element.parentElement!;
+          const bounds = region.getBoundingClientRect();
+          const actions = Array.from(element.querySelectorAll("summary"));
+          return region.scrollWidth === region.clientWidth && actions.length > 0 &&
+            actions.every((action) => {
+              const rect = action.getBoundingClientRect();
+              return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right;
+            });
+        });
+        assert.ok(fits, condition + " participant actions must fit without horizontal scrolling");
       }
       const register = page.locator("#participant-label");
       const registerButton = page.locator(".participant-register button");

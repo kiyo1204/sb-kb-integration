@@ -68,3 +68,24 @@
     flex-basis: 100%;
   }
 }
+
+/* Short laptop windows and narrow, zoomed views. */
+.learner-commands[popover] {
+  max-height: calc(100dvh - max(8px, env(safe-area-inset-top)) - 8px);
+  overflow-wrap: anywhere;
+  scroll-padding: 8px;
+}
+.learner-commands label { flex: 1 1 240px; }
+.learner-commands input { flex: 1 1 12ch; }
+.learner-commands button { min-inline-size: 0; white-space: normal; }
+.participant-code-dialog:has(#practice-skip-heading) {
+  max-inline-size: calc(100% - 16px);
+  max-block-size: calc(100dvh - 16px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 420px) {
+  .learner-commands label { grid-template-columns: minmax(0, 1fr); }
+  .learner-commands input { width: 100%; }
+  .participant-code-dialog:has(#practice-skip-heading) .goal-map-create-control { flex-wrap: wrap; }
+}

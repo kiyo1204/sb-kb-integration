@@ -92,11 +92,11 @@
 
 /* Researcher page chrome. The access switch remains available without taking
    an extra row from the R04 content area. */
-@media (min-width: 761px) {
+@media (min-width: 768px) {
   #root:has(.materials-page) {
     position: relative;
   }
-  #root:has(.materials-page) > .auth-toolbar {
+  #root:has(.materials-page > .materials-header) > .auth-toolbar {
     position: absolute;
     z-index: 2;
     top: 8px;
@@ -114,10 +114,17 @@
     background: #edf4ef;
   }
   #root:has(.materials-page) .materials-header {
-    padding-right: 235px;
+    padding-right: 17rem;
   }
   #root:has(.materials-page) .materials-content {
     padding-top: 14px;
+  }
+}
+
+/* At intermediate widths the access switch shares the navigation row. */
+@media (768px <= width < 1200px) {
+  .materials-page:has(> .materials-header) > .daily-navigation {
+    padding-inline-end: 17rem;
   }
 }
 
@@ -199,10 +206,10 @@
 }
 .researcher-non-map .material-actions { flex-shrink: 1; }
 .researcher-non-map .run-create-grid > * { min-width: 0; }
-.researcher-non-map .runs-table { min-width: 0; }
+
 .researcher-non-map .runs-table td { vertical-align: top; }
 .researcher-non-map .runs-table td > div { min-width: 0; }
-.researcher-non-map .run-mobile-label { display: none; }
+
 .research-export-actions {
   display: flex;
   flex-wrap: wrap;
@@ -211,41 +218,96 @@
 }
 @media (max-width: 760px) {
   .researcher-non-map .materials-content { padding-inline: 16px; }
-  .researcher-non-map .run-list-scroll {
-    position: relative;
-    overflow: visible;
-    border: 0;
+  .goal-map-page .goal-map-delete-dialog {
+    max-block-size: calc(100dvh - 16px);
+    max-inline-size: calc(100% - 16px);
+    padding: clamp(8px, 4vw, 20px);
+    overflow-wrap: anywhere;
+    overflow: auto;
   }
-  .researcher-non-map .runs-table {
-    display: block;
-    min-width: 0;
-  }
-  .researcher-non-map .runs-table thead {
+  .goal-map-delete-dialog dd { margin-inline-start: 0; }
+}
+
+/* The sidebar, panel padding and scrollbars all reduce the table's actual width. */
+body:has(#root .daily-navigation) { min-inline-size: 0; }
+.researcher-non-map .materials-content:has(.material-table-scroll) { max-width: 1440px; }
+.materials-page:has(.daily-navigation) .material-table-scroll {
+  container: records / inline-size;
+  position: relative;
+}
+.materials-page:has(.daily-navigation) .material-series table {
+  min-inline-size: 0;
+  table-layout: fixed;
+}
+.materials-page :is(.record-label, .run-mobile-label) { display: none; }
+.materials-page .versions-table th:nth-child(2) { width: 32%; }
+.materials-page .versions-table th:last-child { width: 11rem; }
+.materials-page .versions-table .home-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@container records (width < 820px) {
+  .materials-page .material-series table { display: block; }
+  .materials-page .material-series thead {
     position: absolute;
     width: 1px;
     height: 1px;
     clip-path: inset(50%);
     overflow: hidden;
   }
-  .researcher-non-map .runs-table tbody { display: grid; gap: 12px; }
-  .researcher-non-map .runs-table tbody tr {
+  .materials-page .material-series tbody { display: block; }
+  .materials-page .material-series tbody tr {
     display: grid;
-    padding: 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 12px;
   }
-  .researcher-non-map .runs-table td {
+  .materials-page .material-series tbody tr:nth-child(even) { background: var(--surface-muted); }
+  .materials-page .material-series tbody td {
     display: grid;
-    grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
+    grid-template-columns: 7em minmax(0, 1fr);
     align-items: start;
     gap: 8px;
     padding: 6px 0;
     border: 0;
   }
-  .researcher-non-map .run-mobile-label {
+  .materials-page :is(.record-label, .run-mobile-label) {
     display: block;
     color: var(--ink-soft);
     font-size: 14px;
     font-weight: 600;
+  }
+}
+@container records (width < 370px) {
+  .materials-page .material-series tbody td:last-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+@container records (width < 306px) {
+  .materials-page .material-series tbody td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .materials-page .material-series tbody tr { padding-inline: 8px; }
+  .materials-page .material-series tbody td > * { min-inline-size: 0; }
+  .materials-page .material-badge { white-space: normal; }
+}
+@media (max-width: 600px) {
+  .material-catalog-page .material-actions > button,
+  .materials-page .material-actions.run-list-tabs > a {
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+@media (max-width: 319px) {
+  .material-catalog-page .material-nav button {
+    flex-basis: 100%;
+    padding-inline: 6px;
   }
 }
