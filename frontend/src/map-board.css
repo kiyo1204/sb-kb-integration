@@ -1535,3 +1535,78 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
     --kb-review-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
   }
 }
+
+/* Keep the narrow, independently scrolling action rows at their current
+   height. Wrap labels within the buttons, not the buttons onto the map. */
+@media (max-width: 270px) {
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION])
+    .map-editor-header-actions.has-map-view-actions:has(> .experiment-task-instructions) {
+    gap: 3px;
+  }
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION]) .map-editor-header-actions > .experiment-task-instructions {
+    flex-shrink: 1;
+    min-width: 48px;
+    padding: 0 1px;
+  }
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION]) .experiment-task-instructions summary {
+    align-content: center;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION])
+    .map-editor-header-actions:has(> .experiment-task-instructions) > button {
+    flex-shrink: 1;
+    padding: 2px 1px;
+    white-space: normal;
+    text-wrap: balance;
+  }
+  #root .learner-board[data-kind=INTEGRATION] .map-editor-header-actions > button[data-opens=materials] {
+    min-width: 48px;
+  }
+}
+
+/* Allow three 44px targets on the integration tool row. */
+@media (max-width: 190px) {
+  #root .learner-board[data-kind=INTEGRATION] .board-tools {
+    justify-content: space-around;
+  }
+  #root .learner-board[data-kind=INTEGRATION] .board-tools button {
+    flex-direction: column;
+    width: 44px;
+    padding-inline: 3px;
+    white-space: normal;
+    word-break: keep-all;
+  }
+}
+
+/* The practice zoom row has no history controls. Keep a gap between
+   the adjacent zoom-in and fit buttons. */
+@media (max-width: 215px) {
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls {
+    gap: 0;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls button:last-child {
+    margin-inline-start: 4px;
+    width: 44px;
+    white-space: normal;
+    text-wrap: balance;
+  }
+}
+/* Allow two lines for the seven-character kit toggle, including when
+   its drawer is open. Preserve 44px for the task and submit controls. */
+@media (max-width: 190px) {
+  #root .learner-board[data-kind=INTEGRATION]
+    .map-editor-header-actions.has-map-view-actions:has(> .experiment-task-instructions) {
+    padding-inline: 0;
+    gap: 1px;
+  }
+  #root .learner-board[data-kind=INTEGRATION] .map-editor-header-actions > .experiment-task-instructions {
+    padding-inline: 0;
+    min-width: 46px;
+  }
+  #root .learner-board[data-kind=INTEGRATION]
+    .map-editor-header-actions:has(> .experiment-task-instructions) > button[data-opens=materials] {
+    min-width: calc(4em + 2px);
+    padding-inline: 0;
+  }
+}
