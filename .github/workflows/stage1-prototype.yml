@@ -255,6 +255,7 @@ jobs:
           export EDITOR_DIST="$directory/site"
           npm run build -- --outDir "$EDITOR_DIST"
           node --import tsx scripts/verify-editor-dismiss.ts
+          time ITEM75_PROGRESS_DIST="$EDITOR_DIST" node --import tsx scripts/verify-item75-participant-progress.mts
 
   submission-result-regressions:
     runs-on: ubuntu-latest
@@ -892,6 +893,7 @@ jobs:
           npm run build -- --outDir "$ITEM75_SITE"
           node --import tsx scripts/item75/laptop.mjs "$directory/output" --ci
           node -e 'const r=require(process.argv[1]); if(r.mode!=="--ci" || r.rows!==12 || r.problems!==0) process.exit(1)' "$directory/output/summary.json"
+          time node --import tsx scripts/item75/narrow-controls.mjs
 
   board-draft-real-regressions:
     runs-on: ubuntu-latest
