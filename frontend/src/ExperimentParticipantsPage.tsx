@@ -50,6 +50,7 @@ type View = {
     materialVersion: number;
     catalogVersionId: string;
     runKind: "normal" | "rehearsal";
+    lessonVideoEnabled?: boolean;
     integrationDeadlineMode?: "timed" | "manual_only";
     plannedParticipants: number;
     registeredSessions: number;
@@ -65,13 +66,25 @@ type View = {
   participants: Participant[];
   withdrawals: Withdrawal[];
 };
-const stageNames: Record<string, { label: string; completedBefore: number }> = {
-  LESSON: { label: "授業", completedBefore: 0 },
-  PRIOR_MAP: { label: "Scratch-Build", completedBefore: 1 },
-  KB_MAP: { label: "Kit-Build", completedBefore: 2 },
-  INTEGRATION_MAP: { label: "統合マップ", completedBefore: 3 },
-};
-function currentActivity(p: Participant, ended: boolean): string {
+// Match the order used when registering a participant. Legacy runs had a lesson.
+const mapStages = [
+  { type: "PRIOR_MAP", label: "Scratch-Build" },
+  { type: "KB_MAP", label: "Kit-Build" },
+  { type: "INTEGRATION_MAP", label: "統合マップ" },
+];
+const lessonStages = [{ type: "LESSON", label: "授業" }, ...mapStages];
+function activityStages(lessonVideoEnabled = true) {
+  if (lessonVideoEnabled === true) return lessonStages;
+  if (lessonVideoEnabled === false) return mapStages;
+  return null;
+}
+function currentActivity(
+  p: Participant,
+  ended: boolean,
+  stages: ReturnType<typeof activityStages>,
+): string {
+  if (!stages || !Number.isInteger(p.completedStages))
+    return "活動情報を確認できません";
   if (
     p.status === "NOT_STARTED" &&
     p.completedStages === 0 &&
@@ -81,17 +94,17 @@ function currentActivity(p: Participant, ended: boolean): string {
     return ended ? "実施終了時点で未開始" : "未開始";
   if (
     p.status === "COMPLETED" &&
-    p.completedStages === 4 &&
+    p.completedStages === stages.length &&
     p.activeStageCount === 0 &&
     p.currentStageType === null
   )
     return "すべての活動が完了";
   if (p.status !== "IN_PROGRESS") return "活動情報を確認できません";
-  const stage = p.currentStageType ? stageNames[p.currentStageType] : undefined;
+  const stage = stages[p.completedStages];
   if (
     p.activeStageCount !== 1 ||
     !stage ||
-    p.completedStages !== stage.completedBefore
+    p.currentStageType !== stage.type
   )
     return "活動情報を確認できません";
   return ended ? `終了時：${stage.label}` : stage.label;
@@ -281,6 +294,7 @@ export default function ExperimentParticipantsPage({
     }
   }
   const r = deleted ? undefined : view?.run,
+    stages = activityStages(r?.lessonVideoEnabled),
     participants = view?.participants ?? [],
     withdrawals = view?.withdrawals ?? [],
     withdrawParticipant = participants.find((p) => p.id === withdrawSessionId),
@@ -493,6 +507,7 @@ export default function ExperimentParticipantsPage({
                         <ParticipantRow
                           key={p.id}
                           p={p}
+                          stages={stages}
                           runId={runId}
                           busy={busy}
                           enabled={view?.flowMode === "enabled"}
@@ -506,6 +521,7 @@ export default function ExperimentParticipantsPage({
               )}
               <p className="participant-data-scope">
                 この一覧は取得時点の参加者セッションの状態、特定できた進行中の活動、完了活動数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みマップ・履歴は各参加者のリンクから確認してください。
+                {r.runKind === "rehearsal" && "Kit-Buildをスキップした場合も完了活動数に含みます。提出や正解を意味しません。"}
               </p>
             </section>
             <section className="material-panel material-series researcher-non-map research-export-panel" aria-labelledby="research-export-title">
@@ -666,6 +682,7 @@ export default function ExperimentParticipantsPage({
 }
 function ParticipantRow({
   p,
+  stages,
   runId,
   busy,
   ended,
@@ -673,6 +690,7 @@ function ParticipantRow({
   perform,
 }: {
   p: Participant;
+  stages: ReturnType<typeof activityStages>;
   runId: string;
   busy: boolean;
   ended: boolean;
@@ -693,17 +711,22 @@ function ParticipantRow({
       </td>
       <td role="cell">
         <span className="record-label" aria-hidden="true">活動（現在／終了時）</span>
-        <div>{currentActivity(p, ended)}</div>
+        <div>{currentActivity(p, ended, stages)}</div>
       </td>
       <td role="cell">
         <span className="record-label" aria-hidden="true">完了活動数</span>
-        <div>{p.completedStages} / 4</div>
+        <div>
+          {stages && Number.isInteger(p.completedStages) &&
+          p.completedStages >= 0 && p.completedStages <= stages.length
+            ? `${p.completedStages} / ${stages.length}`
+            : "確認できません"}
+        </div>
       </td>
       <td role="cell">
         <span className="record-label" aria-hidden="true">参加者状態</span>
         <div>
           <span
-            className={`participant-state participant-state-${p.status.toLowerCase()}`}
+            className={`participant-state participant-state-${typeof p.status === "string" ? p.status.toLowerCase() : "unknown"}`}
           >
             {participantState(p, ended)}
           </span>
