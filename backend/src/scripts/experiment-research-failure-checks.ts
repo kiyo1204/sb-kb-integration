@@ -77,14 +77,18 @@ export async function checkResearchDisplayInconsistency() {
     id, displayCatalogMatches: true, displayKit, displayColor,
   }))];
   let row = runRows[0];
+  const writes: unknown[][] = [];
+  let confirmAudit = true;
+  const query = async (statement: string, parameters: unknown[] = []) => {
+    if (statement.startsWith("INSERT INTO experiment_run_audit(")) {
+      writes.push(parameters);
+      return { rows: [], rowCount: confirmAudit ? 1 : 0 };
+    }
+    return { rows: statement.includes("FROM experiment_runs r LEFT JOIN") ? [row] : [] };
+  };
   const fakePool = {
-    connect: async () => ({
-      query: async (statement: string) => ({
-        rows: statement.includes("FROM experiment_runs r LEFT JOIN") ? [row] : [],
-      }),
-      release() {},
-    }),
-    query: async () => ({ rows: [] }),
+    connect: async () => ({ query, release() {} }),
+    query,
   } as unknown as Pool;
   const app = express();
   app.use((_q, r, next) => {
@@ -106,8 +110,21 @@ export async function checkResearchDisplayInconsistency() {
         const body = await response.text();
         assert.equal(JSON.parse(body).error, "research_data_inconsistent");
         assert.doesNotMatch(body, /invalid-sensitive-value|unknown/);
+        assert.deepEqual(writes.splice(0), [
+          ["READ", id, 409, "REJECTED", "CONFLICT", "research_data_inconsistent"],
+        ]);
       }
     }
+    confirmAudit = false;
+    const unconfirmed = await fetch("http://127.0.0.1:" + address.port + "/api/research/experiment-runs/" + id + "/research.json");
+    assert.equal(unconfirmed.status, 503);
+    assert.equal(unconfirmed.headers.get("x-experiment-read-audit-saved"), "false");
+    assert.equal(unconfirmed.headers.get("content-disposition"), null);
+    assert.equal(JSON.parse(await unconfirmed.text()).error, "research_unavailable");
+    assert.deepEqual(writes, [
+      ["READ", id, 409, "REJECTED", "CONFLICT", "research_data_inconsistent"],
+    ]);
+
     for (const [integrationKitDisplayMode, integrationNodeColorMode] of pairs) {
       const sessionClient = {
         query: async (statement: string) => ({
