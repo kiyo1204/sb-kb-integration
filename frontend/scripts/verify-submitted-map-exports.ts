@@ -294,9 +294,12 @@ async function checkRun(page: Page, origin: string, kind: Run["runKind"], worker
     if (width === 390) {
       await table.focus();
       assert.equal(await table.evaluate(el => document.activeElement === el), true);
-      await table.press("ArrowRight");
-      await page.waitForFunction(() =>
-        (document.querySelector(".material-table-scroll")?.scrollLeft ?? 0) > 0);
+      await page.keyboard.press("Tab");
+      assert.equal(await table.locator("tbody a").first().evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Tab");
+      assert.ok(await table.locator("summary").first().evaluate(el =>
+        el === document.activeElement && el.getBoundingClientRect().right <= document.documentElement.clientWidth));
+      assert.ok(await table.evaluate(el => el.scrollLeft === 0 && el.clientWidth === el.scrollWidth));
     }
     if (worker) {
       for (const scale of [1, 1.25, 1.5, 2]) {
@@ -306,7 +309,7 @@ async function checkRun(page: Page, origin: string, kind: Run["runKind"], worker
           const viewportWidth = document.documentElement.clientWidth;
           const controls = [...document.querySelectorAll<HTMLElement>(
             ".auth-toolbar button, .experiment-run-detail :is(button, input, select, a, summary)",
-          )].filter(control => !scroll.contains(control) && control.getBoundingClientRect().width > 0);
+          )].filter(control => control.getBoundingClientRect().width > 0);
           const buttons = controls.filter(control => control instanceof HTMLButtonElement);
           const clippedControls = controls.filter(control => {
             const rect = control.getBoundingClientRect();
@@ -333,6 +336,7 @@ async function checkRun(page: Page, origin: string, kind: Run["runKind"], worker
         assert.equal(sizes.panelOverflow, 0, `comparison panel: ${kind} ${width} ${scale}`);
         const condition = [kind, width, scale].join(" ");
         assert.equal(sizes.documentOverflow, 0, "run detail: " + condition);
+        assert.equal(sizes.tableScrollRange, 0, "participant table: " + condition);
         assert.deepEqual(sizes.clippedControls, [], "clipped controls: " + condition);
         assert.deepEqual(sizes.overlappingButtons, [], "overlapping controls: " + condition);
         measurements.push({width, scale, ...sizes});

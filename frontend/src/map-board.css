@@ -1173,3 +1173,482 @@ body:has(.learner-board) { overflow: hidden; min-width: 0; }
     padding-inline: 7px;
   }
 }
+
+/* Short laptop viewports. Only floating surfaces use these bounds. Keep
+   --top, --rail and --foot on the scrollport as the graph's stable origin. */
+#root .learner-board .board-tools:not(:has(button)) { display: none; }
+#root :is(.learner-board, .map-editor-page.is-goal) .map-editor-drawer {
+  overflow-wrap: anywhere;
+  scroll-padding-block: 6px;
+}
+#root :is(.learner-board, .map-editor-page.is-goal) .map-editor-drawer-form,
+#root .merge-release-dialog label {
+  grid-template-columns: minmax(0, 1fr);
+}
+#root :is(.map-editor-drawer, .merge-release-dialog) :is(input, select, button) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+#root .learner-board .board-submit-confirm {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#root .learner-board .board-submit-confirm form { flex-wrap: wrap; }
+
+@media (height <= 800px) {
+  #root :is(.learner-board, .map-editor-page.is-goal) .map-editor-drawer-heading {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+  }
+  #root .map-editor-page.is-goal .map-editor-drawer {
+    max-height: 70dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 10px;
+  }
+  #root .map-editor-page.is-goal .map-editor-workspace { gap: 8px; padding-top: 4px; }
+  #root .map-editor-page.is-goal .map-editor-tools { flex-wrap: wrap; gap: 6px; }
+  #root .map-editor-page.is-goal .goal-kit-registration { margin-block: 4px; padding-block: 4px; }
+}
+
+@media (width > 365px) and (height <= 800px) {
+  #root .learner-board {
+    --panel: min(304px, 54vw);
+    --overlay-bottom: 122px;
+  }
+  #root .learner-board :is(.map-editor-title, .tutorial-map-heading, .map-editor-header-actions) {
+    min-height: 0;
+    padding: 3px 6px;
+    gap: 5px;
+  }
+  #root .learner-board .map-editor-header-actions.has-map-view-actions {
+    width: max-content;
+    max-width: calc(100vw - 2 * var(--edge));
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  #root .learner-board .map-editor-header-actions > * { flex-shrink: 0; }
+  #root .learner-board :is(.map-editor-header-actions > button, .kit-feedback-actions button) {
+    padding-inline: 9px;
+  }
+  #root .learner-board .learner-map-view-actions {
+    width: 254px;
+    padding: 4px;
+    gap: 2px;
+  }
+  #root .learner-board .map-editor-history-actions { padding-bottom: 2px; }
+  #root .learner-board .concept-canvas-view-controls button { padding-inline: 5px; }
+  #root .learner-board .board-tools {
+    padding: 4px;
+    gap: 2px;
+    overscroll-behavior: contain;
+  }
+  #root .learner-board .board-tools button { padding-block: 3px; min-height: 46px; }
+  #root .learner-board .board-legend { padding: 5px 8px; gap: 6px; }
+  #root .learner-board :is(.tutorial-task-progress, .map-editor-drawer, .map-editor-supplement-grid,
+    .tutorial-map-editor > .integration-concept-merge, .has-toolbar-zoom > .canvas-palette-slot,
+    .has-toolbar-zoom > .integration-materials) {
+    padding: 8px;
+    max-height: max(44px, calc(100dvh - var(--top) - var(--overlay-bottom)));
+    overflow-wrap: anywhere;
+  }
+  #root .learner-board .tutorial-task-progress li { padding: 6px 8px; }
+  #root .learner-board .has-toolbar-zoom .kit-palette.learner-kit-palette {
+    height: max(280px, calc(100dvh - var(--top) - var(--overlay-bottom) - 18px));
+  }
+  #root .learner-board > .map-editor-page {
+    max-height: min(26dvh, calc(100dvh - var(--top) - var(--overlay-bottom)));
+    justify-content: flex-start;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  #root .learner-board > .map-editor-page > :is(p, [role=alert], .experiment-state-guidance) {
+    flex: none;
+    padding: 5px 8px;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Scroll search, instructions and parts together when the header alone
+   could exhaust the available list height. */
+@media (width > 365px) and (height <= 550px) {
+  #root .learner-board .has-toolbar-zoom .kit-palette.learner-kit-palette {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  #root .learner-board .has-toolbar-zoom .learner-kit-palette .kit-palette-groups {
+    overflow: visible;
+    padding: 4px 8px;
+  }
+}
+
+@media (365px < width <= 760px) and (height <= 800px) {
+  #root .learner-board { --panel: min(284px, 50vw); }
+  #root .learner-board:is([data-panel=materials], [data-panel=tasks], [data-panel=merge], :has(.has-drawer)) > .map-editor-page {
+    width: calc(100vw - var(--rail) - var(--panel) - 2 * var(--edge));
+  }
+  #root .learner-board .board-legend { padding: 3px; gap: 2px; }
+  #root .learner-board[data-kind=INTEGRATION] .board-tools {
+    max-height: max(44px, calc(100dvh - var(--top) - 90px));
+  }
+}
+
+/* At very short heights put the same history and zoom controls in a
+   single scrollable row, leaving the left corner for progress and origin. */
+@media (270px < width <= 760px) and (height <= 550px) {
+  #root .learner-board { --overlay-bottom: 62px; }
+  #root .learner-board .learner-map-view-actions {
+    display: flex;
+    flex-flow: row nowrap;
+    width: max-content;
+    max-width: calc(100vw - 110px);
+    max-height: 58px;
+    align-items: center;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding: 2px;
+  }
+  #root .learner-board .learner-map-view-actions :is(.map-editor-history-actions, .learner-map-zoom-host, .concept-canvas-view-controls) {
+    display: flex;
+    flex: none;
+    flex-wrap: nowrap;
+    width: max-content;
+    padding: 0;
+    border: 0;
+  }
+  #root .learner-board .learner-map-view-actions :is(.map-editor-history-actions, .concept-canvas-view-controls) button {
+    flex: none;
+    white-space: nowrap;
+    padding-inline: 6px;
+  }
+  #root .learner-board .board-tools {
+    max-height: max(44px, calc(100dvh - var(--top) - var(--overlay-bottom)));
+  }
+  #root .learner-board .board-legend { max-height: 48px; overflow: auto; }
+  #root .learner-board[data-practice=true][data-kind=INTEGRATION] .board-tools {
+    max-height: max(44px, calc(100dvh - var(--top) - 120px));
+  }
+  #root .learner-board[data-kind] > .map-editor-page,
+  #root .learner-board[data-practice=true][data-kind=INTEGRATION] > .map-editor-page {
+    bottom: var(--overlay-bottom);
+    max-height: max(44px, min(22dvh, calc(100dvh - var(--top) - var(--overlay-bottom))));
+  }
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    --kb-review-bottom: var(--overlay-bottom);
+  }
+  #root .learner-board .map-editor-drawer,
+  #root .learner-board .map-editor-drawer-form {
+    gap: 4px;
+  }
+  #root .learner-board .map-editor-drawer { top: 118px; padding: 5px; max-height: calc(100dvh - 118px - var(--overlay-bottom)); }
+  #root .learner-board .map-editor-drawer-heading { margin: 0; padding-bottom: 2px; }
+  #root .learner-board .map-editor-drawer-form > p { margin-block: 2px; }
+  #root .learner-board .map-editor-drawer-actions { gap: 4px; flex-wrap: wrap; margin-top: 0; }
+  #root .learner-board .map-editor-drawer-actions button { padding-inline: 6px; }
+  #root .learner-board .map-editor-page > :is(p, [role=alert], .experiment-state-guidance, .map-editor-deadline-notices) {
+    flex-shrink: 0;
+    max-height: none;
+  }
+
+}
+
+/* Below 366 CSS px the default three header rows can consume 196 px.
+   Retain a full-height submit target in the same scrolling action row. */
+@media (270px < width <= 365px) and (height <= 550px) {
+  #root .learner-board {
+    --overlay-top: 112px;
+    --panel: calc(100vw - var(--rail) - 2 * var(--edge));
+  }
+  #root .learner-board :is(.map-editor-title, .tutorial-map-heading) {
+    height: 48px;
+    display: flex;
+    align-items: center;
+    padding: 1px 4px;
+    gap: 4px;
+  }
+  #root .learner-board .map-editor-title .map-editor-save-status {
+    flex: 1;
+    max-height: 44px;
+    overflow: auto;
+  }
+  #root .learner-board .map-editor-header-actions.has-map-view-actions,
+  #root .learner-board .map-editor-header-actions.has-map-view-actions:has(> .map-editor-submit-button) {
+    top: 58px;
+    height: 50px;
+    padding: 2px;
+    flex-wrap: nowrap;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  #root .learner-board .map-editor-header-actions > * { flex-shrink: 0; }
+  #root .learner-board .map-editor-header-actions > .map-editor-submit-button {
+    position: static;
+    white-space: nowrap;
+  }
+  #root .learner-board .board-tools,
+  #root .learner-board[data-practice=true][data-kind=INTEGRATION] .board-tools,
+  #root .learner-board :is(.map-editor-drawer, .map-editor-supplement-grid, .tutorial-map-editor > .integration-concept-merge,
+    .has-toolbar-zoom > .integration-materials, .tutorial-task-progress),
+  #root .learner-board[data-practice=true] .tutorial-task-progress,
+  #root .learner-board[data-kind=KB][data-panel=materials] .has-toolbar-zoom > .canvas-palette-slot {
+    top: var(--overlay-top);
+    max-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
+    padding: 3px;
+  }
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    --kb-review-palette-width: 52vw;
+    --kb-review-notice-width: calc(100vw - var(--kb-review-palette-width) - 3 * var(--edge));
+    --kb-review-notice-top: var(--overlay-top);
+    --kb-review-notice-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
+  }
+  #root .learner-board[data-panel=tasks] .tutorial-task-progress { width: min(55vw, var(--panel)); }
+  #root .learner-board[data-kind=KB][data-panel=materials] > .map-editor-page {
+    left: var(--edge);
+    width: var(--kb-review-notice-width);
+  }
+  #root .learner-board[data-kind] > .map-editor-page {
+    max-height: min(22dvh, calc(100dvh - var(--overlay-top) - var(--overlay-bottom)));
+  }
+}
+@media (270px < width <= 480px) and (height <= 550px) {
+  #root .board-steps:not([open]) { max-width: 64px; max-height: 52px; padding: 3px; }
+  #root .learner-board .board-legend,
+  #root .learner-board[data-practice=true] .board-legend {
+    inset: auto auto 7px var(--edge);
+    width: 82px;
+    max-height: 50px;
+    padding: 3px;
+    overflow: auto;
+  }
+  #root .learner-board[data-practice=true] .board-legend { left: 74px; }
+  #root .learner-board[data-practice=true][data-kind=INTEGRATION] .learner-map-view-actions {
+    max-width: calc(100vw - 170px);
+  }
+}
+
+/* Combined OS scaling and browser zoom can leave only ~206 CSS px.
+   Keep both header rows and the footer out of the central scroll strip. */
+@media (270px < width <= 760px) and (height <= 300px) {
+  #root .learner-board {
+    --overlay-top: 104px;
+    --overlay-bottom: 55px;
+  }
+  #root .learner-board :is(.map-editor-title, .tutorial-map-heading) {
+    top: 2px;
+    height: 48px;
+    padding-block: 1px;
+  }
+  #root .learner-board .map-editor-header-actions.has-map-view-actions,
+  #root .learner-board .map-editor-header-actions.has-map-view-actions:has(> .map-editor-submit-button) {
+    top: 52px;
+    height: 50px;
+    padding-block: 2px;
+  }
+  #root .learner-board .learner-map-view-actions,
+  #root .learner-board .board-legend,
+  #root .learner-board[data-practice=true] .board-legend,
+  #root .board-steps:not([open]) { bottom: 2px; }
+  #root .learner-board .board-tools,
+  #root .learner-board[data-kind=INTEGRATION] .board-tools,
+  #root .learner-board[data-practice=true][data-kind=INTEGRATION] .board-tools,
+  #root .learner-board :is(.map-editor-drawer, .map-editor-supplement-grid, .tutorial-map-editor > .integration-concept-merge,
+    .has-toolbar-zoom > .integration-materials, .tutorial-task-progress),
+  #root .learner-board[data-kind=KB][data-panel=materials] .has-toolbar-zoom > .canvas-palette-slot {
+    top: var(--overlay-top);
+    max-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
+    padding-block: 1px;
+  }
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    --kb-review-notice-top: var(--overlay-top);
+    --kb-review-notice-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
+  }
+  #root .learner-board[data-practice=true] .board-legend { left: 76px; }
+  #root .board-steps:not([open]) { max-width: 66px; max-height: 50px; padding: 3px; }
+  #root .learner-board[data-practice=true][data-kind=INTEGRATION] .learner-map-view-actions {
+    max-width: calc(100vw - 178px);
+  }
+}
+
+/* During link creation the cancel button must be the first visible notice.
+   Keep the notice stack to the left so its guidance cannot cover the draft. */
+@media (height <= 800px) {
+  #root .learner-board > .map-editor-page:has(.map-editor-link-creation-status[role=status]) {
+    max-width: max(116px, 45vw);
+    justify-content: flex-start;
+  }
+  #root .learner-board > .map-editor-page .map-editor-link-creation-status[role=status] {
+    order: -1;
+    padding: 3px 6px;
+  }
+}
+
+/* With room for two rows, retain the original history and zoom footprint
+   while placing a draft. The existing endpoint reveal uses that rectangle. */
+@media (365px < width <= 760px) and (450px <= height <= 550px) {
+  #root .learner-board:has(.map-editor-link-creation-status[role=status]) {
+    --overlay-bottom: 122px;
+  }
+  #root .learner-board:has(.map-editor-link-creation-status[role=status]) .learner-map-view-actions {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px;
+    width: 254px;
+    max-height: none;
+  }
+  #root .learner-board:has(.map-editor-link-creation-status[role=status]) .learner-map-view-actions
+    :is(.map-editor-history-actions, .learner-map-zoom-host, .concept-canvas-view-controls) {
+    width: 100%;
+  }
+}
+
+/* At combined OS and browser zoom, two header rows can leave no room
+   between the toolbar and the bottom controls. Share a single header row.
+   Only the overlays move; --top and the canvas scroll origin are unchanged. */
+@media (270px < width <= 760px) and (height < 210px) {
+  #root .learner-board {
+    --overlay-top: 52px;
+    --overlay-bottom: 52px;
+    --title-width: min(38vw, 180px);
+  }
+  #root .learner-board :is(.map-editor-title, .tutorial-map-heading) {
+    max-width: var(--title-width);
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  #root .learner-board .map-editor-title .map-editor-save-status,
+  #root .learner-board .map-editor-header-actions > .tutorial-save-status {
+    position: static;
+    flex: none;
+  }
+  #root .learner-board .map-editor-header-actions.has-map-view-actions,
+  #root .learner-board .map-editor-header-actions.has-map-view-actions:has(> .map-editor-submit-button) {
+    top: 1px;
+    max-width: calc(100vw - var(--title-width) - 3 * var(--edge));
+  }
+  #root .learner-board[data-kind=KB][data-panel=materials] {
+    --kb-review-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
+  }
+}
+
+/* Keep the narrow, independently scrolling action rows at their current
+   height. Wrap labels within the buttons, not the buttons onto the map. */
+@media (max-width: 270px) {
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION])
+    .map-editor-header-actions.has-map-view-actions:has(> .experiment-task-instructions) {
+    gap: 3px;
+  }
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION]) .map-editor-header-actions > .experiment-task-instructions {
+    flex-shrink: 1;
+    min-width: 48px;
+    padding: 0 1px;
+  }
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION]) .experiment-task-instructions summary {
+    align-content: center;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+  #root .learner-board:is([data-kind=PRIOR], [data-kind=INTEGRATION])
+    .map-editor-header-actions:has(> .experiment-task-instructions) > button {
+    flex-shrink: 1;
+    padding: 2px 1px;
+    white-space: normal;
+    text-wrap: balance;
+  }
+  #root .learner-board[data-kind=INTEGRATION] .map-editor-header-actions > button[data-opens=materials] {
+    min-width: 48px;
+  }
+}
+
+/* Allow three 44px targets on the integration tool row. */
+@media (max-width: 190px) {
+  #root .learner-board[data-kind=INTEGRATION] .board-tools {
+    justify-content: space-around;
+  }
+  #root .learner-board[data-kind=INTEGRATION] .board-tools button {
+    flex-direction: column;
+    width: 44px;
+    padding-inline: 3px;
+    white-space: normal;
+    word-break: keep-all;
+  }
+}
+
+/* The practice zoom row has no history controls. Keep a gap between
+   the adjacent zoom-in and fit buttons. */
+@media (max-width: 215px) {
+  /* Do not tint the adjacent zoom controls with the collapsed steps' shadow. */
+  #root .board-steps:not([open]) {
+    box-shadow: none;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls {
+    gap: 0;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls button:focus-visible {
+    outline-offset: -3px;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls button:last-child {
+    margin-inline-start: 4px;
+    width: 44px;
+    white-space: normal;
+    text-wrap: balance;
+  }
+}
+
+/* The practice row needs 194px for three 44px targets, the percentage
+   and its insets. Wrap the unit below the number before any button clips. */
+@media (width < 194px) {
+  #root .learner-board .learner-map-view-actions:has(> .learner-map-zoom-host:only-child) {
+    padding-inline: 0;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child,
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls {
+    width: 100%;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls > span {
+    min-width: 0;
+    width: 3.1ch;
+    white-space: normal;
+    line-break: anywhere;
+    line-height: 1.18;
+  }
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls button:last-child {
+    margin-inline-start: 2px;
+  }
+}
+/* Keep all three digits together even when less than 3ch remains. */
+@media (width < 173px) {
+  #root .learner-board .learner-map-zoom-host:only-child .concept-canvas-view-controls > span {
+    /* The font line box can extend into the adjacent zoom targets. */
+    pointer-events: none;
+    writing-mode: vertical-rl;
+    white-space: nowrap;
+    line-height: 1;
+    width: auto;
+    min-height: 44px;
+  }
+}
+
+/* Allow two lines for the seven-character kit toggle, including when
+   its drawer is open. Preserve 44px for the task and submit controls. */
+@media (max-width: 190px) {
+  #root .learner-board[data-kind=INTEGRATION]
+    .map-editor-header-actions.has-map-view-actions:has(> .experiment-task-instructions) {
+    padding-inline: 0;
+    gap: 1px;
+  }
+  #root .learner-board[data-kind=INTEGRATION] .map-editor-header-actions > .experiment-task-instructions {
+    padding-inline: 0;
+    min-width: 46px;
+  }
+  #root .learner-board[data-kind=INTEGRATION]
+    .map-editor-header-actions:has(> .experiment-task-instructions) > button[data-opens=materials] {
+    min-width: calc(4em + 2px);
+    padding-inline: 0;
+  }
+}

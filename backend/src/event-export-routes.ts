@@ -34,6 +34,7 @@ export function registerEventExportRoutes(
         "REJECTED",
         "VALIDATION",
       ).catch(() => false);
+      if (!saved) console.error("event_export_audit_unconfirmed");
       return res
         .status(400)
         .set("X-Research-Event-Saved", String(saved))
@@ -52,12 +53,18 @@ export function registerEventExportRoutes(
         if (!admitted) await service.delete(result.exportId).catch(() => undefined);
       }
       if (!admitted) return;
+      // A nonexistent session selector is a valid empty export. Only that
+      // case uses a system audit. A real session with zero matching events
+      // still gets its session audit, using the generation snapshot.
+      const selected = filters.sessionIds.length === 1 ? filters.sessionIds[0] : undefined;
+      const emptyUnknown = selected && result.eventCount === 0 &&
+        service.get(result.exportId)?.sessionIds.has(selected.toLowerCase()) === false;
       result.auditSaved = await recordAudit(
         pool,
         {
           eventType: "RESEARCH_EXPORT",
-          ...(filters.sessionIds.length === 1
-            ? { sessionId: filters.sessionIds[0] }
+          ...(selected && !emptyUnknown
+            ? { sessionId: selected }
             : {}),
         },
         "RESEARCHER",
@@ -65,6 +72,13 @@ export function registerEventExportRoutes(
         undefined,
         "event-export:" + result.exportId,
       ).catch(() => false);
+      if (!result.auditSaved) {
+        console.error("event_export_audit_unconfirmed");
+        try { await service.delete(result.exportId); }
+        catch { console.error("event_export_cleanup_failed"); }
+        return res.status(503).set("X-Research-Event-Saved", "false")
+          .json({ error: "event_export_unavailable", logSaved: false });
+      }
       return res
         .status(201)
         .set("X-Research-Event-Saved", String(result.auditSaved))
@@ -85,6 +99,7 @@ export function registerEventExportRoutes(
         "FAILURE",
         "SERVER",
       ).catch(() => false);
+      if (!saved) console.error("event_export_audit_unconfirmed");
       return res
         .status(limited ? 413 : 503)
         .set("X-Research-Event-Saved", String(saved))
@@ -103,7 +118,7 @@ export function registerEventExportRoutes(
     if (!isUuid(req.params.exportId) || !exportFiles.includes(req.params.file))
       return res.status(404).json({ error: "not_found" });
     const job = service.get(req.params.exportId);
-    if (!job)
+    if (!job || job.metadata.auditSaved !== true)
       return res
         .status(404)
         .json({

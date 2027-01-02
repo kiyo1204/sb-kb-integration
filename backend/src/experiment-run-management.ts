@@ -60,7 +60,7 @@ export async function writeRunAudit(
   status: number,
   code: string,
 ) {
-  await c.query(
+  const result = await c.query(
     "INSERT INTO experiment_run_audit(action,target_id,http_status,outcome,reason,reason_code) VALUES($1,$2,$3,$4,$5,$6)",
     [
       action,
@@ -77,6 +77,7 @@ export async function writeRunAudit(
       code,
     ],
   );
+  return result.rowCount;
 }
 // Time is read via the immutable pinned-version FK, never via the latest catalog
 // version or editable settings. No competing copy of its duration is maintained.

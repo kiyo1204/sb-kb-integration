@@ -17,6 +17,7 @@ import {
   type IntegrationNodeColorMode,
 } from "./integration-display-settings";
 import { HistoryReason, LearnerMapActions, LearnerMapViewActions } from "./LearnerMapControls";
+import { Fragment } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { KitLinkEditorFields, KitPartActions, LinkReconnectionStatus } from "./KitPartActions";
 import ConceptNameField from "./ConceptNameField";
@@ -5860,6 +5861,7 @@ export function ConceptCanvas({
   readOnly,
   preserveAdaptiveLabelSizes = false,
   snapshotZoom,
+  completedReview,
   showZoomControls = false,
   zoomControlsTarget,
   showMapContents = false,
@@ -5930,6 +5932,7 @@ export function ConceptCanvas({
   preserveAdaptiveLabelSizes?: boolean;
   /** External zoom is reserved for read-only research snapshots. */
   snapshotZoom?: number;
+  completedReview?: boolean;
   showZoomControls?: boolean;
   /** Undefined keeps the standalone canvas controls; null waits for the toolbar host. */
   zoomControlsTarget?: HTMLElement | null;
@@ -6598,7 +6601,8 @@ export function ConceptCanvas({
 
   const canvasWidth = Math.max(
     960,
-    canvasViewportSize.width,
+    // The completed snapshot should not grow a blank margin when its viewport widens.
+    completedReview && usesSnapshotFit ? 0 : canvasViewportSize.width,
     ...concepts.map((concept) => {
       const position = positions.get(concept.id) ?? concept;
       return (
@@ -6660,29 +6664,43 @@ export function ConceptCanvas({
 
       // Labels without saved positions still contribute their rendered bounds.
       const renderedScale = canvasBounds.width / canvasWidth;
-      let left = 0;
-      let top = 0;
-      let right = canvasWidth;
-      let bottom = canvasHeight;
-      for (const element of canvas.querySelectorAll(
-        ".concept-node, .link-connector, .concept-edge-path",
-      )) {
+      const elements = canvas.querySelectorAll(".concept-node, .link-connector, .concept-edge-path");
+      const crop = completedReview && elements.length > 0;
+      let left = crop ? Infinity : 0;
+      let top = crop ? Infinity : 0;
+      let right = crop ? -Infinity : canvasWidth;
+      let bottom = crop ? -Infinity : canvasHeight;
+      for (const element of elements) {
         const bounds = element.getBoundingClientRect();
         left = Math.min(left, (bounds.left - canvasBounds.left) / renderedScale);
         top = Math.min(top, (bounds.top - canvasBounds.top) / renderedScale);
         right = Math.max(right, (bounds.right - canvasBounds.left) / renderedScale);
         bottom = Math.max(bottom, (bounds.bottom - canvasBounds.top) / renderedScale);
       }
-      // Allow for fractional rounding and the edges of strokes and arrowheads.
-      const inset = 4;
-      const scale = Math.min(
-        1,
-        width / (right - left + 2 * inset),
-        height / (bottom - top + 2 * inset),
-      );
-      canvas.style.setProperty("--reference-fit-x", (inset - left) + "px");
-      canvas.style.setProperty("--reference-fit-y", (inset - top) + "px");
-      canvas.style.setProperty("--reference-fit-zoom", String(scale * relativeZoom));
+      // Round outwards to absorb subpixel noise when measuring a transformed snapshot.
+      if (completedReview) {
+        left = Math.floor(left + 0.001);
+        top = Math.floor(top + 0.001);
+        right = Math.ceil(right - 0.001);
+        bottom = Math.ceil(bottom - 0.001);
+      }
+      const inset = completedReview ? 14 : 4;
+      const fitWidth = right - left + 2 * inset;
+      const fitHeight = bottom - top + 2 * inset;
+      const zoom = Math.min(completedReview ? 1.5 : 1, width / fitWidth, height / fitHeight) * relativeZoom;
+      let x = inset - left;
+      let y = inset - top;
+      if (completedReview) {
+        // Size the scrollable region separately. Scaling the artwork must not
+        // trigger another layout of the labels observed by ResizeObserver.
+        viewport.style.setProperty("--review-width", fitWidth * zoom + "px");
+        viewport.style.setProperty("--review-height", fitHeight * zoom + "px");
+        x += Math.max(0, width / zoom - fitWidth) / 2;
+        y += Math.max(0, height / zoom - fitHeight) / 2;
+      }
+      canvas.style.setProperty("--reference-fit-x", x + "px");
+      canvas.style.setProperty("--reference-fit-y", y + "px");
+      canvas.style.setProperty("--reference-fit-zoom", String(zoom));
       if (relativeZoom === 1) viewport.scrollTo(0, 0);
     };
     fitReference();
@@ -6700,6 +6718,7 @@ export function ConceptCanvas({
     positionState,
     readOnly,
     snapshotZoom,
+    completedReview,
   ]);
 
   const supportsKitPalette = mapType === "KB" || mapType === "INTEGRATION";
@@ -8222,6 +8241,7 @@ export function ConceptCanvas({
       target.top < Math.min(window.innerHeight, visible.bottom);
   }
 
+  const ReviewFrame = completedReview && usesSnapshotFit ? "div" : Fragment;
   const canvasSection = (
     <section
       className={`concept-canvas-section${mapType === "KB" ? " is-kb-canvas" : ""}${usesMapEditorDrawers ? " is-map-editor-canvas" : ""}${integrationKbReference ? " has-integration-sources" : ""}${alignIntegration ? " align-integration-canvas" : ""}${zoomControlsTarget !== undefined ? " has-toolbar-zoom" : ""}`}
@@ -8481,6 +8501,7 @@ export function ConceptCanvas({
         aria-label={`概念キャンバス。横スクロールして右側へ移動できます。`}
         tabIndex={0}
       >
+        <ReviewFrame>
         <div
           className={`concept-canvas${readOnly ? " is-read-only" : ""}`}
           role="list"
@@ -8488,9 +8509,9 @@ export function ConceptCanvas({
           style={{
             width: `${surfaceWidth}px`,
             height: `${surfaceHeight}px`,
-            left: usesSnapshotFit ? "var(--reference-fit-x, 0px)" : undefined,
-            top: usesSnapshotFit ? "var(--reference-fit-y, 0px)" : undefined,
-            zoom: usesSnapshotFit ? "var(--reference-fit-zoom, 1)" : canvasZoom,
+            left: usesSnapshotFit && !completedReview ? "var(--reference-fit-x, 0px)" : undefined,
+            top: usesSnapshotFit && !completedReview ? "var(--reference-fit-y, 0px)" : undefined,
+            zoom: usesSnapshotFit ? (completedReview ? 1 : "var(--reference-fit-zoom, 1)") : canvasZoom,
             "--board-link-inverse-zoom": boardCanvas ? Math.max(1, 1 / canvasZoom) : 1,
           } as React.CSSProperties}
           ref={canvasRef}
@@ -9147,6 +9168,7 @@ export function ConceptCanvas({
             );
           })}
         </div>
+        </ReviewFrame>
       </div>
       {!usesMapEditorDrawers && edges.length > 0 && !readOnly && (
         <label className="link-selection-control" htmlFor="link-selection">
@@ -9444,6 +9466,7 @@ export function ReadOnlyMapSnapshot({
   snapshot,
   title,
   allowZoom = false,
+  completedReview = false,
   integrationNodeColorMode,
   highlightedConceptIds,
   highlightedLinkIds,
@@ -9453,6 +9476,7 @@ export function ReadOnlyMapSnapshot({
   snapshot: HistoricalMapSnapshot;
   title: string;
   allowZoom?: boolean;
+  completedReview?: boolean;
   integrationNodeColorMode?: IntegrationNodeColorMode | null;
   highlightedConceptIds?: ReadonlySet<string>;
   highlightedLinkIds?: ReadonlySet<string>;
@@ -9463,6 +9487,7 @@ export function ReadOnlyMapSnapshot({
   historyLinkChangeKinds?: ReadonlyMap<string, "ADDED" | "REMOVED" | "CHANGED">;
 }) {
   const [zoom, setZoom] = useState(1);
+  const maximumZoom = completedReview ? 3 : 1.5;
   // Keep merged-away ancestors in research data, but not in the current visual graph.
   const concepts: Concept[] = snapshot.concepts
     .filter((item) => item.mergedIntoConceptId == null)
@@ -9497,10 +9522,10 @@ export function ReadOnlyMapSnapshot({
           <button
             type="button"
             className="session-secondary-button"
-            disabled={zoom >= 1.5}
+            disabled={zoom >= maximumZoom}
             onClick={() =>
               setZoom((value) =>
-                Math.min(1.5, Math.round((value + 0.1) * 10) / 10),
+                Math.min(maximumZoom, Math.round((value + 0.1) * 10) / 10),
               )
             }
             aria-label={`${title}を拡大`}
@@ -9536,6 +9561,7 @@ export function ReadOnlyMapSnapshot({
         kitLinks={[]}
         readOnly
         snapshotZoom={allowZoom ? zoom : undefined}
+        completedReview={completedReview}
         canEditConceptStructure={false}
         canEditLinkLabel={false}
         positionSaving={false}

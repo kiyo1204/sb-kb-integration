@@ -287,6 +287,7 @@ type Row = {
   test: Case;
   index: number;
   before?: Geometry;
+  beforeZoomSettled?: Geometry;
   afterResponse?: Geometry;
   afterGesture?: Geometry;
   start?: number[];
@@ -573,7 +574,20 @@ try {
           await expect(controls.getByLabel("現在の倍率")).toHaveText("110%");
           await zoomTo(canvas, 1);
         }
+        // A changed browser DPR can precede the ResizeObserver/React surface update,
+        // especially at 100% map zoom where zoomTo does not click a control.
+        row.beforeZoomSettled = await geometry(canvas);
+        await page.evaluate(async () => { await document.fonts.ready; });
+        let baseline = row.beforeZoomSettled;
+        await expect.poll(async () => {
+          await frames(page);
+          const next = await geometry(canvas);
+          const stable = JSON.stringify(next) === JSON.stringify(baseline);
+          baseline = next;
+          return stable;
+        }, { message: "Post-zoom geometry must settle before the first panel action" }).toBe(true);
         const before = await geometry(canvas);
+        assert.deepEqual(before, baseline, "Unstable geometry before panel toggle");
         // The open task and materials cards intentionally receive input above the canvas.
         // Close them through the visible controls before measuring a 60 × 40 CSS px gesture.
         for (const panel of ["tasks", "materials"] as const) {
@@ -585,6 +599,8 @@ try {
         }
         row.before = await geometry(canvas);
         assert.deepEqual(row.before.canvas, before.canvas, "Panel toggle shifted the canvas");
+        await frames(page);
+        assert.deepEqual((await geometry(canvas)).canvas, before.canvas, "Delayed panel shift");
         const pan = port.and(board.locator("[data-background-pan]"));
         await port.evaluate((e) => e.scrollTo(0, 0));
         await expect(pan).toBeVisible();

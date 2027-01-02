@@ -255,6 +255,7 @@ jobs:
           export EDITOR_DIST="$directory/site"
           npm run build -- --outDir "$EDITOR_DIST"
           node --import tsx scripts/verify-editor-dismiss.ts
+          time ITEM75_PROGRESS_DIST="$EDITOR_DIST" node --import tsx scripts/verify-item75-participant-progress.mts
 
   submission-result-regressions:
     runs-on: ubuntu-latest
@@ -713,6 +714,18 @@ jobs:
           export KB_FEEDBACK_OUTPUT="$workspace/results"
           node --import tsx scripts/verify-kb-notice-overlap.mts
 
+      - name: KB practice recovery with checklist at 1280x900 and 200 percent (item 75)
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          unset BOARD_PRACTICE_API
+          directory="$(mktemp -d "$RUNNER_TEMP/laptop-recovery-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export KB_PRACTICE_OUTPUT="$directory/results"
+          export KB_PRACTICE_WIDTH=1280 KB_PRACTICE_ZOOM=2 KB_PRACTICE_PORT=0
+          node --import tsx scripts/verify-kb-practice-final-browser.ts
+          node -e 'const r=require(process.env.KB_PRACTICE_OUTPUT+"/results.json"); if(r.realTutorialApi!==false || r.results.length!==15 || r.results.some(t=>t.result!=="PASS") || !r.results.some(t=>t.test==="write-failure-retry-double-submit-reload"))process.exit(1)'
+
   full-screen-board-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -868,6 +881,19 @@ jobs:
           export TMPDIR="$directory" TMP="$directory" TEMP="$directory"
           export MAP_VIEW_CONTROLS_OUTPUT="$directory/results"
           node --import tsx scripts/verify-map-view-controls-browser.ts
+
+      - name: Laptop viewport, participant actions, review corners and navigation (item 75)
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          unset NODE_ENV
+          directory="$(mktemp -d "$RUNNER_TEMP/laptop-controls-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$directory" || status=1; exit "$status"' EXIT
+          export ITEM75_SITE="$directory/site"
+          npm run build -- --outDir "$ITEM75_SITE"
+          node --import tsx scripts/item75/laptop.mjs "$directory/output" --ci
+          node -e 'const r=require(process.argv[1]); if(r.mode!=="--ci" || r.rows!==12 || r.problems!==0) process.exit(1)' "$directory/output/summary.json"
+          time node --import tsx scripts/item75/narrow-controls.mjs
 
   board-draft-real-regressions:
     runs-on: ubuntu-latest

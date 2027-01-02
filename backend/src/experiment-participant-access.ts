@@ -478,6 +478,28 @@ export async function mutateParticipant(
     c.release();
   }
 }
+// No active stage can also mean incomplete data. Expose a wait only for a
+// complete, ordered sequence of finished stages followed by pending stages.
+function waitingStageType(
+  lesson: boolean,
+  count: number,
+  sequence: Array<{ index: number; type: string; status: string; started: boolean; finished: boolean }> | null,
+) {
+  const expected = lesson
+    ? ["LESSON", "PRIOR_MAP", "KB_MAP", "INTEGRATION_MAP"]
+    : ["PRIOR_MAP", "KB_MAP", "INTEGRATION_MAP"];
+  if (typeof lesson !== "boolean" || !Number.isInteger(count) || count < 0 ||
+      count >= expected.length || sequence?.length !== expected.length) return;
+  for (const [index, type] of expected.entries()) {
+    const stage = sequence[index];
+    const finished = index < count;
+    if (stage?.index !== index || stage.type !== type ||
+        stage.status !== (finished ? "COMPLETED" : "PENDING") ||
+        stage.started !== finished || stage.finished !== finished) return;
+  }
+  return expected[count];
+}
+
 export async function participantView(
   pool: Pool,
   actor: Actor,
@@ -489,13 +511,27 @@ export async function participantView(
   const participants = (
     await pool.query(
       `SELECT s.id,s.participant_code AS label,s.status,p.registered_at AS "registeredAt",coalesce(a.credential_generation,0) AS "credentialGeneration",coalesce(a.device_generation,0) AS "deviceGeneration",a.active_client_id AS "activeClientId",(SELECT count(*)::int FROM session_stages st WHERE st.session_id=s.id AND st.status='COMPLETED') AS "completedStages",active.active_stage_count AS "activeStageCount",active.current_stage_type AS "currentStageType",
+ CASE WHEN s.status='IN_PROGRESS' AND s.started_at IS NOT NULL AND s.completed_at IS NULL
+   AND active.active_stage_count=0
+   AND EXISTS(SELECT 1 FROM experiment_runs r WHERE r.id=p.run_id AND r.state='RUNNING')
+ THEN (SELECT jsonb_agg(jsonb_build_object(
+     'index',st.order_index,'type',st.stage_type,'status',st.status,
+     'started',st.started_at IS NOT NULL,'finished',st.completed_at IS NOT NULL AND st.completed_at >= st.started_at
+   ) ORDER BY st.order_index) FROM session_stages st WHERE st.session_id=s.id)
+ END AS "waitingSequence",
  coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'createdAt',c.created_at) ORDER BY c.created_at,c.id) FROM experiment_client_candidates c WHERE c.session_id=s.id AND c.credential_generation=a.credential_generation),'[]'::jsonb) AS clients
  FROM experiment_run_sessions p JOIN sessions s ON s.id=p.session_id LEFT JOIN experiment_participant_access a ON a.session_id=s.id
  LEFT JOIN LATERAL (SELECT count(*)::int AS active_stage_count,CASE WHEN count(*)=1 THEN (array_agg(st.stage_type ORDER BY st.order_index))[1] END AS current_stage_type FROM session_stages st WHERE st.session_id=s.id AND st.status='IN_PROGRESS') active ON true
  WHERE p.run_id=$1 AND s.protocol_key=$2 AND NOT EXISTS(SELECT 1 FROM experiment_session_withdrawals w WHERE w.session_id=s.id) ORDER BY p.registered_at,s.id`,
       [runId, EXPERIMENT_PROTOCOL],
     )
-  ).rows;
+  ).rows.map(({ waitingSequence, ...participant }) => {
+    if (run.state !== "RUNNING" || participant.status !== "IN_PROGRESS" ||
+        participant.activeStageCount !== 0 || participant.currentStageType !== null)
+      return participant;
+    const waiting = waitingStageType(run.lessonVideoEnabled, participant.completedStages, waitingSequence);
+    return waiting ? { ...participant, waitingStageType: waiting } : participant;
+  });
   // Immutable registration tombstones are visible to researchers, but never
   // returned with access codes, credential hashes or idempotency request keys.
   const withdrawals = (

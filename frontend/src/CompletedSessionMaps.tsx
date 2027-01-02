@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { apiFetch, getObservationRevision, subscribeObservationContext } from "./auth-client";
 import { ReadOnlyMapSnapshot, type HistoricalMapSnapshot } from "./MapPage";
 import type { IntegrationNodeColorMode } from "./integration-display-settings";
@@ -115,6 +115,7 @@ function CompletedMaps({ sessionId, revision, integrationNodeColorMode }: { sess
 function CompletedMap({ url, type, revision, integrationNodeColorMode }: {
   url: string; type: MapType; revision: number;
 } & ColorMode) {
+  const container = useRef<HTMLDivElement>(null);
   const [snapshot, setSnapshot] = useState<HistoricalMapSnapshot | "error" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -132,8 +133,13 @@ function CompletedMap({ url, type, revision, integrationNodeColorMode }: {
     return () => controller.abort();
   }, [url, revision]);
 
+  useEffect(() => {
+    if (!snapshot || snapshot === "error") return;
+    container.current?.scrollIntoView({ block: "nearest" });
+  }, [snapshot]);
+
   if (snapshot === null) return <p role="status">マップを読み込んでいます…</p>;
   if (snapshot === "error") return <p role="alert">マップを開けませんでした。もう一度お試しください。</p>;
-  return <ReadOnlyMapSnapshot snapshot={snapshot} title={titles[type] + "（読み取り専用）"}
-    integrationNodeColorMode={type === "INTEGRATION" ? integrationNodeColorMode : undefined} allowZoom />;
+  return <div ref={container} className="completed-map-view"><ReadOnlyMapSnapshot snapshot={snapshot} title={titles[type] + "（読み取り専用）"}
+    integrationNodeColorMode={type === "INTEGRATION" ? integrationNodeColorMode : undefined} allowZoom completedReview /></div>;
 }

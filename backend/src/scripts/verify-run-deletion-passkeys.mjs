@@ -11,6 +11,7 @@ import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { Pool } from "pg";
 import { runner } from "node-pg-migrate";
@@ -874,13 +875,50 @@ try {
     confirmation: stoppingPreview.confirmation,
   };
   const stoppingReceipt = await post("reserve", stoppingDecision);
+  // Observe the real blocker and the committed revocation on a separate
+  // connection. Never give a failed HTTP assertion precedence over setup.
+  const evidence = async (reader) => (await reader.query(
+    `SELECT i.stopped_at IS NOT NULL AS stopped,
+       a.revoked_at IS NOT NULL AS revoked, t.state AS attempt,
+       EXISTS(SELECT FROM experiment_runs WHERE id=t.run_id) AS present,
+       (SELECT count(*)::int FROM run_deletion_auth.audit
+         WHERE issuer_id=i.id AND action='STOP' AND outcome='SUCCESS') AS stops,
+       (SELECT count(*)::int FROM run_deletion.receipts
+         WHERE attempt_id=t.id OR run_id=t.run_id) AS receipts,
+       (SELECT count(*)::int FROM experiment_run_audit
+         WHERE target_id=t.run_id AND action='DELETE' AND outcome='SUCCESS') AS deletions
+     FROM run_deletion.attempts t
+     JOIN run_deletion.grants g ON g.id=t.grant_id
+     JOIN run_deletion.approvals a ON a.id=g.approval_id
+     JOIN run_deletion_auth.issuers i ON i.id=a.issuer_id
+     WHERE t.id=$1 AND t.run_id=$2 AND i.id=$3`,
+    [stoppingReceipt.receiptId, before.peer.id, primary],
+  )).rows[0];
+  const initialState = {
+    stopped: false, revoked: false, attempt: "PENDING", present: true,
+    stops: 0, receipts: 0, deletions: 0,
+  };
+  const stopped = { ...initialState, stopped: true, revoked: true, stops: 1 };
+  const baseline = await snapshotRunDeletionData(pool);
+  assert.deepEqual(await evidence(pool), initialState);
+  const failures = [];
+  const started = performance.now();
+  const record = (phase, details = {}) =>
+    log("Issuer stop " + JSON.stringify({
+      phase, ms: Math.round(performance.now() - started), ...details,
+    }));
   const lock = await pool.connect();
+  let observer;
   let confirmation;
   try {
+    observer = await pool.connect();
     await lock.query("BEGIN");
-    await lock.query("SELECT 1 FROM experiment_runs WHERE id=$1 FOR UPDATE", [
-      before.peer.id,
-    ]);
+    const held = await lock.query(
+      "SELECT pg_backend_pid() AS pid FROM experiment_runs WHERE id=$1 FOR UPDATE",
+      [before.peer.id],
+    );
+    assert.equal(held.rowCount, 1);
+    record("locked");
     confirmation = post(
       "confirm",
       {
@@ -889,42 +927,93 @@ try {
         receiptGeneration: stoppingReceipt.generation,
       },
       403,
+    ).then(
+      (value) => ({ value, ms: Math.round(performance.now() - started) }),
+      (error) => ({ error, ms: Math.round(performance.now() - started) }),
     );
-    void confirmation.catch(() => undefined);
-    const until = Date.now() + 2000;
+    let polls = 0;
     let waiting = false;
-    while (Date.now() < until) {
-      const state = await pool.query(`
-        SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
-          AND query LIKE 'SELECT run_deletion.confirm(%' AND wait_event_type='Lock'
-      `);
-      if (state.rowCount) {
-        waiting = true;
-        break;
+    try {
+      const until = performance.now() + 2000;
+      while (performance.now() < until) {
+        polls++;
+        const state = await observer.query(
+          `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+            AND query LIKE 'SELECT run_deletion.confirm(%' AND wait_event_type='Lock'
+            AND state='active' AND $1::int=ANY(pg_blocking_pids(pid))`,
+          [held.rows[0].pid],
+        );
+        if (state.rowCount) {
+          waiting = true;
+          break;
+        }
+        await delay(25);
       }
-      await delay(25);
+    } catch (error) {
+      failures.push(error);
     }
-    assert.ok(
-      waiting,
+    record("observe", { polls, waiting });
+    // A missed observation must fail the test. Still revoke the synthetic
+    // grant before releasing the row, even when this prerequisite failed.
+    if (!waiting) failures.push(new Error(
       "Deletion must reach the row lock before the issuer is stopped",
-    );
+    ));
     await admin("SELECT run_deletion_auth.disable($1,NULL)", [primary]);
+    const committed = await evidence(observer);
+    record("committed", committed);
+    assert.deepEqual(committed, stopped);
+  } catch (error) {
+    failures.push(error);
   } finally {
-    await lock.query("ROLLBACK");
-    lock.release();
-    if (confirmation) await confirmation;
+    let discard = true;
+    try {
+      await lock.query("ROLLBACK");
+      discard = false;
+    } catch (error) {
+      failures.push(error);
+    }
+    for (const client of [lock, observer]) {
+      try {
+        client?.release(discard);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    record("unlocked", { rollback: !discard });
   }
-  const stoppedEvidence = await pool.query(
-    `
-    SELECT EXISTS(SELECT 1 FROM experiment_runs WHERE id=$1) AS present,
-      (SELECT state FROM run_deletion.attempts WHERE id=$2) AS attempt
-  `,
-    [before.peer.id, stoppingReceipt.receiptId],
-  );
-  assert.deepEqual(stoppedEvidence.rows[0], {
-    present: true,
-    attempt: "PENDING",
-  });
+  if (confirmation) {
+    const result = await confirmation;
+    record("response", {
+      settledMs: result.ms,
+      status: result.error ? result.error.actual ?? null : 403,
+      code: result.value?.error,
+    });
+    try {
+      if (result.error) throw result.error;
+      assert.equal(result.value?.error, "run_delete_permission_required");
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  try {
+    const after = await evidence(pool);
+    record("after", after);
+    assert.deepEqual(after, stopped);
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
+    const observed = await snapshotRunDeletionData(pool);
+    record("snapshot", {
+      tables: Object.keys(observed.data).length,
+      before: hash(JSON.stringify(baseline)),
+      after: hash(JSON.stringify(observed)),
+    });
+    assert.deepEqual(observed, baseline);
+  } catch (error) {
+    failures.push(error);
+  }
+  if (failures.length) throw new AggregateError(failures, "Issuer stop race failed");
   await post("preview", beforeStop, 403);
   await post(
     "challenge",

@@ -350,23 +350,42 @@ try {
     path: join(dir, "r08-desktop.png"),
     fullPage: true,
   });
+  // The account switch shares a row with either the menu or the page title.
+  for (const width of [760, 761, 767, 768, 1199, 1200]) {
+    await researcherPage.setViewportSize({ width, height: 420 });
+    await researcherPage.evaluate(() => window.scrollTo(0, 0));
+    assert.ok(
+      await researcherPage.locator(".auth-toolbar button").evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const links = Array.from(document.querySelectorAll(".daily-navigation a"));
+        return links.length > 0 && links.every((link) => {
+          const b = link.getBoundingClientRect();
+          return b.width > 0 && b.height > 0 &&
+            (rect.right <= b.left || rect.left >= b.right || rect.bottom <= b.top || rect.top >= b.bottom);
+        });
+      }),
+      `account switch clears researcher navigation at ${width}px`,
+    );
+  }
   await researcherPage.setViewportSize({ width: 390, height: 844 });
+  const mobileTable = researcherPage.getByRole("region", { name: "参加者一覧の表" });
+  assert.equal(await mobileTable.getByRole("columnheader").count(), 5);
   assert.ok(
-    await researcherPage
-      .locator(".participants-table")
-      .evaluate((table) => table.getBoundingClientRect().width >= 1070),
-    "mobile table preserves usable column widths",
-  );
-  assert.ok(
-    await researcherPage
-      .locator(".material-table-scroll")
-      .evaluate((scroll) => scroll.scrollWidth > scroll.clientWidth),
-    "mobile participant table scrolls within its own region",
-  );
-  assert.ok(
-    await researcherPage.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
-    ),
+    await mobileTable.evaluate((region) => {
+      const bounds = region.getBoundingClientRect();
+      const rows = Array.from(region.querySelectorAll("tbody tr"));
+      return rows.length > 0 && region.scrollWidth === region.clientWidth &&
+        document.documentElement.scrollWidth === document.documentElement.clientWidth &&
+        rows.every((row) => {
+          const fields = row.querySelectorAll("td");
+          const action = row.querySelector("summary")!.getBoundingClientRect();
+          return fields.length === 5 && action.width > 0 &&
+            action.left >= bounds.left && action.right <= bounds.right &&
+            Array.from(fields).every((field) =>
+              field.querySelector(".record-label")!.getBoundingClientRect().width > 0);
+        });
+    }),
+    "mobile rows keep the field names and management controls inside the participant list",
   );
   await researcherPage.screenshot({
     path: join(dir, "r08-mobile.png"),

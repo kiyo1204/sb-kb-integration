@@ -41,40 +41,22 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
-.material-series .participants-table {
-  min-width: 1100px;
-}
 .participants-table td {
   vertical-align: top;
 }
-.participants-table td:first-child {
-  min-width: 160px;
-}
-.participants-table th:nth-child(1),
-.participants-table td:nth-child(1) {
-  width: 19%;
-}
-.participants-table th:nth-child(2),
-.participants-table td:nth-child(2) {
-  width: 20%;
-}
-.participants-table th:nth-child(3),
-.participants-table td:nth-child(3) {
-  width: 12%;
-  white-space: nowrap;
-}
-.participants-table th:nth-child(4),
-.participants-table td:nth-child(4) {
-  width: 22%;
-}
-.participants-table td:last-child {
-  width: 27%;
-}
+.participants-table th:nth-child(1) { width: 23%; }
+.participants-table th:nth-child(2) { width: 17%; }
+.participants-table th:nth-child(3) { width: 14%; }
+.participants-table th:nth-child(4) { width: 18%; }
 .participants-table details {
-  max-width: 350px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 .participants-table summary {
   cursor: pointer;
+  min-block-size: 44px;
+  color: var(--accent);
+  font-weight: 700;
 }
 .participants-table p,
 .participants-table label {
