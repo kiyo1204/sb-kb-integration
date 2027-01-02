@@ -34,6 +34,7 @@ type Participant = {
   completedStages: number;
   activeStageCount: number;
   currentStageType: string | null;
+  waitingStageType?: string;
   clients: Array<{ id: string; createdAt: string }>;
 };
 type Withdrawal = {
@@ -80,11 +81,20 @@ function activityStages(lessonVideoEnabled = true) {
 }
 function currentActivity(
   p: Participant,
-  ended: boolean,
+  runState: string,
   stages: ReturnType<typeof activityStages>,
 ): string {
   if (!stages || !Number.isInteger(p.completedStages))
     return "活動情報を確認できません";
+  const ended = runState === "ENDED";
+  if (p.waitingStageType !== undefined) {
+    const next = stages[p.completedStages];
+    if (runState !== "RUNNING" || p.status !== "IN_PROGRESS" ||
+        p.activeStageCount !== 0 || p.currentStageType !== null ||
+        !next || next.type !== p.waitingStageType)
+      return "活動情報を確認できません";
+    return `${next.label}の開始待ち`;
+  }
   if (
     p.status === "NOT_STARTED" &&
     p.completedStages === 0 &&
@@ -511,7 +521,7 @@ export default function ExperimentParticipantsPage({
                           runId={runId}
                           busy={busy}
                           enabled={view?.flowMode === "enabled"}
-                          ended={r.state === "ENDED"}
+                          runState={r.state}
                           perform={perform}
                         />
                       ))}
@@ -520,7 +530,7 @@ export default function ExperimentParticipantsPage({
                 </div>
               )}
               <p className="participant-data-scope">
-                この一覧は取得時点の参加者セッションの状態、特定できた進行中の活動、完了活動数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みマップ・履歴は各参加者のリンクから確認してください。
+                この一覧は取得時点の参加者セッションの状態、特定できた活動（進行中・開始待ち）、完了活動数、端末登録候補を表示します。作業時間と最終操作時刻はこの一覧では取得していません。保存済みマップ・履歴は各参加者のリンクから確認してください。
                 {r.runKind === "rehearsal" && "Kit-Buildをスキップした場合も完了活動数に含みます。提出や正解を意味しません。"}
               </p>
             </section>
@@ -685,7 +695,7 @@ function ParticipantRow({
   stages,
   runId,
   busy,
-  ended,
+  runState,
   enabled,
   perform,
 }: {
@@ -693,11 +703,12 @@ function ParticipantRow({
   stages: ReturnType<typeof activityStages>;
   runId: string;
   busy: boolean;
-  ended: boolean;
+  runState: string;
   enabled: boolean;
   perform: (path: string, body: unknown) => Promise<void>;
 }) {
   const [target, setTarget] = useState("");
+  const ended = runState === "ENDED";
   const candidates = p.clients.filter((c) => c.id !== p.activeClientId);
   return (
     <tr role="row">
@@ -711,7 +722,7 @@ function ParticipantRow({
       </td>
       <td role="cell">
         <span className="record-label" aria-hidden="true">活動（現在／終了時）</span>
-        <div>{currentActivity(p, ended, stages)}</div>
+        <div>{currentActivity(p, runState, stages)}</div>
       </td>
       <td role="cell">
         <span className="record-label" aria-hidden="true">完了活動数</span>
