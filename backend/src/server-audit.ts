@@ -30,8 +30,9 @@ export async function insertAudit(client: PoolClient, context: Audit, actor: "RE
  }
  const seq=sessionId ? await client.query<{sequence:string}>("INSERT INTO research_event_counters(session_id,next_sequence) VALUES($1,2) ON CONFLICT(session_id) DO UPDATE SET next_sequence=research_event_counters.next_sequence+1 RETURNING next_sequence-1 AS sequence",[sessionId])
  : await client.query<{sequence:string}>("INSERT INTO research_global_event_counter(id,next_sequence) VALUES(true,2) ON CONFLICT(id) DO UPDATE SET next_sequence=research_global_event_counter.next_sequence+1 RETURNING next_sequence-1 AS sequence");
- await client.query("INSERT INTO research_events(schema_version,session_id,stage_id,map_id,participant_code,study_group,activity,actor_type,event_type,target_type,target_id,outcome,reason_code,sequence_number,client_time_quality,before_quality,after_quality,audit_dedup_key) VALUES(4,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'NOT_APPLICABLE','NOT_APPLICABLE','NOT_APPLICABLE',$14)",
+ const inserted = await client.query("INSERT INTO research_events(schema_version,session_id,stage_id,map_id,participant_code,study_group,activity,actor_type,event_type,target_type,target_id,outcome,reason_code,sequence_number,client_time_quality,before_quality,after_quality,audit_dedup_key) VALUES(4,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'NOT_APPLICABLE','NOT_APPLICABLE','NOT_APPLICABLE',$14)",
  [sessionId??null,stageId??null,context.mapId??null,participant,session?.rows[0]?.studyGroup??null,stage?.rows[0]?.stageType??null,actor,context.eventType,eventTargets[context.eventType],context.targetId??(eventTargets[context.eventType]==="SESSION"?sessionId:eventTargets[context.eventType]==="MAP"?context.mapId:eventTargets[context.eventType]==="STAGE"?stageId:null)??null,outcome,reasonCode??null,seq.rows[0]!.sequence,dedupKey??null]);
+ if(context.eventType==="RESEARCH_EXPORT" && inserted.rowCount!==1) throw new Error("export_audit_missing");
 }
 export async function auditCurrent(client: PoolClient, extra: Partial<Audit> = {}) {
  const context=auditContext.getStore();if(!context) return;
@@ -95,6 +96,17 @@ export function registerAudit(app:Express,pool:Pool) {
      if(captured.eventType==="SESSION_CREATE"&&outcome!=="SUCCESS"){captured.sessionId=undefined;captured.targetId=undefined;}
      let saved=false;
      try {saved=await recordAudit(pool,captured,"RESEARCHER",outcome,status>=500?"SERVER":status===409?"CONFLICT":status>=400?"VALIDATION":undefined);}catch{/* Recording unavailable. */}
+     if (!saved && captured.eventType === "RESEARCH_EXPORT") {
+       console.error("session_export_audit_unconfirmed");
+       if (this.destroyed) return;
+       if (outcome === "SUCCESS") {
+         this.removeHeader("Content-Disposition");
+         this.removeHeader("Content-Length");
+         this.status(503).set("X-Research-Event-Saved","false").type("application/json");
+         original.call(this, JSON.stringify({error:"research_unavailable",logSaved:false}));
+         return;
+       }
+     }
      if(this.destroyed)return;
      this.setHeader("X-Research-Event-Saved",String(saved));
     } else this.setHeader("X-Research-Event-Saved",String(captured.committed));
