@@ -308,6 +308,17 @@ try {
         .practiceSkipAllowed,
       false,
     );
+    const beforeView = await count(r);
+    const snapshot = (await request(runPath + "/" + rehearsal.run + "/participants")).data;
+    const row = snapshot.participants.find((p: { id: string }) => p.id === r.sessionId);
+    assert.equal(row.waitingStageType, "LESSON");
+    assert.equal(row.completedStages, 0);
+    assert.equal(row.activeStageCount, 0);
+    assert.equal(row.currentStageType, null);
+    assert.ok(snapshot.participants.every((p: { id: string, waitingStageType?: string }) =>
+      !("waitingSequence" in p) && (p.id === r.sessionId || p.waitingStageType === undefined)));
+    assert.deepEqual(await count(r), beforeView);
+    console.log("Item 75-I: waiting lesson after practice skip, real API PASS");
     const wc = await claim(waiting.people[0]);
     await request(flowPath(waiting.people[0]), "GET", undefined, wc, 409);
     const end = await fixture(material, "rehearsal", 1);

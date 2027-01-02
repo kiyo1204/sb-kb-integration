@@ -7,7 +7,7 @@ import { chromium, expect } from "playwright/test";
 import { preview } from "vite";
 import { listFixture } from "./experiment-run-list-fixture.ts";
 
-type Row = [string, number, number, string | null, string];
+type Row = [string, number, number, string | null, string, string?];
 const unknown = "活動情報を確認できません";
 const notStarted: Row = ["NOT_STARTED", 0, 0, null, "未開始"];
 const done = "すべての活動が完了";
@@ -96,8 +96,8 @@ try {
       total: number | null,
     ) {
       const label = "人工" + ++serial + "・";
-      const participants = data.map(([status, completedStages, activeStageCount, currentStageType], i) => ({
-        id: randomUUID(), label: label + (i + 1), status, completedStages, activeStageCount, currentStageType,
+      const participants = data.map(([status, completedStages, activeStageCount, currentStageType, , waitingStageType], i) => ({
+        id: randomUUID(), label: label + (i + 1), status, completedStages, activeStageCount, currentStageType, waitingStageType,
         registeredAt: "2026-01-03T02:00:00Z", credentialGeneration: 0, deviceGeneration: 0, activeClientId: null, clients: [],
       }));
       const run = {
@@ -147,6 +147,31 @@ try {
         await verify(kind, enabled, "RUNNING", errors, n);
       }
     }
+    const waitingStart = checked;
+    for (const kind of ["normal", "rehearsal"] as const) {
+      for (const lesson of [true, false]) {
+        const sequence = (lesson ? video : noVideo).slice(1, -1);
+        const nextRows: Row[] = sequence.map(([, n, , type, label]) =>
+          ["IN_PROGRESS", n, 0, null, label + "の開始待ち", type!]);
+        const first = sequence[0][3]!;
+        await verify(kind, lesson, "RUNNING", [
+          ...nextRows,
+          ["IN_PROGRESS", 1, 0, null, unknown, first],
+          ["IN_PROGRESS", 0, 1, first, unknown, first],
+          ["IN_PROGRESS", 0, 0, first, unknown, first],
+          ["NOT_STARTED", 0, 0, null, unknown, first],
+          ["COMPLETED", sequence.length, 0, null, unknown, first],
+          ["IN_PROGRESS", 0, 0, null, unknown, "UNKNOWN"],
+        ], sequence.length);
+        await verify(kind, lesson, "ENDED", [
+          ["IN_PROGRESS", 0, 0, null, unknown, first],
+        ], sequence.length);
+      }
+    }
+    const transitions = checked - waitingStart;
+    assert.equal(transitions, 42);
+    console.log("Item 75-I participant transitions: 42 PASS");
+    assert.equal(checked, waitingStart + 42);
     for (const malformed of [null, "false", 0]) {
       await verify("normal", malformed, "RUNNING", [
         ["IN_PROGRESS", 1, 1, "PRIOR_MAP", unknown],
@@ -167,7 +192,7 @@ try {
     await expect(rows).toHaveCount(0);
     assert.equal(writes, 0);
     assert.deepEqual(errors, []);
-    assert.equal(checked, 151);
+    assert.equal(checked - transitions, 151);
     console.log("Item 75 participant progress: 151 row checks, disconnect, recovery, auth expiry, zero writes PASS");
   } finally {
     await browser.close();
