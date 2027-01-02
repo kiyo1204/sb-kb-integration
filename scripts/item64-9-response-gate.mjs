@@ -10,8 +10,9 @@ if (!directory || process.env.STAGE1_MOCK_DATA !== "ONLY_SYNTHETIC" ||
     url.hostname !== "127.0.0.1" || !/^\/stage1_mock_run_delete_[a-f0-9]{8}$/.test(url.pathname))
   throw new Error("Synthetic response gate requires a dedicated API");
 
-const query = pg.Pool.prototype.query;
-pg.Pool.prototype.query = function (...args) {
+// Observe both pool-dispatched and retained-client admissions at the same SQL boundary.
+const query = pg.Client.prototype.query;
+pg.Client.prototype.query = function (...args) {
   const [sql, params] = args;
   const runId = params?.[0];
   if (typeof sql !== "string" || !sql.includes("SELECT 'READ',id,200,'SUCCESS',NULL,'ok'") ||

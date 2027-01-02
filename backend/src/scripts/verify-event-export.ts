@@ -96,7 +96,23 @@ async function fixture(group: "CONTROL" | "EXPERIMENTAL") {
 async function create(filters: unknown) {
   const r = await api("/research/event-exports", { filters });
   assert.equal(r.status, 201, r.text);
-  return JSON.parse(r.text) as ExportMetadata;
+  const metadata = JSON.parse(r.text) as ExportMetadata;
+  assert.equal(metadata.auditSaved, true);
+  const audit = await pool.query(
+    "SELECT event_type, outcome, session_id FROM research_events WHERE audit_dedup_key=$1",
+    ["event-export:" + metadata.exportId],
+  );
+  assert.equal(audit.rowCount, 1);
+  assert.equal(audit.rows[0].event_type, "RESEARCH_EXPORT");
+  assert.equal(audit.rows[0].outcome, "SUCCESS");
+  const parsed = parseFilters(filters);
+  assert.ok(parsed);
+  if (parsed.sessionIds.length === 1) {
+    const target = await pool.query("SELECT id FROM sessions WHERE id=$1", [parsed.sessionIds[0]]);
+    assert.equal(audit.rows[0].session_id, target.rows[0]?.id ?? null);
+    if (!target.rowCount) assert.equal(metadata.eventCount, 0);
+  }
+  return metadata;
 }
 async function file(job: ExportMetadata, name: string) {
   const r = await api("/research/event-exports/" + job.exportId + "/" + name);
